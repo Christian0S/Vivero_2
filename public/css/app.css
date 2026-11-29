@@ -240,9 +240,46 @@ select.input { appearance: auto; }
 @media (max-width: 520px) { .form-2 { grid-template-columns: 1fr; } }
 textarea.input { min-height: 84px; padding: .6rem .9rem; resize: vertical; line-height: 1.4; }
 .row-off td { opacity: .55; }
-.row-off td:last-child { opacity: 1; }
+.row-off td.acts-col { opacity: 1; }
 .preview { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .8rem 1rem; border-radius: var(--radius-sm); background: var(--brand-50); border: 1px dashed var(--brand-500); }
 .preview strong { font-size: 1.25rem; }
+/* Los campos no se estiran con la fila: todos los inputs quedan de la misma altura aunque uno tenga nota debajo */
+.form-2 { align-items: start; }
+.form-2 .field { align-content: start; }
+/* Precio de venta: el sugerido se ve en grande y se puede cambiar. El foco se marca en el recuadro, no en el input */
+.preview.precio-venta { justify-content: flex-start; gap: .4rem; padding: 0 .9rem; min-height: 44px; border-style: solid; transition: border-color .15s, box-shadow .15s; }
+.preview.precio-venta .muted { font-size: 1.25rem; font-weight: 700; }
+.preview.precio-venta input, .preview.precio-venta input:focus, .preview.precio-venta input:focus-visible {
+  font-size: 1.25rem; font-weight: 700; border: 0; outline: 0; box-shadow: none; background: transparent; padding: 0; min-height: 42px; min-width: 0; width: 100%; color: var(--text); }
+.preview.precio-venta:focus-within { border-color: var(--brand-600); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-500) 25%, transparent); }
+.field .hint.error { color: var(--danger); }
+.field .hint .btn.sm { min-height: 24px; padding: 0 .5rem; font-size: .75rem; margin-left: .3rem; vertical-align: middle; }
+/* Acciones de tabla: a la izquierda, solo íconos, con globo de ayuda */
+th.acts-col, td.acts-col { width: 1%; white-space: nowrap; padding-right: .2rem; }
+td.acts-col .acts { justify-content: flex-start; flex-wrap: nowrap; gap: .3rem; }
+.btn.icon-sm { position: relative; width: 36px; min-width: 36px; height: 36px; min-height: 36px; padding: 0; border-radius: 10px; }
+.btn.icon-sm svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+[data-tip]::after { content: attr(data-tip); position: absolute; left: calc(100% + 6px); top: 50%; transform: translateY(-50%); z-index: 5;
+  background: var(--text); color: var(--surface); font-size: .75rem; font-weight: 600; padding: .25rem .5rem; border-radius: 6px;
+  white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s; }
+[data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; transition-delay: .25s; }
+@media (hover: none) { [data-tip]:hover::after { opacity: 0; } }   /* en pantallas táctiles no queda pegado tras tocar */
+/* Encabezado del formulario de edición: la foto actual del producto */
+.dlg-prod { display: flex; align-items: center; gap: .9rem; }
+.dlg-prod .media.foto-actual { width: 72px; height: 72px; border-radius: 12px; flex: none; border: 1px solid var(--border); }
+.dlg-prod p { font-size: .85rem; margin-top: .15rem; }
+/* Fotos del producto (formulario de edición) */
+.fotos { border-top: 1px solid var(--border); padding-top: 1rem; }
+.fotos-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.fotos-head .hint { color: var(--muted); font-size: .8rem; margin-top: .2rem; }
+.fotos-grid { list-style: none; margin: .8rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .7rem; }
+.fotos-grid li { position: relative; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; background: var(--surface-2); }
+.fotos-grid li.es-principal { border-color: var(--brand-500); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand-500) 30%, transparent); }
+.fotos-grid img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+.fotos-grid .badge { position: absolute; top: .4rem; left: .4rem; }
+.fotos-acts { display: flex; gap: .3rem; padding: .4rem; justify-content: flex-end; flex-wrap: wrap; }
+.fotos-acts .btn.danger { border-color: var(--danger); color: var(--danger); }
+.fotos-vacio { font-size: .85rem; margin-top: .6rem; }
 
 /* ── Copiar teléfono, secciones de formularios ── */
 .copiable { padding: 0; border: 0; background: none; color: var(--brand-600); font: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; text-align: left; }

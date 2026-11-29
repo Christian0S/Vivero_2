@@ -9,21 +9,21 @@ let refrescando = null;
 const refrescar = () => (refrescando ??= fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' })
   .then(r => r.status).catch(() => 0).finally(() => { refrescando = null; }));
 
-async function enviar(path, method, body, blob) {
+async function enviar(path, method, body, blob, headers = {}) {
   let res;
   try {
     res = await fetch('/api' + path, { method, credentials: 'same-origin',
-      headers: blob ? { 'Content-Type': blob.type } : body ? { 'Content-Type': 'application/json' } : {}, body: blob ?? (body ? JSON.stringify(body) : undefined) });
+      headers: { ...(blob ? { 'Content-Type': blob.type } : body ? { 'Content-Type': 'application/json' } : {}), ...headers }, body: blob ?? (body ? JSON.stringify(body) : undefined) });
   } catch { throw new ApiError(0, 'No hay conexión con el servidor'); }
   return { res, data: await res.json().catch(() => null) };
 }
 
-export async function api(path, { method = 'GET', body, blob } = {}) {
-  let { res, data } = await enviar(path, method, body, blob);
+export async function api(path, { method = 'GET', body, blob, headers } = {}) {
+  let { res, data } = await enviar(path, method, body, blob, headers);
   if (res.status === 401 && !path.startsWith('/auth/')) {
     const estado = await refrescar();
     if (estado === 409) await dormir(400);               // otra pestaña acaba de renovar: sus cookies ya sirven
-    if (estado === 200 || estado === 409) ({ res, data } = await enviar(path, method, body, blob));
+    if (estado === 200 || estado === 409) ({ res, data } = await enviar(path, method, body, blob, headers));
   }
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith('/auth/') && location.pathname.endsWith('app.html')) location.replace('/login.html');

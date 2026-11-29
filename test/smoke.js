@@ -195,7 +195,9 @@ async function comoApp(c, db, sql) {
     await malo({ precio_base: -1 }, 'costo negativo'); await malo({ precio_base: 10.5 }, 'costo con decimales'); await malo({ precio_base: '10000' }, 'costo como texto'); await malo({ precio_base: 100000001 }, 'costo desmedido');
     await malo({ pct_ganancia: 1001 }, 'ganancia sobre 1000'); await malo({ pct_ganancia: -5 }, 'ganancia negativa'); await malo({ pct_ganancia: 10.123 }, 'ganancia con 3 decimales');
     await malo({ pct_iva: 101 }, 'IVA sobre 100'); await malo({ stock: -1 }, 'stock negativo'); await malo({ stock: 1.5 }, 'stock decimal'); await malo({ stock_minimo: -2 }, 'stock mínimo negativo');
-    check('validación: no se acepta un precio de venta enviado a mano', (await P_(G2.jar, 'POST', '', { ...prodBase, precio_venta: 1 })).status === 400);
+    await malo({ precio_venta: 15000.5 }, 'precio de venta con decimales'); await malo({ precio_venta: 0 }, 'precio de venta en 0'); await malo({ precio_venta: '15000' }, 'precio de venta como texto');
+    const bajoCosto = await P_(G2.jar, 'POST', '', { ...prodBase, precio_venta: 11000 });
+    check('validación: un precio que no cubre el costo con IVA (10.000 + 19 % = 11.900) -> 400', bajoCosto.status === 400 && /11\.900/.test(bajoCosto.json?.error || ''), bajoCosto.json?.error);
     check('validación: campos desconocidos se rechazan', (await P_(G2.jar, 'POST', '', { ...prodBase, activo: false })).status === 400);
     const faltante = { ...prodBase }; delete faltante.stock;
     check('validación: faltar un campo obligatorio -> 400', (await P_(G2.jar, 'POST', '', faltante)).status === 400);
@@ -207,19 +209,24 @@ async function comoApp(c, db, sql) {
 
     const bajosAntes = (await pedir(G2.jar, '/api/dashboard')).json.kpis.bajoStock;
     const nuevoP = await P_(G2.jar, 'POST', '', prodBase);
-    check('crear producto -> 201 con el precio de venta calculado por el servidor (10.000 × 1,30 × 1,19 = 15.470)', nuevoP.status === 201 && nuevoP.json.precio_venta === 15470, nuevoP.json?.precio_venta);
+    check('crear sin precio -> 201 con el SUGERIDO del servidor (10.000 × 1,30 × 1,19 = 15.470 -> al mil: 15.000)', nuevoP.status === 201 && nuevoP.json.precio_venta === 15000 && nuevoP.json.pct_ganancia === 30, nuevoP.json?.precio_venta);
     const pid = nuevoP.json?.id;
     check('el producto nuevo aparece en el inventario y en el catálogo público como "pocas unidades"', (await P_(G2.jar, 'GET', '')).json.some(p => p.id === pid) && (await pedir(null, '/api/catalogo')).json.some(p => p.nombre === 'Prueba Helecho' && p.disponibilidad === 'pocas'));
     check('la alerta de stock bajo lo cuenta (+1)', (await pedir(G2.jar, '/api/dashboard')).json.kpis.bajoStock === bajosAntes + 1);
     check('queda registrado quién lo creó y la auditoría', (await ngDb.query("SELECT 1 FROM auditoria WHERE accion = 'producto_creado' AND entidad_id = $1", [pid])).rowCount === 1);
 
     const edit = await P_(G2.jar, 'PUT', `/${pid}`, { ...prodBase, precio_base: 20000, stock: 50 });
-    check('editar: el precio se recalcula (20.000 × 1,30 × 1,19 = 30.940)', edit.status === 200 && edit.json.precio_venta === 30940 && edit.json.stock === 50);
+    check('editar: el sugerido se recalcula (20.000 × 1,30 × 1,19 = 30.940 -> 31.000)', edit.status === 200 && edit.json.precio_venta === 31000 && edit.json.stock === 50);
     const aud = (await ngDb.query("SELECT detalle FROM auditoria WHERE accion = 'producto_modificado' AND entidad_id = $1", [pid])).rows;
     check('la auditoría guarda cada campo cambiado como [antes, después]', aud.length === 1 && JSON.parse(aud[0].detalle).precio_base[0] === 10000 && JSON.parse(aud[0].detalle).precio_base[1] === 20000 && JSON.parse(aud[0].detalle).stock[1] === 50);
     await P_(G2.jar, 'PUT', `/${pid}`, { ...prodBase, precio_base: 20000, stock: 50 });
     check('guardar sin cambios NO ensucia la auditoría', (await ngDb.query("SELECT 1 FROM auditoria WHERE accion = 'producto_modificado' AND entidad_id = $1", [pid])).rowCount === 1);
     check('la alerta baja cuando se repone el stock (stock 50 > mínimo 5)', (await pedir(G2.jar, '/api/dashboard')).json.kpis.bajoStock === bajosAntes);
+    const aMano = await P_(G2.jar, 'PUT', `/${pid}`, { ...prodBase, precio_base: 20000, stock: 50, precio_venta: 36000 });
+    check('precio elegido a mano: se respeta y la ganancia se recalcula (36.000 / (20.000 × 1,19) = 51,26 %)', aMano.status === 200 && aMano.json.precio_venta === 36000 && aMano.json.pct_ganancia === 51.26, `${aMano.json?.precio_venta} ${aMano.json?.pct_ganancia}`);
+    const chico = await P_(G2.jar, 'PUT', `/${pid}`, { ...prodBase, precio_base: 5000, stock: 50 });
+    check('menos de $10.000 se redondea a la centena (5.000 × 1,30 × 1,19 = 7.735 -> 7.700)', chico.status === 200 && chico.json.precio_venta === 7700);
+    await P_(G2.jar, 'PUT', `/${pid}`, { ...prodBase, precio_base: 20000, stock: 50 });
     check('editar un producto que no existe -> 404', (await P_(G2.jar, 'PUT', '/999999', prodBase)).status === 404 && (await P_(G2.jar, 'PUT', '/abc', prodBase)).status === 404);
 
     const off = await P_(G2.jar, 'PATCH', `/${pid}/activo`, { activo: false });
@@ -233,8 +240,11 @@ async function comoApp(c, db, sql) {
       !(await comoApp(cfg.negocio, cfg.negocio.database, "INSERT INTO producto(nombre, precio_base, precio_venta, pct_iva) VALUES ('x', 1, 1, 150)")).ok
       && !(await comoApp(cfg.negocio, cfg.negocio.database, "INSERT INTO producto(nombre, precio_base, precio_venta, pct_ganancia) VALUES ('x', 1, 1, 5000)")).ok);
     const pf = await import(pathToFileURL(path.join(RAIZ, 'public/js/precios.js')).href), pb = require('../compartido/precios');
-    let iguales = true; for (let i = 0; i < 500; i++) { const a = Math.floor(Math.random() * 5e6), g = Math.round(Math.random() * 100000) / 100, v = Math.round(Math.random() * 10000) / 100; if (pf.calcularPrecioVenta(a, g, v) !== pb.calcularPrecioVenta(a, g, v)) iguales = false; }
-    check('la fórmula del formulario (navegador) y la del servidor dan siempre lo mismo (500 casos)', iguales);
+    let iguales = true; for (let i = 0; i < 500; i++) { const a = Math.floor(Math.random() * 5e6), g = Math.round(Math.random() * 100000) / 100, v = Math.round(Math.random() * 10000) / 100, pv = 1 + Math.floor(Math.random() * 5e7);
+      if (pf.calcularPrecioVenta(a, g, v) !== pb.calcularPrecioVenta(a, g, v) || pf.precioSugerido(a, g, v) !== pb.precioSugerido(a, g, v) || pf.gananciaDesdePrecio(pv, a, v) !== pb.gananciaDesdePrecio(pv, a, v)) iguales = false; }
+    check('las fórmulas del formulario (navegador) y del servidor dan siempre lo mismo (500 casos)', iguales);
+    const R = pb.redondearPrecio;
+    check('redondeo: 9.949 -> 9.900, 9.950 -> 10.000, 10.499 -> 10.000, 10.500 -> 11.000, 30 -> 100, 0 -> 0', R(9949) === 9900 && R(9950) === 10000 && R(10499) === 10000 && R(10500) === 11000 && R(30) === 100 && R(0) === 0);
 
     console.log('\n── Fuerza bruta (límite guardado en la base de datos) ──');
     await pedir(A.jar, '/api/admin/usuarios', { method: 'POST', body: { email: emailBloqueo, rol: 'proveedor', nombre: 'Bloqueo', apellidos: 'Prueba' } });
@@ -316,6 +326,85 @@ async function comoApp(c, db, sql) {
     check('quitar la foto -> el perfil queda sin foto y el archivo deja de servirse', quitar.status === 200 && quitar.json.fotoUrl === null && (await bajar(G2.jar, up2.json.fotoUrl)).status === 404);
     const lista2 = await pedir(A.jar, '/api/admin/usuarios');
     check('la lista de usuarios del administrador incluye fotoUrl', lista2.json.every(u => 'fotoUrl' in u));
+
+    console.log('\n── Fotos de producto ──');
+    // WebP armados a mano: uno real de 1×1 y variantes con metadatos (GPS), animación o medidas falsas
+    const almacen = require('../src/almacen');
+    const u32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
+    const trozo = (id, d) => Buffer.concat([Buffer.from(id, 'ascii'), u32(d.length), d, Buffer.alloc(d.length & 1)]);
+    const riff = (...t) => { const c = Buffer.concat(t); return Buffer.concat([Buffer.from('RIFF'), u32(c.length + 4), Buffer.from('WEBP'), c]); };
+    const vp8x = (flags, w, h) => { const d = Buffer.alloc(10); d[0] = flags; d.writeUIntLE(w - 1, 4, 3); d.writeUIntLE(h - 1, 7, 3); return trozo('VP8X', d); };
+    const WEBP = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64'), VP8L = WEBP.subarray(12);
+    const CON_GPS = riff(vp8x(0x0c, 1, 1), VP8L, trozo('EXIF', Buffer.from('GPS 4.6097,-74.0817 iPhone 15')), trozo('XMP ', Buffer.from('<x:xmpmeta>secreto</x:xmpmeta>')));
+    const urlFotos = `/api/productos/${pid}/fotos`;
+    const subir = (jar, mini, grande, cab = { 'X-Mini-Bytes': String(mini.length) }, tipo = 'image/webp') =>
+      pedir(jar, urlFotos, { method: 'POST', raw: Buffer.concat([mini, grande]), tipo, headers: cab });
+    const F_ = (jar, metodo, ruta = '') => pedir(jar, urlFotos + ruta, { method: metodo });
+    const Pnuevo = await entrar('proveedor@vivero.com');
+    check('sin sesión no se suben fotos (401)', (await subir(null, WEBP, WEBP)).status === 401);
+    check('empleado (solo consulta) y proveedor NO suben fotos (403)', (await subir(E.jar, WEBP, WEBP)).status === 403 && (await subir(Pnuevo.jar, WEBP, WEBP)).status === 403);
+    check('fotos de un producto que no existe -> 404', (await pedir(G2.jar, '/api/productos/999999/fotos', { method: 'POST', raw: Buffer.concat([WEBP, WEBP]), tipo: 'image/webp', headers: { 'X-Mini-Bytes': String(WEBP.length) } })).status === 404);
+    check('solo se acepta WebP: un PNG -> 415', (await subir(G2.jar, PNG, PNG, { 'X-Mini-Bytes': String(PNG.length) }, 'image/png')).status === 415);
+    check('bytes PNG declarados como WebP -> 400', (await subir(G2.jar, PNG, PNG, { 'X-Mini-Bytes': String(PNG.length) })).status === 400);
+    check('sin indicar dónde termina la miniatura -> 400', (await subir(G2.jar, WEBP, WEBP, {})).status === 400);
+    check('WebP animado -> 400', (await subir(G2.jar, WEBP, riff(vp8x(0x02, 1, 1), trozo('ANIM', Buffer.alloc(6)), VP8L))).status === 400);
+    check('WebP recortado (tamaño declarado falso) -> 400', (await subir(G2.jar, WEBP, WEBP.subarray(0, WEBP.length - 2))).status === 400);
+    check('foto grande de más de 1200 px -> 400', (await subir(G2.jar, WEBP, riff(vp8x(0, 2000, 900), VP8L))).status === 400);
+    check('miniatura de más de 400 px -> 400', (await subir(G2.jar, riff(vp8x(0, 500, 500), VP8L), WEBP)).status === 400);
+    check('miniatura de más de 80 KB -> 413', (await subir(G2.jar, Buffer.alloc(81 * 1024), WEBP)).status === 413);
+    check('envío de más de 480 KB -> 413', (await subir(G2.jar, WEBP, Buffer.alloc(500 * 1024))).status === 413);
+    check('ningún intento fallido dejó registros', (await ngDb.query('SELECT count(*)::int n FROM producto_foto WHERE producto_id = $1', [pid])).rows[0].n === 0);
+
+    const s1 = await subir(G2.jar, CON_GPS, CON_GPS);
+    check('subir una foto válida -> 201; la primera queda como principal', s1.status === 201 && s1.json.length === 1 && s1.json[0].principal === true && s1.json[0].ancho === 1, JSON.stringify(s1.json));
+    const fA = s1.json[0], idsF1 = { grande: fA.grandeUrl.split('/').pop(), mini: fA.miniUrl.split('/').pop() };
+    const regs = (await ngDb.query('SELECT * FROM archivo WHERE id IN ($1, $2)', [idsF1.grande, idsF1.mini])).rows;
+    const catSlug = almacen.slug((await ngDb.query('SELECT c.nombre FROM producto p JOIN categoria c ON c.id = p.categoria_id WHERE p.id = $1', [pid])).rows[0].nombre);
+    const reGrande = new RegExp(`^imagenes/${catSlug}/${pid}/producto_\\d{8}-\\d{6}_[0-9a-f]{8}_grande\\.webp$`);
+    const rg = regs.find(a => a.id === idsF1.grande), rm = regs.find(a => a.id === idsF1.mini);
+    check('se guarda en imagenes/{categoría}/{producto}/ con nombre ordenado; grande y miniatura comparten nombre', reGrande.test(rg.ruta) && rm.ruta === rg.ruta.replace('_grande', '_mini'), rg.ruta);
+    const enDiscoF = fs.readFileSync(almacen.rutaAbs(rg.ruta));
+    check('el archivo guardado NO lleva EXIF ni XMP (ubicación GPS, teléfono)', !enDiscoF.includes('GPS') && !enDiscoF.includes('xmpmeta') && (enDiscoF[20] & 0x0c) === 0 && enDiscoF.length < CON_GPS.length);
+    check('...y sigue siendo un WebP válido, con huella SHA-256 de lo guardado', !!almacen.limpiarWebp(enDiscoF) && rg.sha256 === almacen.sha256(enDiscoF) && rg.tipo === 'foto_producto');
+    const audF = (await ngDb.query("SELECT detalle FROM auditoria WHERE accion = 'foto_producto_agregada' AND entidad_id = $1", [String(pid)])).rows;
+    check('la auditoría registra la foto y los metadatos quitados', audF.length === 1 && JSON.stringify(JSON.parse(audF[0].detalle).metadatos_quitados) === '["EXIF","XMP"]', audF[0]?.detalle);
+
+    const s2 = await subir(G2.jar, WEBP, WEBP);
+    check('una segunda foto NO quita la principal', s2.status === 201 && s2.json.length === 2 && s2.json[0].id === fA.id && !s2.json[1].principal);
+    const fB = s2.json[1];
+    check('empleado ve la lista de fotos y las descarga; el proveedor no (403)', (await F_(E.jar, 'GET')).json?.length === 2 && (await bajar(E.jar, fA.miniUrl)).status === 200 && (await bajar(Pnuevo.jar, fA.miniUrl)).status === 403);
+    check('el inventario trae la miniatura principal de cada producto', (await P_(G2.jar, 'GET', '?inactivos=1')).json.find(p => p.id === pid)?.foto_mini_url === fA.miniUrl);
+    const pub = id => bajar(null, `/api/catalogo/imagenes/${id}`);
+    check('producto inactivo: sus fotos NO salen en el catálogo público (404)', (await pub(idsF1.mini)).status === 404);
+    await P_(G2.jar, 'PATCH', `/${pid}/activo`, { activo: true });
+    const rp = await pub(idsF1.mini);
+    check('producto activo: la foto sale pública como WebP, con caché y cabeceras de seguridad', rp.status === 200 && rp.headers.get('content-type') === 'image/webp' && /public/.test(rp.headers.get('cache-control')) && /sandbox/.test(rp.headers.get('content-security-policy') || ''));
+    const enCat = () => pedir(null, '/api/catalogo').then(r => r.json.find(p => p.id === pid));
+    check('el catálogo trae la foto principal (miniatura y grande)', (await enCat())?.foto_mini === `/api/catalogo/imagenes/${idsF1.mini}` && (await enCat()).foto_grande === `/api/catalogo/imagenes/${idsF1.grande}`);
+    check('los productos sin fotos siguen con foto_mini en null (usan la imagen de su categoría)', (await pedir(null, '/api/catalogo')).json.some(p => p.foto_mini === null));
+    const fp = await pedir(G2.jar, '/api/me/foto', { method: 'PUT', raw: PNG, tipo: 'image/png' });
+    check('una foto de PERFIL nunca sale por la ruta pública (404)', fp.status === 200 && (await pub(fp.json.fotoUrl.split('/').pop())).status === 404);
+    await pedir(G2.jar, '/api/me/foto', { method: 'DELETE' });
+    check('ruta pública con id que no es UUID -> 404', (await bajar(null, '/api/catalogo/imagenes/..%2F..%2F.env')).status === 404);
+
+    check('empleado NO cambia la principal ni quita fotos (403)', (await F_(E.jar, 'PATCH', `/${fB.id}/principal`)).status === 403 && (await F_(E.jar, 'DELETE', `/${fB.id}`)).status === 403);
+    check('foto que no es de ese producto o id inválido -> 404', (await pedir(G2.jar, `/api/productos/1/fotos/${fB.id}/principal`, { method: 'PATCH' })).status === 404 && (await F_(G2.jar, 'PATCH', '/abc/principal')).status === 404);
+    const pr = await F_(G2.jar, 'PATCH', `/${fB.id}/principal`);
+    check('elegir otra principal: queda una sola y el catálogo la usa', pr.status === 200 && pr.json[0].id === fB.id && pr.json.filter(f => f.principal).length === 1 && (await enCat()).foto_mini === fB.miniUrl.replace('/api/archivos/', '/api/catalogo/imagenes/'));
+    check('la base no permite dos fotos principales aunque se salte la API', !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE producto_foto SET principal = true WHERE producto_id = ${pid}`)).ok);
+    check('la app no puede borrar fotos ni cambiar a qué archivo apuntan', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM producto_foto')).ok && !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE producto_foto SET grande_id = mini_id WHERE producto_id = ${pid}`)).ok);
+
+    for (let i = 0; i < 4; i++) await subir(G2.jar, WEBP, WEBP);
+    const carpeta = path.dirname(almacen.rutaAbs(rg.ruta)), nArchivos = fs.readdirSync(carpeta).length;
+    const septima = await subir(G2.jar, WEBP, WEBP);
+    check('máximo 6 fotos por producto: la séptima -> 409 sin dejar archivos sueltos', septima.status === 409 && (await F_(G2.jar, 'GET')).json.length === 6 && fs.readdirSync(carpeta).length === nArchivos, `${septima.status} ${nArchivos}`);
+    const q = await F_(G2.jar, 'DELETE', `/${fB.id}`);
+    check('quitar la principal: la más antigua de las que quedan pasa a ser la principal', q.status === 200 && q.json.length === 5 && q.json[0].id === fA.id && q.json[0].principal);
+    check('la foto quitada deja de servirse (pública e interna)...', (await pub(fB.miniUrl.split('/').pop())).status === 404 && (await bajar(G2.jar, fB.grandeUrl)).status === 404);
+    const marcados = (await ngDb.query('SELECT a.ruta, a.eliminado_en FROM archivo a JOIN producto_foto f ON a.id IN (f.grande_id, f.mini_id) WHERE f.id = $1', [fB.id])).rows;
+    check('...pero NO se borra: queda marcada como eliminada y sigue en disco (evidencia)', marcados.length === 2 && marcados.every(a => a.eliminado_en && fs.existsSync(almacen.rutaAbs(a.ruta))));
+    check('quitar una foto ya quitada -> 404', (await F_(G2.jar, 'DELETE', `/${fB.id}`)).status === 404);
+    await P_(G2.jar, 'PATCH', `/${pid}/activo`, { activo: false });   // el producto de prueba vuelve a quedar inactivo
 
     console.log('\n── Parámetros del sistema ──');
     check('gerente NO ve parámetros (403)', (await pedir(G2.jar, '/api/parametros')).status === 403);
@@ -480,6 +569,7 @@ async function comoApp(c, db, sql) {
         await idDb.query('DELETE FROM cuenta WHERE id = ANY($1)', [ids]);
         await ngDb.query('DELETE FROM perfil WHERE cuenta_id = ANY($1)', [ids]);
         await ngDb.query("DELETE FROM auditoria WHERE accion = 'prueba'");
+        await ngDb.query('DELETE FROM producto_foto WHERE creado_en >= $1', [inicio]);
         await ngDb.query("DELETE FROM producto WHERE nombre LIKE 'Prueba %'");
         await ngDb.query("DELETE FROM auditoria WHERE entidad = 'producto' AND creado_en >= $1", [inicio]);
         await ngDb.query('UPDATE proveedor SET activo = true WHERE NOT activo');
@@ -487,6 +577,8 @@ async function comoApp(c, db, sql) {
         await ngDb.query('UPDATE perfil SET foto_id = NULL WHERE foto_id IN (SELECT id FROM archivo WHERE creado_en >= $1)', [inicio]);
         await ngDb.query('DELETE FROM archivo WHERE creado_en >= $1', [inicio]);
         for (const f of subidos) fs.rmSync(path.join(RAIZ, 'almacenamiento', f.ruta), { force: true });
+        for (const d of new Set(subidos.filter(f => f.ruta.startsWith('imagenes/')).map(f => path.join(RAIZ, 'almacenamiento', path.dirname(f.ruta)))))
+          try { fs.rmdirSync(d); } catch { /* no estaba vacía */ }
       }
     } catch (e) { console.error('Limpieza:', e.message); }
     await idDb?.end().catch(() => {}); await ngDb?.end().catch(() => {});

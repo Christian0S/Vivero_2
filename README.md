@@ -57,7 +57,7 @@ Lo que puede hacer cada rol no está escrito en el código: son **permisos que e
 
 ### Ya funciona
 - **Catálogo público** con búsqueda, categorías, disponibilidad y contacto por WhatsApp.
-- **Inventario**: consulta con filtros y alertas de stock bajo; creación y edición de productos (el proveedor se elige entre los de la categoría del producto), precio de venta calculado por el sistema, activar y desactivar, e historial de cada cambio.
+- **Inventario**: consulta con filtros y alertas de stock bajo; creación y edición de productos (el proveedor se elige entre los de la categoría del producto), precio de venta sugerido y redondeado para dar cambio (editable; la ganancia se recalcula sola), hasta 6 fotos por producto con una principal, activar y desactivar, e historial de cada cambio.
 - **Proveedores**: ficha con contacto directo (WhatsApp, copiar el teléfono o correo) y calificación interna. El gerente edita los datos de cualquier proveedor, y cada proveedor actualiza su propio contacto desde **Mi empresa**, sin depender del administrador. Los teléfonos están en formato internacional para que los enlaces funcionen.
 - **Usuarios y permisos**: cuentas por rol con sus datos completos (documento, cargo, teléfono, ciudad, dirección), permisos editables por el administrador, clave temporal con cambio obligatorio al primer ingreso.
 - **Mi perfil**: datos personales, foto y cambio de contraseña.

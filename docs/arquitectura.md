@@ -71,7 +71,7 @@ El administrador no puede cambiar su propio rol ni su propio correo ni desactiva
 | `srm_negocio` | Perfiles, productos, proveedores, órdenes, parámetros, archivos, auditoría | `srm_negocio_app` |
 
 - Cada usuario entra **solo a su base** y solo con permisos de datos (nada de DDL).
-- `auditoria` y `evento_seguridad` son de **solo inserción**; `archivo` solo permite marcar como eliminado.
+- `auditoria` y `evento_seguridad` son de **solo inserción**; `archivo` solo permite marcar como eliminado y `producto_foto`, además, cambiar la principal.
 - Cuenta y perfil comparten el mismo UUID, sin llave foránea entre bases a propósito.
 - El superusuario (`PG_ADMIN_*`) solo lo usan los scripts de `scripts/`; el servidor nunca.
 
@@ -84,6 +84,15 @@ La base guarda los **datos** del archivo (tabla `archivo`) y el archivo vive en 
 - **Huella SHA-256** de cada archivo: prueba de que no fue alterado.
 - **Nunca se borran desde la aplicación**: se marcan como eliminados. La base impide borrar el registro o cambiar la huella.
 - **Se descargan solo con sesión** y permiso sobre ese archivo (`/api/archivos/:id`), con `nosniff` y CSP `sandbox`. No hay carpetas públicas.
+
+### Fotos de producto
+
+- Hasta **6 por producto**, siempre **una principal** (la base lo asegura con un índice único). Tabla `producto_foto`: cada foto apunta a dos archivos, la grande y la miniatura.
+- El **navegador las reduce** a WebP: grande de hasta 1200 px por lado (máx. 400 KB) y miniatura de hasta 400 px (máx. 80 KB). Ambas viajan en un solo envío (`POST /api/productos/:id/fotos`, cabecera `X-Mini-Bytes` con el tamaño de la miniatura).
+- **Solo WebP**, revisado trozo por trozo: se rechazan animaciones, archivos mal formados y medidas fuera de límite. Se **quitan EXIF y XMP** (pueden traer la ubicación GPS, el teléfono o la fecha) antes de guardar; la auditoría registra qué se quitó.
+- **Ruta**: `imagenes/{categoría}/{id del producto}/producto_FECHA-HORA_aleatorio_grande.webp` y `..._mini.webp`. La carpeta usa el id porque el nombre del producto puede cambiar; si cambia de categoría, las fotos se quedan donde están (la base sabe dónde está cada una).
+- **Públicas** solo por `/api/catalogo/imagenes/:id`: únicamente fotos vigentes de productos activos (nunca otro tipo de archivo). Dentro de la app se ven por `/api/archivos/:id` con `inventario.ver`, incluidas las de productos inactivos.
+- Subir, elegir la principal y quitar exige `inventario.editar`. Al quitar la principal, pasa a serlo la más antigua de las que quedan. Quitar no borra: marca como eliminado.
 
 ## Teléfonos y WhatsApp
 
@@ -100,7 +109,7 @@ Un producto solo puede tener un proveedor de **su categoría**: el formulario fi
 
 ## Precios
 
-`precio de venta = costo × (1 + ganancia %) × (1 + IVA %)`, al peso. Siempre lo calcula el servidor (`compartido/precios.js`); el navegador solo muestra una vista previa con la misma fórmula, y una prueba automática garantiza que nunca se separen.
+Valor exacto: `costo × (1 + ganancia %) × (1 + IVA %)`, al peso. **Precio sugerido**: ese valor redondeado para dar cambio fácil (a la centena si es menor de $10.000, al mil más cercano desde $10.000). El precio de venta se puede escribir a mano: entonces el servidor recalcula la ganancia real a partir de él y rechaza un precio que no cubra el costo con IVA. Si no se envía precio, el servidor pone el sugerido. Las fórmulas viven en `compartido/precios.js` y, iguales, en `public/js/precios.js`; una prueba automática garantiza que nunca se separen.
 
 ## Migraciones
 

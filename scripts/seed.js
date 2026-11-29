@@ -28,7 +28,7 @@ const ins = async (cl, sql, p) => (await cl.query(sql + ' RETURNING id', p)).row
     if (ALMACEN.startsWith(path.resolve(__dirname, '..') + path.sep)) fs.rmSync(ALMACEN, { recursive: true, force: true });
     await idc.query('BEGIN'); await neg.query('BEGIN');
     await idc.query('TRUNCATE evento_seguridad, sesion, cuenta RESTART IDENTITY CASCADE');
-    await neg.query('TRUNCATE auditoria, calificacion, orden_item, orden_compra, producto, proveedor, empleado, categoria, archivo, perfil RESTART IDENTITY');
+    await neg.query('TRUNCATE auditoria, calificacion, orden_item, orden_compra, producto_foto, producto, proveedor, empleado, categoria, archivo, perfil RESTART IDENTITY');
 
     // Cuentas (identidad) y perfiles (negocio) con el mismo id
     const uid = {};

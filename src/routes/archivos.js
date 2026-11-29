@@ -10,8 +10,11 @@ module.exports = ({ negocio }) => {
     if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'Archivo no encontrado' });
     const a = await negocio.get('SELECT ruta, mime, sha256, entidad, entidad_id, eliminado_en FROM archivo WHERE id = $1', [req.params.id]);
     if (!a || a.eliminado_en) return res.status(404).json({ error: 'Archivo no encontrado' });
-    // Regla por tipo de archivo (se amplía en cada fase): la foto de perfil la ve su dueño y quien administra usuarios
-    const permitido = a.entidad === 'perfil' && (a.entidad_id === req.user.id || req.user.permisos.includes('usuarios.admin'));
+    // Regla por tipo de archivo (se amplía en cada fase): la foto de perfil la ve su dueño y quien administra usuarios;
+    // las fotos de producto, quien ve el inventario (incluidas las de productos inactivos, que el catálogo ya no muestra)
+    const p = req.user.permisos;
+    const permitido = (a.entidad === 'perfil' && (a.entidad_id === req.user.id || p.includes('usuarios.admin')))
+      || (a.entidad === 'producto' && p.includes('inventario.ver'));
     if (!permitido) return res.status(403).json({ error: 'No tienes permiso para ver este archivo' });
     const etag = `"${a.sha256}"`;
     res.set({ 'Content-Type': a.mime, ETag: etag, 'Cache-Control': 'private, no-cache', 'X-Content-Type-Options': 'nosniff',

@@ -1,19 +1,25 @@
 // Inventario. Ver: permiso inventario.ver. Crear, editar y activar/desactivar: inventario.editar.
-// El precio de venta SIEMPRE lo calcula el servidor; nunca se acepta el que mande el navegador.
+// Precio de venta: si no se envía, el servidor pone el SUGERIDO (cálculo exacto redondeado para dar cambio fácil).
+// Si se envía (precio elegido a mano), la ganancia la recalcula el servidor a partir de ese precio: nunca quedan incoherentes.
 const express = require('express');
 const { requireAuth, requirePermiso } = require('../../compartido/auth');
-const { calcularPrecioVenta } = require('../../compartido/precios');
+const { precioSugerido, gananciaDesdePrecio } = require('../../compartido/precios');
+const almacen = require('../almacen');
 
-const CAMPOS = ['nombre', 'descripcion', 'categoria_id', 'proveedor_id', 'precio_base', 'pct_ganancia', 'pct_iva', 'stock', 'stock_minimo'];
+// Fotos: el navegador manda la grande y la miniatura ya reducidas, en WebP, en un solo envío
+// (primero la miniatura; la cabecera X-Mini-Bytes dice dónde termina). El servidor valida, limpia y guarda.
+const FOTOS = { max: 6, maxGrande: 400 * 1024, maxMini: 80 * 1024, ladoGrande: 1200, ladoMini: 400 };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const fallo = (status, message) => Object.assign(new Error(message), { servicio: true, status });
+
+const CAMPOS = ['nombre', 'descripcion', 'categoria_id', 'proveedor_id', 'precio_base', 'pct_ganancia', 'pct_iva', 'precio_venta', 'stock', 'stock_minimo'];
+const PRECIO_MAX = 2000000000;
 const entero = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 const decimal2 = (v, min, max) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max && Math.abs(v * 100 - Math.round(v * 100)) < 1e-6;
 
 // Devuelve { error } o { datos }. La existencia de categoría y proveedor se comprueba contra la base.
 async function validar(negocio, b, actual) {
-  for (const k of Object.keys(b)) {
-    if (k === 'precio_venta') return { error: 'El precio de venta se calcula solo; no se envía' };
-    if (!CAMPOS.includes(k)) return { error: `Campo no permitido: ${k}` };
-  }
+  for (const k of Object.keys(b)) if (!CAMPOS.includes(k)) return { error: `Campo no permitido: ${k}` };
   const nombre = typeof b.nombre === 'string' ? b.nombre.trim() : '';
   if (nombre.length < 2 || nombre.length > 120) return { error: 'El nombre debe tener entre 2 y 120 caracteres' };
   const descripcion = b.descripcion == null ? '' : b.descripcion;
@@ -26,13 +32,21 @@ async function validar(negocio, b, actual) {
   if (!prov.activo && !mismo) return { error: 'Ese proveedor está inactivo' };
   if (prov.categoria_id !== b.categoria_id && !(mismo && b.categoria_id === actual.categoria_id)) return { error: 'Ese proveedor no suministra productos de esa categoría' };
   if (!entero(b.precio_base, 0, 100000000)) return { error: 'El costo debe ser un número entero de pesos, entre 0 y 100.000.000' };
-  if (!decimal2(b.pct_ganancia, 0, 1000)) return { error: 'La ganancia debe estar entre 0 y 1000 %, con máximo 2 decimales' };
   if (!decimal2(b.pct_iva, 0, 100)) return { error: 'El IVA debe estar entre 0 y 100 %, con máximo 2 decimales' };
+  const manual = b.precio_venta != null;
+  if (manual && !entero(b.precio_venta, 1, PRECIO_MAX)) return { error: 'El precio de venta debe ser un número entero de pesos, mayor que 0' };
+  let pct_ganancia = b.pct_ganancia, precio_venta = b.precio_venta;
+  if (manual && b.precio_base > 0) {
+    pct_ganancia = gananciaDesdePrecio(precio_venta, b.precio_base, b.pct_iva);
+    const minimo = Math.ceil(b.precio_base * (1 + b.pct_iva / 100) - 1e-6);   // 10.000 × 1,19 da 11900.000000000002 en coma flotante
+    if (pct_ganancia < 0) return { error: `El precio de venta no cubre el costo con IVA (mínimo $${minimo.toLocaleString('es-CO')})` };
+    if (pct_ganancia > 1000) return { error: 'Ese precio deja una ganancia superior al 1000 %; revisa el costo o el precio' };
+  } else if (!decimal2(pct_ganancia, 0, 1000)) return { error: 'La ganancia debe estar entre 0 y 1000 %, con máximo 2 decimales' };
+  if (!manual) precio_venta = precioSugerido(b.precio_base, pct_ganancia, b.pct_iva);
   if (!entero(b.stock, 0, 1000000)) return { error: 'El stock debe ser un número entero, 0 o más' };
   if (!entero(b.stock_minimo, 0, 1000000)) return { error: 'El stock mínimo debe ser un número entero, 0 o más' };
   const datos = { nombre, descripcion: descripcion.trim() || null, categoria_id: b.categoria_id, proveedor_id: b.proveedor_id,
-    precio_base: b.precio_base, pct_ganancia: b.pct_ganancia, pct_iva: b.pct_iva, stock: b.stock, stock_minimo: b.stock_minimo };
-  datos.precio_venta = calcularPrecioVenta(datos.precio_base, datos.pct_ganancia, datos.pct_iva);
+    precio_base: b.precio_base, pct_ganancia, pct_iva: b.pct_iva, precio_venta, stock: b.stock, stock_minimo: b.stock_minimo };
   return { datos };
 }
 
@@ -43,7 +57,8 @@ module.exports = ({ negocio }) => {
   const soloEditor = req => req.user.permisos.includes('inventario.editar');
 
   // Quien edita ve además costos, márgenes y productos inactivos; quien solo consulta, no.
-  const SELECT_BASE = `p.id, p.nombre, p.descripcion, p.imagen_url, p.stock, p.stock_minimo, p.precio_venta, c.nombre AS categoria, v.nombre AS proveedor`;
+  const SELECT_BASE = `p.id, p.nombre, p.descripcion, p.imagen_url, p.stock, p.stock_minimo, p.precio_venta, c.nombre AS categoria, v.nombre AS proveedor,
+    (SELECT '/api/archivos/' || f.mini_id FROM producto_foto f WHERE f.producto_id = p.id AND f.principal) AS foto_mini_url`;
   const SELECT_EDITOR = `${SELECT_BASE}, p.categoria_id, p.proveedor_id, p.precio_base, p.pct_ganancia, p.pct_iva, p.activo`;
   const FROM = `FROM producto p LEFT JOIN categoria c ON c.id = p.categoria_id LEFT JOIN proveedor v ON v.id = p.proveedor_id`;
   const fila = id => negocio.get(`SELECT ${SELECT_EDITOR} ${FROM} WHERE p.id = $1`, [id]);
@@ -87,7 +102,7 @@ module.exports = ({ negocio }) => {
     const { error, datos } = await validar(negocio, req.body || {}, antes);
     if (error) return res.status(400).json({ error });
     const cambios = {};
-    for (const k of [...CAMPOS, 'precio_venta']) if (String(antes[k] ?? null) !== String(datos[k] ?? null)) cambios[k] = [antes[k], datos[k]];
+    for (const k of CAMPOS) if (String(antes[k] ?? null) !== String(datos[k] ?? null)) cambios[k] = [antes[k], datos[k]];
     if (Object.keys(cambios).length) {
       await negocio.tx(async t => {
         await t.run(`UPDATE producto SET nombre=$1, descripcion=$2, categoria_id=$3, proveedor_id=$4, precio_base=$5, pct_ganancia=$6, pct_iva=$7, precio_venta=$8,
@@ -109,6 +124,92 @@ module.exports = ({ negocio }) => {
       await auditar(t, req, req.body.activo ? 'producto_activado' : 'producto_desactivado', id, '');
     });
     res.json(await fila(id));
+  });
+
+  // ── Fotos del producto ──
+  // Dentro de la app se sirven por /api/archivos (con sesión); el catálogo público usa /api/catalogo/imagenes.
+  const listarFotos = async id => (await negocio.all(`SELECT id, principal, ancho, alto, grande_id, mini_id, creado_en FROM producto_foto
+      WHERE producto_id = $1 AND eliminado_en IS NULL ORDER BY principal DESC, creado_en, id`, [id]))
+    .map(f => ({ id: f.id, principal: f.principal, ancho: f.ancho, alto: f.alto, creado_en: f.creado_en,
+      grandeUrl: `/api/archivos/${f.grande_id}`, miniUrl: `/api/archivos/${f.mini_id}` }));
+  const fotoDe = (t, id, fid) => UUID.test(fid) ? t.get('SELECT * FROM producto_foto WHERE id = $1 AND producto_id = $2 AND eliminado_en IS NULL', [fid, id]) : null;
+  const bloquear = (t, id) => t.get('SELECT id FROM producto WHERE id = $1 FOR UPDATE', [id]);   // un cambio de fotos a la vez por producto
+
+  r.get('/:id/fotos', async (req, res) => {
+    const id = idValido(req.params.id);
+    if (!id || !(await negocio.get('SELECT 1 FROM producto WHERE id = $1', [id]))) return res.status(404).json({ error: 'El producto no existe' });
+    res.json(await listarFotos(id));
+  });
+
+  r.post('/:id/fotos', editar, express.raw({ type: 'image/webp', limit: FOTOS.maxGrande + FOTOS.maxMini }), async (req, res) => {
+    const id = idValido(req.params.id);
+    const prod = id && await negocio.get('SELECT p.id, c.nombre AS categoria FROM producto p LEFT JOIN categoria c ON c.id = p.categoria_id WHERE p.id = $1', [id]);
+    if (!prod) return res.status(404).json({ error: 'El producto no existe' });
+    const buf = req.body;
+    if (!Buffer.isBuffer(buf) || !buf.length) return res.status(415).json({ error: 'Envía la foto en formato WebP' });
+    const nMini = Number(req.get('x-mini-bytes'));
+    if (!Number.isInteger(nMini) || nMini <= 0 || nMini >= buf.length) return res.status(400).json({ error: 'Falta la miniatura de la foto' });
+    if (nMini > FOTOS.maxMini || buf.length - nMini > FOTOS.maxGrande) return res.status(413).json({ error: 'La foto es demasiado pesada' });
+    const mini = almacen.limpiarWebp(buf.subarray(0, nMini)), grande = almacen.limpiarWebp(buf.subarray(nMini));
+    if (!mini || !grande) return res.status(400).json({ error: 'La foto no es una imagen WebP válida' });
+    if (Math.max(grande.ancho, grande.alto) > FOTOS.ladoGrande || Math.max(mini.ancho, mini.alto) > FOTOS.ladoMini)
+      return res.status(400).json({ error: `La foto admite hasta ${FOTOS.ladoGrande} px por lado y la miniatura hasta ${FOTOS.ladoMini} px` });
+
+    // imagenes/{categoría}/{id del producto}/producto_FECHA-HORA_aleatorio_grande.webp (la carpeta usa el id: el nombre puede cambiar)
+    const base = `imagenes/${almacen.slug(prod.categoria)}/${id}/${almacen.nombreBase('producto')}`;
+    const rutas = { grande: `${base}_grande.webp`, mini: `${base}_mini.webp` };
+    almacen.guardar(rutas.grande, grande.buf);
+    try {
+      almacen.guardar(rutas.mini, mini.buf);
+      await negocio.tx(async t => {
+        await bloquear(t, id);
+        const { n } = await t.get('SELECT count(*)::int AS n FROM producto_foto WHERE producto_id = $1 AND eliminado_en IS NULL', [id]);
+        if (n >= FOTOS.max) throw fallo(409, `Cada producto admite hasta ${FOTOS.max} fotos; quita una antes de subir otra`);
+        const archivo = (ruta, img) => t.get(`INSERT INTO archivo(tipo, ruta, nombre_original, mime, bytes, sha256, subido_por, entidad, entidad_id)
+          VALUES ('foto_producto', $1, 'foto', 'image/webp', $2, $3, $4, 'producto', $5) RETURNING id`, [ruta, img.buf.length, almacen.sha256(img.buf), req.user.id, String(id)]);
+        const g = await archivo(rutas.grande, grande), m = await archivo(rutas.mini, mini);
+        const f = await t.get(`INSERT INTO producto_foto(producto_id, grande_id, mini_id, ancho, alto, principal, creado_por)
+          VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [id, g.id, m.id, grande.ancho, grande.alto, n === 0, req.user.id]);
+        await auditar(t, req, 'foto_producto_agregada', id, JSON.stringify({ foto: f.id, ruta: rutas.grande, principal: n === 0,
+          metadatos_quitados: [...new Set([...grande.quitados, ...mini.quitados])] }));
+      });
+    } catch (e) { almacen.borrarFisico(rutas.grande); almacen.borrarFisico(rutas.mini); throw e; }   // sin archivos huérfanos
+    res.status(201).json(await listarFotos(id));
+  });
+
+  r.patch('/:id/fotos/:fid/principal', editar, async (req, res) => {
+    const id = idValido(req.params.id);
+    if (!id) return res.status(404).json({ error: 'La foto no existe' });
+    await negocio.tx(async t => {
+      await bloquear(t, id);
+      const f = await fotoDe(t, id, req.params.fid);
+      if (!f) throw fallo(404, 'La foto no existe');
+      if (f.principal) return;
+      await t.run('UPDATE producto_foto SET principal = false WHERE producto_id = $1 AND principal', [id]);
+      await t.run('UPDATE producto_foto SET principal = true WHERE id = $1', [f.id]);
+      await auditar(t, req, 'foto_producto_principal', id, JSON.stringify({ foto: f.id }));
+    });
+    res.json(await listarFotos(id));
+  });
+
+  // Quitar una foto: deja de verse, pero los archivos se conservan marcados como eliminados (evidencia)
+  r.delete('/:id/fotos/:fid', editar, async (req, res) => {
+    const id = idValido(req.params.id);
+    if (!id) return res.status(404).json({ error: 'La foto no existe' });
+    await negocio.tx(async t => {
+      await bloquear(t, id);
+      const f = await fotoDe(t, id, req.params.fid);
+      if (!f) throw fallo(404, 'La foto no existe');
+      await t.run('UPDATE producto_foto SET principal = false, eliminado_en = now(), eliminado_por = $1 WHERE id = $2', [req.user.id, f.id]);
+      await t.run('UPDATE archivo SET eliminado_en = now(), eliminado_por = $1 WHERE id IN ($2, $3)', [req.user.id, f.grande_id, f.mini_id]);
+      let nueva = null;
+      if (f.principal) {   // si era la principal, pasa a serlo la más antigua de las que quedan
+        nueva = await t.get('SELECT id FROM producto_foto WHERE producto_id = $1 AND eliminado_en IS NULL ORDER BY creado_en, id LIMIT 1', [id]);
+        if (nueva) await t.run('UPDATE producto_foto SET principal = true WHERE id = $1', [nueva.id]);
+      }
+      await auditar(t, req, 'foto_producto_quitada', id, JSON.stringify({ foto: f.id, nueva_principal: nueva?.id ?? null }));
+    });
+    res.json(await listarFotos(id));
   });
   return r;
 };
