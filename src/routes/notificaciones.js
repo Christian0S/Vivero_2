@@ -9,7 +9,7 @@ module.exports = ({ negocio }) => {
     const items = [];
     if (req.user.permisos.includes('inventario.ver')) {
       const { n } = await negocio.get('SELECT COUNT(*) n FROM producto WHERE activo AND stock <= stock_minimo');
-      if (n > 0) items.push({ id: 'stock_bajo', tipo: 'stock_bajo', titulo: `${n} producto${n === 1 ? '' : 's'} con stock bajo`, detalle: 'Revisa qué conviene reponer', enlace: '#/inventario?bajo=1' });
+      if (n > 0) items.push({ id: 'stock_bajo', tipo: 'stock_bajo', titulo: `${n} producto${n === 1 ? '' : 's'} con pocas unidades`, detalle: 'Revisa qué conviene reponer', enlace: '#/inventario?bajo=1' });
     }
     res.json({ total: items.length, items });
   });

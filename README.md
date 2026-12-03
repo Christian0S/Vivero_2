@@ -92,10 +92,10 @@ Para correrlo en tu equipo (Windows, con Node.js, Git y Docker Desktop):
 npm install
 npm run setup:env
 npm run db:up
-npm run db:reset
-npm test
+npm run db:inicio -- tu@correo.com   # solo en una instalación nueva (tu base actual ya tiene sus datos)
+npm test           # pruebas en bases aparte, no tocan tus datos
 npm start          # abre http://localhost:3000
 ```
 
-- [Guía de uso local](docs/guia-local.md): requisitos, comandos, usuarios de demostración y problemas frecuentes.
+- [Guía de uso local](docs/guia-local.md): requisitos, comandos, base real y bases de prueba, y problemas frecuentes.
 - [Arquitectura](docs/arquitectura.md): servicios, sesión, permisos, bases de datos, archivos y cómo extender el sistema.

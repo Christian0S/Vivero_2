@@ -65,4 +65,13 @@ function rutaAbs(rel) {
 function guardar(rel, buf) { const abs = rutaAbs(rel); fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, buf, { flag: 'wx' }); }
 function borrarFisico(rel) { try { fs.unlinkSync(rutaAbs(rel)); } catch { /* ya no estaba */ } }
 
-module.exports = { BASE, detectarImagen, sha256, nombreBase, nombreArchivo, slug, limpiarWebp, rutaAbs, guardar, borrarFisico };
+// Carpeta de un usuario: "usuarios/miguel-angel-ray-soto_b2177e8d" (nombre legible + inicio de su id, para que sea única).
+// Se decide UNA vez: si ya tiene archivos se reutiliza su carpeta, aunque después cambie su nombre (nada queda repartido).
+async function carpetaUsuario(db, id) {
+  const previa = await db.get(`SELECT ruta FROM archivo WHERE entidad IN ('perfil', 'usuario_doc') AND entidad_id = $1 AND ruta LIKE 'usuarios/%' ORDER BY creado_en LIMIT 1`, [id]);
+  if (previa) return previa.ruta.split('/').slice(0, 2).join('/');
+  const p = await db.get('SELECT nombre, apellidos FROM perfil WHERE cuenta_id = $1', [id]);
+  const nombre = slug(`${p?.nombre || ''} ${p?.apellidos || ''}`);
+  return `usuarios/${nombre === 'sin-categoria' ? 'usuario' : nombre}_${String(id).replace(/-/g, '').slice(0, 8)}`;
+}
+module.exports = { BASE, carpetaUsuario, detectarImagen, sha256, nombreBase, nombreArchivo, slug, limpiarWebp, rutaAbs, guardar, borrarFisico };

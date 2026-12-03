@@ -1,5 +1,6 @@
 import { api } from '../api.js';
-import { esc, avatar, toast, fmtTel } from '../ui.js';
+import { esc, avatar, toast, fmtTel, botonIcono } from '../ui.js';
+import { seccionDocumentos } from '../documentos.js';
 export const title = 'Mi perfil';
 const ROL = { administrador: 'Administrador', gerente: 'Gerente', empleado: 'Empleado', proveedor: 'Proveedor' };
 
@@ -27,11 +28,12 @@ export async function render(root, { user, alive }) {
     <div class="grid two">
       <section class="card card-pad">
         <h2 style="margin-bottom:1rem">Datos personales</h2>
-        <div class="perfil-foto">${avatar(yo.nombreCorto, yo.fotoUrl, 'xl')}
-          <div><div class="acts"><button class="btn sm" id="foto-elegir" type="button">${yo.fotoUrl ? 'Cambiar foto' : 'Subir foto'}</button>
-            ${yo.fotoUrl ? '<button class="btn sm" id="foto-quitar" type="button">Quitar</button>' : ''}</div>
-            <p class="hint muted" style="font-size:.8rem;margin-top:.5rem">JPG, PNG o WebP. Se recorta en cuadrado.</p></div>
-          <input type="file" id="foto-input" accept="image/jpeg,image/png,image/webp" hidden></div>
+        <div class="dlg-prod perfil-foto"><div class="foto-editable">${avatar(yo.nombreCorto, yo.fotoUrl, 'xl')}
+            ${botonIcono('camera', yo.fotoUrl ? 'Cambiar foto' : 'Agregar foto', 'id="foto-elegir"', yo.fotoUrl ? 'Cambiar mi foto' : 'Agregar mi foto')}
+            ${yo.fotoUrl ? botonIcono('trash', 'Quitar foto', 'id="foto-quitar" data-foto="quitar"', 'Quitar mi foto') : ''}
+            <input type="file" id="foto-input" accept="image/jpeg,image/png,image/webp" hidden></div>
+          <div><strong>${esc(yo.nombreCorto)}</strong><p class="muted">JPG, PNG o WebP. Se recorta en cuadrado.</p>
+            <p class="foto-nota" id="foto-nota" hidden><span></span> <button type="button" class="btn sm" id="foto-deshacer">Deshacer</button></p></div></div>
         <form id="f-datos" class="form-grid" novalidate>
           <div class="form-error" id="e-datos" role="alert" hidden></div>
           <div class="field"><label for="p-nom">Nombre</label><input class="input" id="p-nom" maxlength="80" value="${esc(yo.nombre)}" required></div>
@@ -63,22 +65,28 @@ export async function render(root, { user, alive }) {
           <div class="dlg-actions"><button class="btn primary" type="submit">Cambiar contraseña</button></div>
         </form>
       </section>
-    </div>`;
+    </div>
+    <section class="card card-pad" style="margin-top:1rem"><h2 style="margin-bottom:.4rem">Mis documentos</h2><div id="docs"></div></section>`;
     enlazar();
+    seccionDocumentos(root.querySelector('#docs'), yo.id);
   };
 
+  let fotoPendiente = null, quitarFoto = false;
   const avisar = () => window.dispatchEvent(new Event('perfil:cambio'));   // repinta el encabezado
   function enlazar() {
-    const input = root.querySelector('#foto-input');
+    // Igual que la foto del producto: cambiar o quitar la foto queda PENDIENTE (vista previa) hasta «Guardar cambios»
+    const input = root.querySelector('#foto-input'), caja = root.querySelector('.foto-editable');
+    const nota = texto => { root.querySelector('#foto-nota span').textContent = texto; root.querySelector('#foto-nota').hidden = !texto; };
+    const verAvatar = src => { const a = caja.querySelector('.avatar'); a.innerHTML = src ? `<img src="${esc(src)}" alt="">` : esc(a.dataset.ini); };
+    fotoPendiente = null; quitarFoto = false;
     root.querySelector('#foto-elegir').onclick = () => input.click();
     input.onchange = async () => {
-      const f = input.files[0]; if (!f) return;
-      try { const blob = await reducir(f); yo = await api('/me/foto', { method: 'PUT', blob }); toast('Foto actualizada'); pintar(); avisar(); }
+      const f = input.files[0]; input.value = ''; if (!f) return;
+      try { fotoPendiente = await reducir(f); quitarFoto = false; verAvatar(URL.createObjectURL(fotoPendiente)); nota('Foto nueva: se guarda al pulsar «Guardar cambios».'); }
       catch (ex) { toast(ex.message, 'error'); }
-      input.value = '';
     };
-    const q = root.querySelector('#foto-quitar');
-    if (q) q.onclick = async () => { try { yo = await api('/me/foto', { method: 'DELETE' }); toast('Foto eliminada'); pintar(); avisar(); } catch (ex) { toast(ex.message, 'error'); } };
+    root.querySelector('#foto-quitar')?.addEventListener('click', () => { fotoPendiente = null; quitarFoto = true; verAvatar(null); nota('Tu foto se quitará al pulsar «Guardar cambios».'); });
+    root.querySelector('#foto-deshacer').onclick = () => { fotoPendiente = null; quitarFoto = false; verAvatar(yo.fotoUrl); nota(''); };
 
     root.querySelector('#f-datos').addEventListener('submit', async e => {
       e.preventDefault();
@@ -89,8 +97,13 @@ export async function render(root, { user, alive }) {
       if (v('#p-tel') !== fmtTel(yo.telefono)) cambios.telefono = v('#p-tel');
       if (v('#p-ciu') !== yo.ciudad) cambios.ciudad = v('#p-ciu');
       if (v('#p-dir') !== yo.direccion) cambios.direccion = v('#p-dir');
-      if (!Object.keys(cambios).length) { toast('No hay cambios para guardar'); return; }
-      try { yo = await api('/me', { method: 'PATCH', body: cambios }); toast('Datos guardados'); pintar(); avisar(); }
+      if (!Object.keys(cambios).length && !fotoPendiente && !quitarFoto) { toast('No hay cambios para guardar'); return; }
+      try {
+        if (Object.keys(cambios).length) yo = await api('/me', { method: 'PATCH', body: cambios });
+        if (fotoPendiente) yo = await api('/me/foto', { method: 'PUT', blob: fotoPendiente });
+        else if (quitarFoto) yo = await api('/me/foto', { method: 'DELETE' });
+        toast('Cambios guardados'); pintar(); avisar();
+      }
       catch (ex) { err.textContent = ex.message; err.hidden = false; }
     });
 

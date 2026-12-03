@@ -1,7 +1,7 @@
 // Fotos de producto (Fase 4B): el navegador prepara dos WebP (grande y miniatura) y los sube en un solo envío.
 // El servidor revisa, quita metadatos (GPS…) y guarda. Aquí solo se reduce para que viaje liviano.
 import { api } from './api.js';
-import { esc, toast } from './ui.js';
+import { esc, toast, botonIcono } from './ui.js';
 
 const LIM = { max: 6, ladoGrande: 1200, ladoMini: 400, kbGrande: 400, kbMini: 80 };
 
@@ -33,55 +33,98 @@ export async function prepararFoto(file) {
   } finally { bmp.close?.(); }
 }
 
-// Sección «Fotos» dentro del formulario de un producto ya creado. onCambio(fotos) avisa para refrescar la lista.
-export function seccionFotos(cont, productoId, { onCambio } = {}) {
-  let fotos = [], ocupado = false;
+// Galería del producto (fotos adicionales; la principal se cambia desde «Editar»).
+// Igual que en todo el sistema: agregar, quitar o hacer principal queda PENDIENTE (con vista previa) hasta «Guardar galería».
+//   onVista(lista)  -> cómo quedaría la galería (para pintarla arriba mientras hay cambios pendientes)
+//   onCambio(fotos) -> después de guardar, con las fotos ya guardadas
+export function seccionFotos(cont, productoId, { onCambio, onVista, inicial } = {}) {
   const url = `/productos/${productoId}/fotos`;
+  let fotos = [], ocupado = false, sec = 0;
+  const pend = { nuevas: [], quitar: new Set(), principal: null };
+  const hayPendientes = () => pend.nuevas.length || pend.quitar.size || pend.principal;
+  const limpiar = () => { pend.nuevas.forEach(n => URL.revokeObjectURL(n.miniUrl) || URL.revokeObjectURL(n.grandeUrl)); pend.nuevas = []; pend.quitar.clear(); pend.principal = null; };
+  const total = () => fotos.length - pend.quitar.size + pend.nuevas.length;
+
+  // Cómo quedaría: principal primero, luego las demás; sin las que se quitan; con las nuevas al final
+  const vista = () => {
+    const quedan = fotos.filter(f => !pend.quitar.has(f.id)).map(f => ({ ...f, principal: pend.principal ? f.id === pend.principal : f.principal }));
+    if (!quedan.some(f => f.principal) && quedan.length) quedan[0] = { ...quedan[0], principal: true };   // como hace el servidor
+    const lista = [...quedan.filter(f => f.principal), ...quedan.filter(f => !f.principal), ...pend.nuevas.map((n, i) => ({ ...n, principal: !quedan.length && i === 0 }))];
+    return lista.map(f => ({ grande: f.grandeUrl, mini: f.miniUrl, credito: f.credito, credito_url: f.credito_url, principal: f.principal }));
+  };
 
   const pintar = () => {
-    const lleno = fotos.length >= LIM.max;
-    cont.innerHTML = `<div class="fotos-head"><div><strong>Fotos</strong> <span class="muted">(${fotos.length} de ${LIM.max})</span>
-        <p class="hint">La principal es la que se ve en el catálogo. Se quitan los datos ocultos de la foto (como la ubicación).</p></div>
-        <button class="btn sm" type="button" data-f="subir" ${lleno || ocupado ? 'disabled' : ''}>${ocupado ? 'Subiendo…' : 'Agregar fotos'}</button>
+    const principalActual = pend.principal || fotos.find(f => f.principal)?.id;
+    const extras = fotos.filter(f => f.id !== principalActual), lleno = total() >= LIM.max;
+    const tile = (f, nueva) => {
+      const quitada = !nueva && pend.quitar.has(f.id);
+      const etiqueta = nueva ? '<span class="badge info">Nueva</span>' : quitada ? '<span class="badge danger">Se quitará</span>' : '';
+      const acts = nueva ? botonIcono('trash', 'Descartar', `data-f="descartar" data-id="${f.id}"`, 'Descartar esta foto nueva')
+        : quitada ? botonIcono('eye', 'Conservar', `data-f="conservar" data-id="${f.id}"`, 'Conservar esta foto')
+        : `${botonIcono('star', 'Hacer principal', `data-f="principal" data-id="${f.id}"`, 'Hacer principal esta foto')}${botonIcono('trash', 'Quitar', `data-f="quitar" data-id="${f.id}"`, 'Quitar esta foto de la galería')}`;
+      return `<li class="${quitada ? 'quitada' : ''}"><img src="${esc(f.miniUrl)}" alt="" loading="lazy">${etiqueta}<div class="fotos-acts">${acts}</div></li>`;
+    };
+    const items = [...extras.map(f => tile(f, false)), ...pend.nuevas.map(n => tile(n, true))];
+    cont.innerHTML = `<div class="fotos-head"><div><strong>Galería</strong> <span class="muted">(${total()} de ${LIM.max} fotos en total)</span>
+        <p class="hint">Fotos extra que se ven en el detalle del producto. La foto principal se cambia desde «Editar».</p></div>
+        ${botonIcono('plus', 'Agregar fotos', `data-f="subir" ${lleno || ocupado ? 'disabled' : ''}`, 'Agregar fotos a la galería')}
         <input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden></div>
-      ${fotos.length ? `<ul class="fotos-grid">${fotos.map(f => `<li class="${f.principal ? 'es-principal' : ''}">
-          <img src="${esc(f.miniUrl)}" alt="" loading="lazy">
-          ${f.principal ? '<span class="badge ok">Principal</span>' : ''}
-          <div class="fotos-acts">${f.principal ? '' : `<button class="btn sm" type="button" data-f="principal" data-id="${f.id}">Principal</button>`}
-            <button class="btn sm" type="button" data-f="quitar" data-id="${f.id}" aria-label="Quitar foto">Quitar</button></div></li>`).join('')}</ul>`
-        : '<p class="fotos-vacio muted">Sin fotos: el catálogo muestra la imagen de la categoría.</p>'}`;
+      ${pend.principal ? '<p class="foto-nota">La foto marcada pasará a ser la principal; la actual quedará en la galería.</p>' : ''}
+      ${items.length ? `<ul class="fotos-grid">${items.join('')}</ul>` : `<p class="fotos-vacio muted">${fotos.length ? 'Aún no hay fotos adicionales.' : 'Sin fotos: la primera que agregues quedará como principal.'}</p>`}
+      ${hayPendientes() ? `<div class="fotos-pend"><span class="foto-nota">Cambios pendientes: se guardan al pulsar «Guardar galería».</span>
+        <button class="btn sm" type="button" data-f="deshacer" ${ocupado ? 'disabled' : ''}>Deshacer</button>
+        <button class="btn sm primary" type="button" data-f="guardar" ${ocupado ? 'disabled' : ''}>${ocupado ? 'Guardando…' : 'Guardar galería'}</button></div>` : ''}`;
+    // la foto que será principal se resalta
+    if (pend.principal) cont.querySelector(`[data-f="principal"][data-id="${pend.principal}"]`)?.closest('li')?.classList.add('es-principal');
+    onVista?.(vista());
   };
-  const actualizar = lista => { fotos = lista; pintar(); onCambio?.(fotos); };
 
   cont.addEventListener('click', async e => {
-    const b = e.target.closest('[data-f]'); if (!b || ocupado) return;
-    if (b.dataset.f === 'subir') return cont.querySelector('input[type=file]').click();
-    try {
-      if (b.dataset.f === 'principal') { actualizar(await api(`${url}/${b.dataset.id}/principal`, { method: 'PATCH' })); toast('Foto principal actualizada'); }
-      if (b.dataset.f === 'quitar') {
-        if (b.dataset.confirmar !== '1') { b.dataset.confirmar = '1'; b.textContent = '¿Quitar?'; b.classList.add('danger'); return; }   // segundo clic confirma
-        actualizar(await api(`${url}/${b.dataset.id}`, { method: 'DELETE' })); toast('Foto quitada');
-      }
-    } catch (ex) { toast(ex.message, 'error'); }
+    const b = e.target.closest('[data-f]'); if (!b || ocupado || b.disabled) return;
+    const id = b.dataset.id;
+    switch (b.dataset.f) {
+      case 'subir': return cont.querySelector('input[type=file]').click();
+      case 'quitar': pend.quitar.add(id); if (pend.principal === id) pend.principal = null; break;
+      case 'conservar': pend.quitar.delete(id); break;
+      case 'descartar': { const n = pend.nuevas.find(x => x.id === id); if (n) { URL.revokeObjectURL(n.miniUrl); URL.revokeObjectURL(n.grandeUrl); } pend.nuevas = pend.nuevas.filter(x => x.id !== id); break; }
+      case 'principal': pend.principal = pend.principal === id ? null : id; pend.quitar.delete(id); break;
+      case 'deshacer': limpiar(); break;
+      case 'guardar': return guardar();
+    }
+    pintar();
   });
 
   cont.addEventListener('change', async e => {
     if (e.target.type !== 'file') return;
-    const archivos = [...e.target.files].slice(0, LIM.max - fotos.length); e.target.value = '';
-    if (!archivos.length) return;
+    const elegidos = [...e.target.files], cupo = LIM.max - total(); e.target.value = '';
+    if (elegidos.length > cupo) toast(`Solo caben ${cupo} foto(s) más (máximo ${LIM.max} por producto)`, 'error');
     ocupado = true; pintar();
-    let subidas = 0;
-    for (const file of archivos) {
-      try {
-        const { grande, mini } = await prepararFoto(file);
-        fotos = await api(url, { method: 'POST', blob: new Blob([mini, grande], { type: 'image/webp' }), headers: { 'X-Mini-Bytes': String(mini.size) } });
-        subidas++;
-      } catch (ex) { toast(ex.message, 'error'); }
+    for (const file of elegidos.slice(0, cupo)) {
+      try { const { grande, mini } = await prepararFoto(file); pend.nuevas.push({ id: `n${++sec}`, grande, mini, miniUrl: URL.createObjectURL(mini), grandeUrl: URL.createObjectURL(grande) }); }
+      catch (ex) { toast(ex.message, 'error'); }
     }
-    ocupado = false; actualizar(fotos);
-    if (subidas) toast(subidas === 1 ? 'Foto agregada' : `${subidas} fotos agregadas`);
+    ocupado = false; pintar();
   });
 
+  async function guardar() {
+    ocupado = true; pintar();
+    const errores = [];
+    try {
+      for (const fid of pend.quitar) { try { await api(`${url}/${fid}`, { method: 'DELETE' }); } catch (ex) { errores.push(ex.message); } }
+      for (const n of pend.nuevas) {
+        try { await api(url, { method: 'POST', blob: new Blob([n.mini, n.grande], { type: 'image/webp' }), headers: { 'X-Mini-Bytes': String(n.mini.size) } }); }
+        catch (ex) { errores.push(ex.message); }
+      }
+      if (pend.principal) { try { await api(`${url}/${pend.principal}/principal`, { method: 'PATCH' }); } catch (ex) { errores.push(ex.message); } }
+      fotos = await api(url);
+    } finally { limpiar(); ocupado = false; }
+    pintar(); onCambio?.(fotos);
+    if (errores.length) toast(`Algunos cambios no se guardaron: ${errores[0]}`, 'error'); else toast('Galería guardada');
+  }
+
+  const control = { pendientes: () => !!hayPendientes() };   // quien abre la galería puede preguntar antes de cerrar
+  if (inicial) { fotos = inicial; pintar(); return control; }   // ya cargadas
   cont.innerHTML = '<p class="muted">Cargando fotos…</p>';
-  api(url).then(actualizar).catch(ex => { cont.innerHTML = `<p class="form-error">${esc(ex.message)}</p>`; });
+  api(url).then(lista => { fotos = lista; pintar(); }).catch(ex => { cont.innerHTML = `<p class="form-error">${esc(ex.message)}</p>`; });
+  return control;
 }

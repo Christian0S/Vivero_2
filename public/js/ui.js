@@ -51,10 +51,23 @@ const P = {
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0112 5c6.5 0 10 7 10 7a17 17 0 01-3.2 4.1M6.6 6.6C3.7 8.4 2 12 2 12s3.5 7 10 7a9.6 9.6 0 005.4-1.6"/><path d="M9.9 9.9a3 3 0 004.2 4.2"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/>',
+  chat: '<path d="M4 20l1.5-4A8 8 0 1112 20a8 8 0 01-4-1z"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 011-1h10"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
+  download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  upload: '<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',  tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/>',
 };
 // Botón de solo ícono con su descripción: se ve al pasar el mouse o al enfocarlo con el teclado (y la lee el lector de pantalla)
 // texto: lo que dice el globo ("Editar"); etiqueta: lo que oye el lector de pantalla ("Editar Helecho")
+// Lo mismo, pero como enlace (WhatsApp, correo, descargar)
+export const enlaceIcono = (nombre, texto, href, attrs = '', etiqueta = texto) =>
+  `<a class="btn icon-sm" href="${esc(href)}" aria-label="${esc(etiqueta)}" data-tip="${esc(texto)}" ${attrs}>${icon(nombre)}</a>`;
 export const botonIcono = (nombre, texto, attrs = '', etiqueta = texto) =>
   `<button class="btn icon-sm" type="button" aria-label="${esc(etiqueta)}" data-tip="${esc(texto)}" ${attrs}>${icon(nombre)}</button>`;
 export const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${P[n] || ''}</svg>`;
@@ -87,11 +100,23 @@ export function toast(msg, type = '') {
 }
 
 // Ventana modal accesible (usa <dialog>: foco atrapado y Esc de serie). cerrable:false la hace obligatoria.
-export function dialogo(html, { cerrable = true, clase = '' } = {}) {
+// Valor de una característica para mostrar: "45 cm", "Sí", "1,5 kg", "Semisombra"
+export const valorCaracteristica = k => k.tipo === 'si_no' ? (k.valor === 'si' ? 'Sí' : 'No')
+  : k.tipo === 'numero' ? `${Number(k.valor).toLocaleString('es-CO', { maximumFractionDigits: 2 })}${k.unidad ? ` ${k.unidad}` : ''}` : k.valor;
+export const listaCaracteristicas = lista => !lista?.length ? ''
+  : `<dl class="detalle-datos caracteristicas">${lista.map(k => `<div><dt>${esc(k.nombre)}</dt><dd>${esc(valorCaracteristica(k))}</dd></div>`).join('')}</dl>`;
+
+// Si el diálogo trae un formulario (crear o editar), NO se cierra al hacer clic afuera ni con Escape:
+// solo con «Cancelar» o con la X, para no perder lo escrito por un clic accidental.
+export function dialogo(html, { cerrable = true, clase = '', protegido: forzar = false } = {}) {
   const d = document.createElement('dialog');
-  d.className = `dlg ${clase}`.trim(); d.innerHTML = `<div class="dlg-in">${html}</div>`;
-  if (!cerrable) d.addEventListener('cancel', e => e.preventDefault());
-  d.addEventListener('click', e => { if (cerrable && e.target === d) d.close(); });
+  const protegido = forzar || !cerrable || /<form[\s>]/i.test(html);
+  d.className = `dlg ${clase}`.trim();
+  d.innerHTML = `<div class="dlg-in">${cerrable ? '<button class="dlg-x" type="button" data-dlg-x aria-label="Cerrar" title="Cerrar">×</button>' : ''}${html}</div>`;
+  // d.puedeCerrar (opcional): quien abre el diálogo puede pedir confirmación antes de cerrarlo con la X
+  d.querySelector('[data-dlg-x]')?.addEventListener('click', () => { if (d.puedeCerrar?.() !== false) d.close(); });
+  if (protegido) d.addEventListener('cancel', e => e.preventDefault());
+  d.addEventListener('click', e => { if (!protegido && e.target === d) d.close(); });
   d.addEventListener('close', () => d.remove());
   document.body.append(d); d.showModal();
   return d;

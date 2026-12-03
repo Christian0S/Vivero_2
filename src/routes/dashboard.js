@@ -28,7 +28,8 @@ module.exports = ({ negocio }) => {
       negocio.get('SELECT COUNT(*) n FROM proveedor WHERE activo'),
       negocio.get(`SELECT COUNT(*) n FROM orden_compra WHERE ${ABIERTAS}`),
       negocio.all('SELECT estado, COUNT(*) n FROM orden_compra GROUP BY estado'),
-      negocio.all(`SELECT p.id, p.nombre, p.stock, p.stock_minimo, p.imagen_url, v.nombre AS proveedor
+      negocio.all(`SELECT p.id, p.nombre, p.stock, p.stock_minimo, p.imagen_url, v.nombre AS proveedor,
+        (SELECT '/api/archivos/' || f.mini_id FROM producto_foto f WHERE f.producto_id = p.id AND f.principal) AS foto_mini_url
         FROM producto p LEFT JOIN proveedor v ON v.id = p.proveedor_id
         WHERE p.activo AND p.stock <= p.stock_minimo
         ORDER BY (p.stock - p.stock_minimo), p.nombre LIMIT 6`),

@@ -28,6 +28,32 @@ module.exports = ({ negocio }) => {
       WHERE p.activo ORDER BY p.nombre`));
   });
 
+  // Categorías activas (aunque aún no tengan productos): con ellas se arman los filtros del catálogo
+  r.get('/categorias', async (req, res) => {
+    res.set('Cache-Control', 'public, max-age=60');
+    res.json(await negocio.all(`SELECT c.nombre, c.descripcion, c.imagen_url,
+        (SELECT count(*)::int FROM producto p WHERE p.categoria_id = c.id AND p.activo) AS productos
+      FROM categoria c WHERE c.activo ORDER BY c.nombre`));
+  });
+
+  // Detalle público de un producto activo: descripción y galería (la principal primero). Sin costo, proveedor ni stock exacto.
+  r.get('/:id', async (req, res, next) => {
+    if (!/^[1-9][0-9]{0,9}$/.test(req.params.id) || Number(req.params.id) > 2147483647) return next();
+    const id = Number(req.params.id);
+    const p = await negocio.get(`SELECT p.id, p.nombre, p.descripcion, p.imagen_url, p.precio_venta, c.nombre AS categoria,
+        CASE WHEN p.stock <= 0 THEN 'agotado' WHEN p.stock <= p.stock_minimo THEN 'pocas' ELSE 'disponible' END AS disponibilidad
+      FROM producto p LEFT JOIN categoria c ON c.id = p.categoria_id WHERE p.id = $1 AND p.activo`, [id]);
+    if (!p) return res.status(404).json({ error: 'Ese producto no está disponible' });
+    p.fotos = (await negocio.all(`SELECT grande_id, mini_id, ancho, alto, credito, credito_url FROM producto_foto WHERE producto_id = $1 AND eliminado_en IS NULL
+      ORDER BY principal DESC, creado_en, id`, [id])).map(f => ({ mini: `/api/catalogo/imagenes/${f.mini_id}`, grande: `/api/catalogo/imagenes/${f.grande_id}`, ancho: f.ancho, alto: f.alto, credito: f.credito, credito_url: f.credito_url }));
+    // Características marcadas como públicas (las internas solo se ven en el inventario)
+    p.caracteristicas = await negocio.all(`SELECT k.nombre, k.tipo, k.unidad, pc.valor FROM caracteristica k
+        JOIN producto_caracteristica pc ON pc.caracteristica_id = k.id AND pc.producto_id = $1
+      WHERE k.categoria_id = (SELECT categoria_id FROM producto WHERE id = $1) AND k.activo AND k.publico ORDER BY k.orden, k.nombre`, [id]);
+    res.set('Cache-Control', 'public, max-age=60');
+    res.json(p);
+  });
+
   // Imágenes públicas: SOLO fotos de producto vigentes y de productos activos. Ningún otro archivo sale por aquí.
   r.get('/imagenes/:id', async (req, res) => {
     if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'Imagen no encontrada' });

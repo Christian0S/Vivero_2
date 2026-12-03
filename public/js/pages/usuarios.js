@@ -1,5 +1,6 @@
 import { api } from '../api.js';
-import { esc, dialogo, toast, norm, debounce, avatar, fechaHora, fmtTel, copiar } from '../ui.js';
+import { esc, dialogo, toast, norm, debounce, avatar, fechaHora, fmtTel, copiar, botonIcono } from '../ui.js';
+import { seccionDocumentos } from '../documentos.js';
 export const title = 'Usuarios';
 const ROL = { administrador: 'Administrador', gerente: 'Gerente', empleado: 'Empleado', proveedor: 'Proveedor' };
 const ORDEN = Object.keys(ROL);   // orden lógico, no alfabético
@@ -16,20 +17,21 @@ export async function render(root, { user, alive }) {
 
   root.innerHTML = `<div class="page-head"><div><h1>Usuarios</h1><p id="count"></p></div><button class="btn primary" id="nuevo" type="button">Nuevo usuario</button></div>
     <div class="toolbar"><input class="input" id="q" type="search" placeholder="Buscar por nombre, correo, cargo o teléfono…" aria-label="Buscar usuarios"></div>
-    <div class="card"><div class="table-wrap"><table><thead><tr><th>Usuario</th><th>Rol</th><th>Estado</th><th>Último acceso</th><th class="num">Acciones</th></tr></thead><tbody id="rows"></tbody></table></div></div>`;
+    <div class="card"><div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th><th>Usuario</th><th>Rol</th><th>Estado</th><th>Último acceso</th></tr></thead><tbody id="rows"></tbody></table></div></div>`;
   const rows = root.querySelector('#rows'), q = root.querySelector('#q'), count = root.querySelector('#count');
 
   function dibujar() {
     const t = norm(q.value);
     const ver = lista.filter(u => !t || norm(`${u.nombre} ${u.apellidos} ${u.email} ${u.cargo} ${u.telefono}`).includes(t));
     count.textContent = `${ver.length} de ${lista.length} cuentas`;
-    rows.innerHTML = ver.map(u => `<tr data-id="${esc(u.id)}">
+    // Acciones con íconos a la izquierda (igual que en Inventario): se alcanzan sin desplazar la tabla
+    rows.innerHTML = ver.map(u => `<tr data-id="${esc(u.id)}"><td class="acts-col"><div class="acts">${botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar a ${u.nombreCorto}`)}${
+        botonIcono('key', 'Restablecer clave', 'data-acc="reset"', `Restablecer la clave de ${u.nombreCorto}`)}${botonIcono('file', 'Documentos', 'data-acc="docs"', `Documentos de ${u.nombreCorto}`)}</div></td>
       <td><div class="prod">${avatar(u.nombreCorto, u.fotoUrl)}<div><strong>${esc(u.nombre)} ${esc(u.apellidos)}</strong><small>${esc(u.email)}</small>
         <small>${[u.cargo, u.telefono ? fmtTel(u.telefono) : ''].filter(Boolean).map(esc).join(' · ') || '<span class="muted">Sin cargo ni teléfono</span>'}</small></div></div></td>
       <td><span class="badge info">${esc(ROL[u.rol] || u.rol)}</span></td>
       <td><span class="badge ${u.activo ? 'ok' : 'danger'}">${u.activo ? 'Activo' : 'Inactivo'}</span> ${u.debeCambiarClave ? '<span class="badge warn">Clave pendiente</span>' : ''}</td>
-      <td>${esc(fechaHora(u.ultimoAcceso))}</td>
-      <td><div class="acts"><button class="btn sm" data-acc="editar" type="button">Editar</button><button class="btn sm" data-acc="reset" type="button">Restablecer clave</button></div></td></tr>`).join('')
+      <td>${esc(fechaHora(u.ultimoAcceso))}</td></tr>`).join('')
       || '<tr><td colspan="5" class="empty">Sin resultados.</td></tr>';
   }
   const recargar = async () => { lista = await api('/admin/usuarios'); dibujar(); };
@@ -94,6 +96,10 @@ export async function render(root, { user, alive }) {
   rows.addEventListener('click', e => {
     const b = e.target.closest('[data-acc]'); if (!b) return;
     const u = lista.find(x => x.id === b.closest('tr').dataset.id); if (!u) return;
+    if (b.dataset.acc === 'docs') {
+      const d = dialogo(`<h2>Documentos de ${esc(u.nombreCorto)}</h2><div id="docs-u" style="margin-top:1rem"></div>`, { clase: 'wide', protegido: true });   // trae un formulario de subida
+      return seccionDocumentos(d.querySelector('#docs-u'), u.id, { propios: false });
+    }
     if (b.dataset.acc === 'editar') {
       formulario(`Editar a ${u.nombreCorto}`, u, async f => {
         // Solo se envía lo que cambió

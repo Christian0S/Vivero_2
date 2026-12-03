@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, initials, norm, debounce, stars, fmtTel, urlWhatsapp, copiar, toast } from '../ui.js';
+import { esc, initials, norm, debounce, stars, fmtTel, urlWhatsapp, copiar, toast, dialogo, money, img, settleImages, botonIcono, enlaceIcono } from '../ui.js';
 import { formularioProveedor } from '../proveedor-form.js';
 export const title = 'Proveedores';
 
@@ -10,7 +10,7 @@ export async function render(root, { user, alive }) {
   const vivero = info.nombre || 'el vivero';
   const cats = [...new Set(data.map(p => p.categoria).filter(Boolean))].sort();
   const st = { q: '', cat: '' };
-  root.innerHTML = `<div class="page-head"><div><h1>Proveedores</h1><p id="count"></p></div></div>
+  root.innerHTML = `<div class="page-head"><div><h1>Proveedores</h1><p id="count"></p></div>${editor ? '<button class="btn primary" id="nuevo" type="button">Nuevo proveedor</button>' : ''}</div>
     <div class="toolbar"><input class="input" id="q" type="search" placeholder="Buscar por nombre o ciudad…" aria-label="Buscar"></div>
     <div class="chips" style="margin-bottom:1rem" id="chips">${['', ...cats].map(c => `<button class="chip" type="button" data-c="${esc(c)}" aria-pressed="${c === ''}">${esc(c || 'Todas')}</button>`).join('')}</div>
     <div class="grid cards" id="list"></div>`;
@@ -20,15 +20,16 @@ export async function render(root, { user, alive }) {
   const numero = p => p.telefono
     ? `<button class="copiable" type="button" data-copiar="${esc(p.telefono)}" title="Copiar teléfono">${esc(fmtTel(p.telefono))}</button>${!p.whatsapp ? ' <span class="badge">Sin WhatsApp</span>' : ''}`
     : '<span class="muted">Sin teléfono</span>';
+  // Acciones con íconos (con globo de ayuda) para ahorrar espacio en la tarjeta
   const acciones = p => {
     const b = [];
-    if (p.whatsapp) b.push(`<a class="btn sm primary" href="${esc(urlWhatsapp(p.whatsapp, `Hola ${p.nombre}, le escribimos de ${vivero}.`))}" target="_blank" rel="noopener noreferrer">WhatsApp</a>`);
-    if (p.telefono) b.push(`<button class="btn sm" type="button" data-copiar="${esc(p.telefono)}">Copiar teléfono</button>`);
-    if (p.correo) b.push(`<a class="btn sm" href="mailto:${esc(p.correo)}">Correo</a>`);
-    if (editor) b.push(`<button class="btn sm" type="button" data-editar="${p.id}">Editar</button>`);
-    return b.length ? `<div class="acts" style="justify-content:flex-start">${b.join('')}</div>` : '';
-  };
-  function draw() {
+    if (p.whatsapp) b.push(enlaceIcono('chat', 'WhatsApp', urlWhatsapp(p.whatsapp, `Hola ${p.nombre}, le escribimos de ${vivero}.`), 'target="_blank" rel="noopener noreferrer"', `Escribir por WhatsApp a ${p.nombre}`));
+    if (p.telefono) b.push(botonIcono('copy', 'Copiar teléfono', `data-copiar="${esc(p.telefono)}"`, `Copiar el teléfono de ${p.nombre}`));
+    if (p.correo) b.push(enlaceIcono('mail', 'Correo', `mailto:${p.correo}`, '', `Escribir un correo a ${p.nombre}`));
+    b.push(botonIcono('list', `Artículos (${p.productos ?? 0})`, `data-detalle="${p.id}"`, `Ver los ${p.productos ?? 0} artículos de ${p.nombre}`));
+    if (editor) b.push(botonIcono('edit', 'Editar', `data-editar="${p.id}"`, `Editar a ${p.nombre}`));
+    return b.length ? `<div class="acts prov-acts">${b.join('')}</div>` : '';
+  };  function draw() {
     const q = norm(st.q);
     const rows = data.filter(p => (!st.cat || p.categoria === st.cat) && (!q || norm(p.nombre + ' ' + (p.ciudad || '')).includes(q)));
     count.textContent = `${rows.length} de ${data.length} proveedores`;
@@ -42,12 +43,38 @@ export async function render(root, { user, alive }) {
   list.addEventListener('click', async e => {
     const c = e.target.closest('[data-copiar]');
     if (c) return copiar(c.dataset.copiar, 'Teléfono copiado exitosamente');
+    const det = e.target.closest('[data-detalle]');
+    if (det) return detalle(data.find(x => x.id === Number(det.dataset.detalle)));
     const ed = e.target.closest('[data-editar]');
     if (!ed) return;
     const p = data.find(x => x.id === Number(ed.dataset.editar));
     let opciones; try { opciones = await api('/proveedores/opciones'); } catch (ex) { toast(ex.message, 'error'); return; }
     formularioProveedor({ p, opciones, alGuardar: fila => { Object.assign(p, fila); draw(); } });
   });
+  // Detalle del proveedor: sus datos y el listado de artículos que suministra
+  const NIVEL = p => p.stock <= 0 ? ['agotado', 'Agotado'] : p.stock <= p.stock_minimo ? ['bajo', 'Bajo'] : p.stock <= p.stock_minimo * 2 ? ['medio', 'Medio'] : ['alto', 'Alto'];
+  async function detalle(p) {
+    let items;
+    try { items = await api(`/proveedores/${p.id}/productos`); } catch (ex) { toast(ex.message, 'error'); return; }
+    const costos = items.some(i => 'precio_base' in i), activos = items.filter(i => i.activo);
+    const d = dialogo(`<div class="dlg-prod"><span class="avatar xl">${esc(initials(p.nombre))}</span><div><h2>${esc(p.nombre)}</h2>
+        <p class="muted">${esc(p.categoria || 'Sin categoría')}${p.ciudad ? ` · ${esc(p.ciudad)}` : ''}</p>${stars(p.promedio, p.calificaciones)}</div></div>
+      <dl class="detalle-datos" style="margin:1rem 0">${p.telefono ? `<div><dt>Teléfono</dt><dd>${esc(fmtTel(p.telefono))}</dd></div>` : ''}${p.correo ? `<div><dt>Correo</dt><dd>${esc(p.correo)}</dd></div>` : ''}
+        ${p.direccion ? `<div><dt>Dirección</dt><dd>${esc(p.direccion)}</dd></div>` : ''}${p.numero_doc ? `<div><dt>Documento</dt><dd>${esc(`${p.tipo_doc || ''} ${p.numero_doc}`.trim())}</dd></div>` : ''}</dl>
+      <h3 style="margin-bottom:.5rem">Artículos que suministra <span class="muted">(${activos.length} activos${items.length > activos.length ? `, ${items.length - activos.length} inactivos` : ''})</span></h3>
+      ${items.length ? `<div class="table-wrap"><table><thead><tr><th>Artículo</th><th class="num">Precio</th>${costos ? '<th class="num">Costo</th>' : ''}<th class="num">Disponibles</th></tr></thead><tbody>
+        ${items.map(i => { const [n, t] = NIVEL(i); return `<tr class="${i.activo ? '' : 'row-off'}"><td><div class="prod">${img(i.foto_mini_url || i.imagen_url, '')}<strong>${esc(i.nombre)}</strong>${i.activo ? '' : ' <span class="badge">Inactivo</span>'}</div></td>
+          <td class="num precio-col">${money(i.precio_venta)}</td>${costos ? `<td class="num">${money(i.precio_base)}</td>` : ''}
+          <td class="num"><span class="uds ${n}">${i.stock.toLocaleString('es-CO')} <small>${t}</small></span></td></tr>`; }).join('')}</tbody></table></div>`
+        : '<p class="muted">Este proveedor aún no tiene artículos. Se asignan desde Inventario, al crear o editar un producto de su categoría.</p>'}
+      <div class="dlg-actions"><button class="btn primary" type="button" data-cerrar>Cerrar</button></div>`, { clase: 'wide' });
+    settleImages(d);
+    d.querySelector('[data-cerrar]').onclick = () => d.close();
+  }
+  if (editor) root.querySelector('#nuevo').onclick = async () => {
+    let opciones; try { opciones = await api('/proveedores/opciones'); } catch (ex) { toast(ex.message, 'error'); return; }
+    formularioProveedor({ opciones, alGuardar: fila => { data.push({ ...fila, productos: 0 }); data.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')); draw(); } });
+  };
   root.querySelector('#q').addEventListener('input', debounce(e => { st.q = e.target.value; draw(); }));
   root.querySelector('#chips').addEventListener('click', e => {
     const b = e.target.closest('.chip'); if (!b) return;

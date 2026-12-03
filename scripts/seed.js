@@ -1,11 +1,16 @@
-// Carga los JSON del prototipo (legacy/jsons) en ambas bases. Se puede repetir: vacía y vuelve a cargar.   Uso: npm run db:seed
+// Datos de EJEMPLO para las pruebas: carga los JSON del prototipo (legacy/jsons) en las bases de prueba. Vacía y vuelve a cargar.
+// Solo lo usa npm test. Nunca escribe en la base real: exige que las bases terminen en _test.
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { hash: hashClave } = require('../identidad/lib/password');
 const { normalizar, puedeWhatsapp } = require('../compartido/telefonos');
 const { Client } = require('pg');
 const cfg = require('../src/config');
 cfg.exigir(['PG_ADMIN_PASSWORD', 'IDENTIDAD_DB', 'NEGOCIO_DB']);
-if (process.env.NODE_ENV === 'production') { console.error('El seed de demostración está bloqueado en producción.'); process.exit(1); }
+if (process.env.NODE_ENV === 'production') { console.error('Los datos de ejemplo están bloqueados en producción.'); process.exit(1); }
+if (!process.env.SRM_PRUEBAS || ![cfg.identidad.database, cfg.negocio.database].every(d => d.endsWith('_test'))) {
+  console.error('Los datos de ejemplo solo se cargan en las bases de prueba (las usa npm test). Tu base real se prepara con: npm run db:inicio');
+  process.exit(1);
+}
 
 const ALMACEN = path.resolve(__dirname, '..', process.env.ALMACEN_DIR || 'almacenamiento');
 const DEMO_PASSWORD = 'Vivero2026!';   // SOLO desarrollo
@@ -28,7 +33,8 @@ const ins = async (cl, sql, p) => (await cl.query(sql + ' RETURNING id', p)).row
     if (ALMACEN.startsWith(path.resolve(__dirname, '..') + path.sep)) fs.rmSync(ALMACEN, { recursive: true, force: true });
     await idc.query('BEGIN'); await neg.query('BEGIN');
     await idc.query('TRUNCATE evento_seguridad, sesion, cuenta RESTART IDENTITY CASCADE');
-    await neg.query('TRUNCATE auditoria, calificacion, orden_item, orden_compra, producto_foto, producto, proveedor, empleado, categoria, archivo, perfil RESTART IDENTITY');
+    await neg.query('UPDATE categoria SET actualizado_por = NULL');   // las categorías se conservan; los usuarios no
+    await neg.query('TRUNCATE auditoria, calificacion, orden_item, orden_compra, producto_caracteristica, producto_foto, usuario_documento, producto, proveedor, empleado, archivo, perfil RESTART IDENTITY');
 
     // Cuentas (identidad) y perfiles (negocio) con el mismo id
     const uid = {};
@@ -41,7 +47,8 @@ const ins = async (cl, sql, p) => (await cl.query(sql + ' RETURNING id', p)).row
 
     const cat = {};
     for (const n of new Set([...J('productos.json'), ...J('proveedores.json')].map(x => x.category)))
-      cat[n] = await ins(neg, 'INSERT INTO categoria(nombre) VALUES ($1)', [n]);
+      // las categorías (y sus características) las crean las migraciones: se reutilizan, no se duplican
+      cat[n] = (await neg.query('SELECT id FROM categoria WHERE nombre = $1', [n])).rows[0]?.id ?? await ins(neg, 'INSERT INTO categoria(nombre) VALUES ($1)', [n]);
 
     for (const e of J('empleado.json'))
       await neg.query(`INSERT INTO empleado(nombre,apellidos,tipo_doc,numero_doc,pais,ciudad,direccion,telefono,cargo,antecedentes,eliminado)
@@ -99,7 +106,7 @@ const ins = async (cl, sql, p) => (await cl.query(sql + ' RETURNING id', p)).row
       console.log(t.padEnd(14), (await neg.query(`SELECT COUNT(*)::int n FROM ${t}`)).rows[0].n);
     console.log(`cuenta         ${(await idc.query('SELECT COUNT(*)::int n FROM cuenta')).rows[0].n}`);
     console.log(`productos reasignados a un proveedor de su categoría: ${reasignados}`);
-    console.log(`Listo. Usuarios demo: admin@vivero.com, gerente@vivero.com, empleado@vivero.com, proveedor@vivero.com / clave: ${DEMO_PASSWORD}`);
+    console.log('Listo: datos de ejemplo cargados en las bases de prueba.');
   } catch (e) { await idc.query('ROLLBACK').catch(() => {}); await neg.query('ROLLBACK').catch(() => {}); throw e; }
   finally { await idc.end(); await neg.end(); }
 })().catch(e => { console.error('Falló el seed:', e.message); process.exit(1); });

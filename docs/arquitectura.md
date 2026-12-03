@@ -79,7 +79,7 @@ El administrador no puede cambiar su propio rol ni su propio correo ni desactiva
 
 La base guarda los **datos** del archivo (tabla `archivo`) y el archivo vive en disco, en `almacenamiento/` (configurable con `ALMACEN_DIR`).
 
-- **Ruta y nombre**: `usuarios/{id}/foto_20261113-051530_a1b2c3d4.webp` — qué es, fecha y hora (UTC), sufijo aleatorio.
+- **Ruta y nombre**: `usuarios/{nombre}_{8 primeros del id}/foto_20261113-051530_a1b2c3d4.webp` — qué es, fecha y hora (UTC), sufijo aleatorio.
 - **Se confía en los bytes, no en el nombre**: solo PNG, JPEG y WebP (el SVG se rechaza porque puede llevar código); la foto de perfil admite hasta 600 KB y el navegador la reduce a 256 px antes de subirla.
 - **Huella SHA-256** de cada archivo: prueba de que no fue alterado.
 - **Nunca se borran desde la aplicación**: se marcan como eliminados. La base impide borrar el registro o cambiar la huella.
@@ -92,7 +92,10 @@ La base guarda los **datos** del archivo (tabla `archivo`) y el archivo vive en 
 - **Solo WebP**, revisado trozo por trozo: se rechazan animaciones, archivos mal formados y medidas fuera de límite. Se **quitan EXIF y XMP** (pueden traer la ubicación GPS, el teléfono o la fecha) antes de guardar; la auditoría registra qué se quitó.
 - **Ruta**: `imagenes/{categoría}/{id del producto}/producto_FECHA-HORA_aleatorio_grande.webp` y `..._mini.webp`. La carpeta usa el id porque el nombre del producto puede cambiar; si cambia de categoría, las fotos se quedan donde están (la base sabe dónde está cada una).
 - **Públicas** solo por `/api/catalogo/imagenes/:id`: únicamente fotos vigentes de productos activos (nunca otro tipo de archivo). Dentro de la app se ven por `/api/archivos/:id` con `inventario.ver`, incluidas las de productos inactivos.
+- **Fotos de referencia** (bancos de licencia libre, p. ej. Wikimedia Commons): se cargan con `node --env-file=.env scripts/importar-fotos.js <carpeta>` a partir de un `manifiesto.json`. Solo se asignan a productos SIN fotos (nunca reemplazan las propias), pasan por las mismas validaciones del servidor y guardan `credito` y `credito_url` (https). El detalle del catálogo muestra «Foto de referencia: autor · licencia · fuente», como exigen las licencias CC BY y CC BY-SA. Cuando el vivero tome sus propias fotos, basta con reemplazar la principal.
 - Subir, elegir la principal y quitar exige `inventario.editar`. Al quitar la principal, pasa a serlo la más antigua de las que quedan. Quitar no borra: marca como eliminado.
+- **Cambiar la foto principal** desde el formulario usa `POST /api/productos/:id/fotos?reemplazar=1`: en una sola transacción la nueva queda como principal y la anterior se marca como quitada. Las demás fotos (galería) se gestionarán en el detalle del producto (Fase 4C).
+- Si la sesión es de una cuenta que ya no existe en la base (p. ej. tras vaciar la base con la sesión abierta), el servidor responde 401 `CUENTA_INEXISTENTE` en lugar de un error interno, y el navegador vuelve al inicio de sesión.
 
 ## Teléfonos y WhatsApp
 
@@ -144,3 +147,15 @@ docs/            esta documentación
 - Las cookies llevan `Secure` solo con `NODE_ENV=production`; en producción hace falta HTTPS y un proxy inverso delante.
 - El límite de intentos usa la IP que informe el proxy local; detrás de otro proxy hay que configurar `trust proxy`.
 - Falta la verificación en dos pasos para administrador y gerente.
+
+## Categorías y características (Fase 4C)
+
+- Pantalla **Categorías** (permiso `categorias.admin`: gerente y administrador). Una categoría se crea, se renombra y se **desactiva** (nunca se borra); no se puede desactivar si tiene productos o proveedores activos. Su imagen genérica vive en `categoria.imagen_url`.
+- Cada categoría define sus **características** (`caracteristica`): texto, número (con unidad: cm, kg…), lista de opciones o sí/no; pueden ser **públicas** (salen en el catálogo) o internas, y se desactivan en vez de borrarse. No se cambia el tipo de una característica con valores, ni se quita una opción que algún producto usa.
+- Los valores por producto van en `producto_caracteristica` y se envían con el producto (`caracteristicas: { id: valor }`); el servidor los valida según el tipo, borra los de otra categoría al cambiarla y los registra en la auditoría como [antes, después].
+- Formularios de crear o editar: el diálogo **no se cierra** con un clic afuera ni con Escape, solo con «Cancelar» o la X, para no perder lo escrito.
+## Documentos de los usuarios (Fase 4D)
+
+- Cada usuario sube sus documentos en **Mi perfil** (hoja de vida, documento de identidad, certificados, contrato, otro); el administrador los ve, sube y quita desde **Usuarios → Documentos**. Nadie más los ve.
+- PDF o imagen (PNG, JPEG, WebP), hasta 5 MB y 15 por usuario. Se valida por los bytes; un PDF con JavaScript, acciones automáticas o archivos incrustados se rechaza.
+- Se guardan en `usuarios/{nombre}_{8 primeros del id}/documentos/` (p. ej. `usuarios/miguel-angel-ray-soto_b2177e8d/`), con huella SHA-256. La carpeta se decide la primera vez y se reutiliza aunque la persona cambie de nombre; la foto de perfil va en la misma carpeta. Las instalaciones con carpetas del formato antiguo (`usuarios/{id}/`) se pasan con `node --env-file=.env scripts/renombrar-carpetas-usuario.js`. Los PDF se **descargan** (nunca se abren dentro de la aplicación). Quitar no borra: marca como eliminado. Todo queda en la auditoría.

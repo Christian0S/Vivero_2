@@ -45,7 +45,7 @@ module.exports = ({ negocio }) => {
     if (!Buffer.isBuffer(buf) || !buf.length) return res.status(415).json({ error: 'Envía una imagen WebP, JPEG o PNG' });
     const tipo = almacen.detectarImagen(buf);
     if (!tipo || tipo.mime !== String(req.get('content-type')).split(';')[0]) return res.status(400).json({ error: 'El archivo no es una imagen válida' });
-    const rel = `usuarios/${req.user.id}/${almacen.nombreArchivo('foto', tipo.ext)}`;
+    const rel = `${await almacen.carpetaUsuario(negocio, req.user.id)}/${almacen.nombreArchivo('foto', tipo.ext)}`;
     almacen.guardar(rel, buf);
     try {
       await negocio.tx(async t => {

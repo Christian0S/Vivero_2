@@ -26,7 +26,8 @@ const { verificarOrigen } = require('../compartido/auth');
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'same-origin',
-      'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'",
+      // blob: = vista previa de un archivo elegido en el propio navegador (foto o PDF) antes de guardarlo o al revisarlo
+      'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; frame-src blob:; object-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'",
     });
     next();
   });
@@ -38,6 +39,7 @@ const { verificarOrigen } = require('../compartido/auth');
   app.use('/api/auth', require('./routes/auth-proxy')());   // login, refresh, logout, cambiar-clave -> servicio de identidad
   app.use('/api/me', require('./routes/me')(db));
   app.use('/api/archivos', require('./routes/archivos')(db));
+  app.use('/api/documentos', require('./routes/documentos')(db));
   app.use('/api/parametros', require('./routes/parametros')(db));
   app.use('/api/notificaciones', require('./routes/notificaciones')(db));
   app.use('/api/admin', require('./routes/admin')(db));
@@ -45,6 +47,7 @@ const { verificarOrigen } = require('../compartido/auth');
   app.use('/api/proveedores', require('./routes/proveedores')(db));
   app.use('/api/mi-proveedor', require('./routes/mi-proveedor')(db));
   app.use('/api/productos', require('./routes/productos')(db));
+  app.use('/api/categorias', require('./routes/categorias')(db));
   app.use('/api/dashboard', require('./routes/dashboard')(db));
   app.use('/api', (req, res) => res.status(404).json({ error: 'Ruta no encontrada' }));
 
@@ -62,6 +65,12 @@ const { verificarOrigen } = require('../compartido/auth');
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Solicitud inválida' });
     if (err.type === 'entity.too.large') return res.status(413).json({ error: 'El archivo es demasiado grande' });
     if (err.servicio) return res.status(err.status).json({ error: err.message });
+    // La sesión es de una cuenta que ya no existe en esta base (p. ej. tras npm run db:reset con el navegador abierto):
+    // el token sigue bien firmado, pero no hay perfil al que atribuirle el cambio. Se pide entrar de nuevo.
+    if (err.code === '23503' && /_por_fkey$/.test(err.constraint || '')) {
+      res.clearCookie('access', { path: '/' });
+      return res.status(401).json({ error: 'Tu sesión ya no es válida. Vuelve a iniciar sesión.', codigo: 'CUENTA_INEXISTENTE' });
+    }
     console.error(err);
     res.status(500).json({ error: 'Error interno del servidor' });
   });

@@ -39,10 +39,10 @@ export async function render(root, { user, alive }) {
   const k = d.kpis;
   root.innerHTML = head + `
     <section class="hero">${img('/img/hero-3.webp', '', '')}<div class="txt"><h2 style="font-size:1.35rem">Resumen de hoy</h2>
-      <p>${k.bajoStock ? `${k.bajoStock} productos están en o por debajo de su stock mínimo.` : 'Todo el inventario está por encima del mínimo.'}</p></div></section>
+      <p>${k.bajoStock ? `${k.bajoStock} productos tienen pocas unidades (en su mínimo o por debajo).` : 'Todo el inventario está por encima del mínimo.'}</p></div></section>
     <div class="grid kpis">
       ${kpi('box', k.productos, 'Productos en inventario', '', '#/inventario')}
-      ${kpi('alert', k.bajoStock, 'Con stock bajo', k.bajoStock ? 'alert' : '', '#/inventario?bajo=1')}
+      ${kpi('alert', k.bajoStock, 'Con pocas unidades', k.bajoStock ? 'alert' : '', '#/inventario?bajo=1')}
       ${kpi('truck', k.proveedores, 'Proveedores activos', '', user.permisos.includes('proveedores.ver') && user.rol !== 'empleado' ? '#/proveedores' : '')}
       ${kpi('cart', k.ordenesAbiertas, 'Órdenes en curso')}
     </div>
@@ -52,7 +52,7 @@ export async function render(root, { user, alive }) {
         `<div class="item"><span class="avatar">${esc(p.nombre.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase())}</span><div class="grow"><strong>${esc(p.nombre)}</strong><small class="muted">${esc(p.categoria || '')}</small></div>${stars(p.promedio, p.n)}</div>`).join('') || '<p class="empty">Sin calificaciones todavía.</p>'}</div></section>` : ''}
     </div>
     <section class="card" style="margin-top:1rem"><div class="card-head"><h2>Productos por reponer</h2><a href="#/inventario?bajo=1">Ver todos</a></div>
-      <div class="table-wrap"><table><thead><tr><th>Producto</th><th>Proveedor habitual</th><th class="num">Stock</th><th class="num">Mínimo</th></tr></thead><tbody>${d.bajoStock.map(p =>
-        `<tr><td><div class="prod">${img(p.imagen_url, '')}<strong>${esc(p.nombre)}</strong></div></td><td>${esc(p.proveedor || '—')}</td>
+      <div class="table-wrap"><table><thead><tr><th>Producto</th><th>Proveedor habitual</th><th class="num">Disponibles</th><th class="num">Mínimo</th></tr></thead><tbody>${d.bajoStock.map(p =>
+        `<tr><td><div class="prod">${img(p.foto_mini_url || p.imagen_url, '')}<strong>${esc(p.nombre)}</strong></div></td><td>${esc(p.proveedor || '—')}</td>
         <td class="num"><span class="badge warn">${p.stock}</span></td><td class="num">${p.stock_minimo}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Nada por reponer.</td></tr>'}</tbody></table></div></section>`;
 }

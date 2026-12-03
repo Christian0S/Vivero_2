@@ -10,6 +10,12 @@ const { primerApellido } = require('../src/nombres');
 const { normalizar, puedeWhatsapp } = require('../compartido/telefonos');
 const { pathToFileURL } = require('url');
 
+// Seguro: las pruebas crean, cambian y borran datos. Solo corren sobre las bases de prueba (las prepara npm test).
+if (![cfg.identidad.database, cfg.negocio.database].every(d => d?.endsWith('_test'))) {
+  console.error('Las pruebas solo corren en las bases de prueba (_test). Usa: npm test');
+  process.exit(1);
+}
+const ALMACEN = process.env.ALMACEN_DIR || 'almacenamiento';
 const ID_PORT = 3098, NG_PORT = 3099, NG = `http://localhost:${NG_PORT}`, CLAVE = 'Vivero2026!';
 const envId = envPara('identidad', { PORT: ID_PORT, APP_PORT: NG_PORT });
 const envNg = envPara('negocio', { PORT: NG_PORT, IDENTIDAD_URL: `http://127.0.0.1:${ID_PORT}` });
@@ -182,7 +188,7 @@ async function comoApp(c, db, sql) {
     check('empleado NO ve las opciones del formulario (403)', (await P_(E.jar, 'GET', '/opciones')).status === 403);
     check('proveedor NO toca el inventario (403)', (await P_(P.jar, 'POST', '', {})).status === 403);
     const op = (await P_(G2.jar, 'GET', '/opciones')).json;
-    check('el gerente recibe categorías, proveedores activos y los valores por defecto de Parámetros', op.categorias.length === 4 && op.proveedores.length === 20 && op.defaults.iva === 19 && op.defaults.stock_minimo === 5, JSON.stringify(op.defaults));
+    check('el gerente recibe categorías, proveedores activos y los valores por defecto de Parámetros', op.categorias.length === 5 && op.proveedores.length === 20 && op.defaults.iva === 19 && op.defaults.stock_minimo === 5, JSON.stringify(op.defaults));
     const vistaE = (await P_(E.jar, 'GET', '')).json[0], vistaG = (await P_(G2.jar, 'GET', '')).json[0];
     check('quien solo consulta NO ve costos ni márgenes; quien edita sí', !('precio_base' in vistaE) && !('pct_ganancia' in vistaE) && 'precio_base' in vistaG && 'activo' in vistaG);
 
@@ -211,6 +217,7 @@ async function comoApp(c, db, sql) {
     const nuevoP = await P_(G2.jar, 'POST', '', prodBase);
     check('crear sin precio -> 201 con el SUGERIDO del servidor (10.000 × 1,30 × 1,19 = 15.470 -> al mil: 15.000)', nuevoP.status === 201 && nuevoP.json.precio_venta === 15000 && nuevoP.json.pct_ganancia === 30, nuevoP.json?.precio_venta);
     const pid = nuevoP.json?.id;
+    check('un producto nuevo recibe la imagen genérica de su categoría (para el catálogo, mientras no tenga foto)', /^\/img\/cat-[a-z]+\.webp$/.test(nuevoP.json?.imagen_url || ''), nuevoP.json?.imagen_url);
     check('el producto nuevo aparece en el inventario y en el catálogo público como "pocas unidades"', (await P_(G2.jar, 'GET', '')).json.some(p => p.id === pid) && (await pedir(null, '/api/catalogo')).json.some(p => p.nombre === 'Prueba Helecho' && p.disponibilidad === 'pocas'));
     check('la alerta de stock bajo lo cuenta (+1)', (await pedir(G2.jar, '/api/dashboard')).json.kpis.bajoStock === bajosAntes + 1);
     check('queda registrado quién lo creó y la auditoría', (await ngDb.query("SELECT 1 FROM auditoria WHERE accion = 'producto_creado' AND entidad_id = $1", [pid])).rowCount === 1);
@@ -246,6 +253,43 @@ async function comoApp(c, db, sql) {
     const R = pb.redondearPrecio;
     check('redondeo: 9.949 -> 9.900, 9.950 -> 10.000, 10.499 -> 10.000, 10.500 -> 11.000, 30 -> 100, 0 -> 0', R(9949) === 9900 && R(9950) === 10000 && R(10499) === 10000 && R(10500) === 11000 && R(30) === 100 && R(0) === 0);
 
+    console.log('\n── Categorías y características (4C) ──');
+    const C_ = (jar, metodo, ruta, body) => pedir(jar, `/api/categorias${ruta}`, { method: metodo, body });
+    const catsE = await C_(E.jar, 'GET', '');
+    const catPub = await pedir(null, '/api/catalogo/categorias');
+    check('el catálogo público lista las categorías activas, incluida Canastas aunque aún no tenga productos', catPub.status === 200 && catPub.json.some(c => c.nombre === 'Canastas' && c.productos === 0 && c.imagen_url) && !catPub.json.some(c => 'id' in c));
+    check('quien ve el inventario lista las categorías, incluida Canastas aunque no tenga productos', catsE.status === 200 && catsE.json.some(c => c.nombre === 'Canastas' && c.productos === 0 && c.caracteristicas.length === 3));
+    check('empleado y proveedor NO crean categorías (403)', (await C_(E.jar, 'POST', '', { nombre: 'Prueba X' })).status === 403 && (await C_(P.jar, 'GET', '')).status === 403);
+    const nc = await C_(G2.jar, 'POST', '', { nombre: 'Prueba Semillas', descripcion: 'Sobres de semillas' });
+    check('el gerente crea una categoría -> 201 y queda en la auditoría', nc.status === 201 && nc.json.activo && (await ngDb.query("SELECT 1 FROM auditoria WHERE accion = 'categoria_creada' AND entidad_id = $1", [nc.json.id])).rowCount === 1);
+    check('no se repite el nombre de una categoría (409, sin importar mayúsculas)', (await C_(G2.jar, 'POST', '', { nombre: 'PRUEBA semillas' })).status === 409);
+    check('característica de lista con una sola opción -> 400; tipo inválido -> 400', (await C_(G2.jar, 'POST', `/${nc.json.id}/caracteristicas`, { nombre: 'Prueba Color', tipo: 'opciones', opciones: ['Rojo'] })).status === 400
+      && (await C_(G2.jar, 'POST', `/${nc.json.id}/caracteristicas`, { nombre: 'Prueba Raro', tipo: 'fecha' })).status === 400);
+    const catProd = (await ngDb.query('SELECT categoria_id FROM producto WHERE id = $1', [pid])).rows[0].categoria_id;
+    const ka = await C_(G2.jar, 'POST', `/${catProd}/caracteristicas`, { nombre: 'Prueba Altura', tipo: 'numero', unidad: 'cm' });
+    const kb = await C_(G2.jar, 'POST', `/${catProd}/caracteristicas`, { nombre: 'Prueba Luz', tipo: 'opciones', opciones: ['Sol', 'Sombra'], publico: false });
+    const kAlt = ka.json?.caracteristicas.find(k => k.nombre === 'Prueba Altura'), kLuz = kb.json?.caracteristicas.find(k => k.nombre === 'Prueba Luz');
+    check('agregar características (número con unidad y lista interna) -> 201', ka.status === 201 && kb.status === 201 && kAlt?.unidad === 'cm' && kLuz?.publico === false);
+    const conCar = body => P_(G2.jar, 'PUT', `/${pid}`, { ...prodBase, precio_base: 20000, stock: 50, ...body });
+    check('valor inválido en una característica -> 400 (opción que no existe, número negativo, característica de otra categoría)',
+      (await conCar({ caracteristicas: { [kLuz.id]: 'Lluvia' } })).status === 400 && (await conCar({ caracteristicas: { [kAlt.id]: -3 } })).status === 400
+      && (await conCar({ caracteristicas: { 999999: 'x' } })).status === 400);
+    const gc = await conCar({ caracteristicas: { [kAlt.id]: 45.5, [kLuz.id]: 'Sombra' } });
+    const leidas = (await P_(E.jar, 'GET', `/${pid}/caracteristicas`)).json;
+    check('guardar el producto con sus características -> 200; se leen con su valor', gc.status === 200 && leidas.find(k => k.id === kAlt.id)?.valor === '45.5' && leidas.find(k => k.id === kLuz.id)?.valor === 'Sombra', JSON.stringify(leidas));
+    check('la auditoría del producto registra las características [antes, después]', (await ngDb.query("SELECT detalle FROM auditoria WHERE accion = 'producto_modificado' AND entidad_id = $1 ORDER BY id DESC LIMIT 1", [pid])).rows[0]?.detalle.includes('"Prueba Altura":[null,"45.5"]'));
+    check('no se cambia el tipo de una característica con valores (409) ni se quita una opción en uso (409)',
+      (await C_(G2.jar, 'PUT', `/caracteristicas/${kAlt.id}`, { tipo: 'texto' })).status === 409 && (await C_(G2.jar, 'PUT', `/caracteristicas/${kLuz.id}`, { opciones: ['Sol', 'Media sombra'] })).status === 409);
+    await P_(G2.jar, 'PATCH', `/${pid}/activo`, { activo: true });
+    const pubCar = (await pedir(null, `/api/catalogo/${pid}`)).json?.caracteristicas || [];
+    check('el catálogo público muestra solo las características públicas', pubCar.some(k => k.nombre === 'Prueba Altura') && !pubCar.some(k => k.nombre === 'Prueba Luz'));
+    await P_(G2.jar, 'PATCH', `/${pid}/activo`, { activo: false });
+    check('quitar el valor (vacío) lo borra', (await conCar({ caracteristicas: { [kAlt.id]: null } })).status === 200 && !(await P_(G2.jar, 'GET', `/${pid}/caracteristicas`)).json.some(k => k.id === kAlt.id));
+    const catCanastas = catsE.json.find(c => c.nombre === 'Canastas');
+    check('no se desactiva una categoría con productos o proveedores activos (409)', (await C_(G2.jar, 'PUT', `/${catProd}`, { activo: false })).status === 409);
+    check('desactivar una categoría vacía -> 200; ya no sale en la lista normal', (await C_(G2.jar, 'PUT', `/${nc.json.id}`, { activo: false })).json?.activo === false
+      && !(await C_(G2.jar, 'GET', '')).json.some(c => c.id === nc.json.id) && (await C_(G2.jar, 'GET', '?todas=1')).json.some(c => c.id === nc.json.id));
+    check('no se crea un producto en una categoría inactiva (400)', (await P_(G2.jar, 'POST', '', { ...prodBase, nombre: 'Prueba Inactiva', categoria_id: nc.json.id })).status === 400 && !!catCanastas);
     console.log('\n── Fuerza bruta (límite guardado en la base de datos) ──');
     await pedir(A.jar, '/api/admin/usuarios', { method: 'POST', body: { email: emailBloqueo, rol: 'proveedor', nombre: 'Bloqueo', apellidos: 'Prueba' } });
     const codigos = []; for (let i = 0; i < 6; i++) codigos.push((await entrar(emailBloqueo, 'mala-clave')).status);
@@ -311,8 +355,8 @@ async function comoApp(c, db, sql) {
     check('sin sesión no se descarga (401)', (await bajar(null, up.json.fotoUrl)).status === 401);
     check('un id que no es UUID -> 404 (no hay rutas por nombre de archivo)', (await bajar(G2.jar, '/api/archivos/..%2F..%2F.env')).status === 404);
     const reg = (await ngDb.query('SELECT * FROM archivo WHERE id = $1', [up.json.fotoUrl.split('/').pop()])).rows[0];
-    const enDisco = path.join(RAIZ, 'almacenamiento', reg.ruta);
-    check('queda registrada con huella SHA-256, en la carpeta del usuario y con nombre ordenado', reg.sha256.length === 64 && reg.ruta.startsWith(`usuarios/${gId}/foto_`) && /foto_\d{8}-\d{6}_[0-9a-f]{8}\.png$/.test(reg.ruta), reg.ruta);
+    const enDisco = path.join(RAIZ, ALMACEN, reg.ruta);
+    check('queda registrada con huella SHA-256, en la carpeta del usuario y con nombre ordenado', reg.sha256.length === 64 && new RegExp(`^usuarios/miguel-angel-ray-soto_${gId.replace(/-/g, '').slice(0, 8)}/foto_`).test(reg.ruta) && /foto_\d{8}-\d{6}_[0-9a-f]{8}\.png$/.test(reg.ruta), reg.ruta);
     check('el archivo existe en disco y su huella coincide con la registrada', fs.existsSync(enDisco) && crypto.createHash('sha256').update(fs.readFileSync(enDisco)).digest('hex') === reg.sha256);
     const up2 = await pedir(G2.jar, '/api/me/foto', { method: 'PUT', raw: PNG, tipo: 'image/png' });
     check('subir otra foto reemplaza a la anterior (la vieja deja de servirse)', up2.status === 200 && up2.json.fotoUrl !== up.json.fotoUrl && (await bajar(G2.jar, up.json.fotoUrl)).status === 404 && (await bajar(G2.jar, up2.json.fotoUrl)).status === 200);
@@ -376,11 +420,22 @@ async function comoApp(c, db, sql) {
     check('el inventario trae la miniatura principal de cada producto', (await P_(G2.jar, 'GET', '?inactivos=1')).json.find(p => p.id === pid)?.foto_mini_url === fA.miniUrl);
     const pub = id => bajar(null, `/api/catalogo/imagenes/${id}`);
     check('producto inactivo: sus fotos NO salen en el catálogo público (404)', (await pub(idsF1.mini)).status === 404);
+    check('producto inactivo: su detalle público tampoco (404)', (await pedir(null, `/api/catalogo/${pid}`)).status === 404);
     await P_(G2.jar, 'PATCH', `/${pid}/activo`, { activo: true });
     const rp = await pub(idsF1.mini);
     check('producto activo: la foto sale pública como WebP, con caché y cabeceras de seguridad', rp.status === 200 && rp.headers.get('content-type') === 'image/webp' && /public/.test(rp.headers.get('cache-control')) && /sandbox/.test(rp.headers.get('content-security-policy') || ''));
     const enCat = () => pedir(null, '/api/catalogo').then(r => r.json.find(p => p.id === pid));
     check('el catálogo trae la foto principal (miniatura y grande)', (await enCat())?.foto_mini === `/api/catalogo/imagenes/${idsF1.mini}` && (await enCat()).foto_grande === `/api/catalogo/imagenes/${idsF1.grande}`);
+    await ngDb.query("UPDATE producto_foto SET credito = 'Autora · CC BY 4.0 · Wikimedia Commons', credito_url = 'https://commons.wikimedia.org/wiki/File:X.jpg' WHERE id = $1", [fA.id]);
+    check('la base rechaza un enlace de crédito que no sea https', !(await comoApp(cfg.negocio, cfg.negocio.database, `INSERT INTO producto_foto(producto_id, grande_id, mini_id, ancho, alto, creado_por, credito_url) SELECT producto_id, mini_id, grande_id, 1, 1, creado_por, 'javascript:alert(1)' FROM producto_foto WHERE id = '${fA.id}'`)).ok);
+    const det = await pedir(null, `/api/catalogo/${pid}`);
+    check('detalle público: la foto de referencia trae su crédito (autor, licencia y fuente)', det.json?.fotos?.[0]?.credito === 'Autora · CC BY 4.0 · Wikimedia Commons' && det.json.fotos[0].credito_url.startsWith('https://'));
+    check('detalle público: trae descripción y galería (la principal primero)', det.status === 200 && det.json.descripcion === 'Planta de sombra' && det.json.fotos.length === 2
+      && det.json.fotos[0].grande === `/api/catalogo/imagenes/${idsF1.grande}` && (await bajar(null, det.json.fotos[1].mini)).status === 200, JSON.stringify(det.json?.fotos));
+    check('detalle público: NO expone costo, margen, proveedor ni unidades exactas', !['precio_base', 'pct_ganancia', 'proveedor', 'proveedor_id', 'stock', 'stock_minimo'].some(k => k in (det.json || {})));
+    const sinFotoId = (await pedir(null, '/api/catalogo')).json.find(p => !p.foto_mini).id;
+    check('detalle público de un producto SIN fotos: galería vacía (se usa la imagen de su categoría)', (await pedir(null, `/api/catalogo/${sinFotoId}`)).json?.fotos?.length === 0);
+    check('detalle público de un producto que no existe o con id inválido -> 404', (await pedir(null, '/api/catalogo/999999')).status === 404 && (await pedir(null, '/api/catalogo/abc')).status === 404);
     check('los productos sin fotos siguen con foto_mini en null (usan la imagen de su categoría)', (await pedir(null, '/api/catalogo')).json.some(p => p.foto_mini === null));
     const fp = await pedir(G2.jar, '/api/me/foto', { method: 'PUT', raw: PNG, tipo: 'image/png' });
     check('una foto de PERFIL nunca sale por la ruta pública (404)', fp.status === 200 && (await pub(fp.json.fotoUrl.split('/').pop())).status === 404);
@@ -404,8 +459,50 @@ async function comoApp(c, db, sql) {
     const marcados = (await ngDb.query('SELECT a.ruta, a.eliminado_en FROM archivo a JOIN producto_foto f ON a.id IN (f.grande_id, f.mini_id) WHERE f.id = $1', [fB.id])).rows;
     check('...pero NO se borra: queda marcada como eliminada y sigue en disco (evidencia)', marcados.length === 2 && marcados.every(a => a.eliminado_en && fs.existsSync(almacen.rutaAbs(a.ruta))));
     check('quitar una foto ya quitada -> 404', (await F_(G2.jar, 'DELETE', `/${fB.id}`)).status === 404);
+    const reem = await pedir(G2.jar, `${urlFotos}?reemplazar=1`, { method: 'POST', raw: Buffer.concat([WEBP, WEBP]), tipo: 'image/webp', headers: { 'X-Mini-Bytes': String(WEBP.length) } });
+    const viejaA = (await ngDb.query('SELECT eliminado_en FROM producto_foto WHERE id = $1', [fA.id])).rows[0];
+    check('cambiar la foto principal: la nueva queda principal y la anterior se quita (guardada como evidencia)',
+      reem.status === 201 && reem.json.length === 5 && reem.json[0].principal && reem.json[0].id !== fA.id && !reem.json.some(f => f.id === fA.id) && !!viejaA.eliminado_en, `${reem.status} ${reem.json?.length}`);
+    // Sesión bien firmada pero de una cuenta que ya no existe (pasa tras npm run db:reset con el navegador abierto)
+    const huerfano = await new jose.SignJWT({ ...carga }).setProtectedHeader({ alg: 'EdDSA' }).setSubject(crypto.randomUUID())
+      .setIssuer('srm-identidad').setAudience('srm-vivero').setExpirationTime('5m').sign(privReal);
+    const nDisco = fs.readdirSync(carpeta).length;
+    const sinCuenta = await pedir(null, urlFotos, { method: 'POST', raw: Buffer.concat([WEBP, WEBP]), tipo: 'image/webp', cookie: `access=${huerfano}`, headers: { 'X-Mini-Bytes': String(WEBP.length) } });
+    check('sesión de una cuenta que ya no existe -> 401 claro (no 500) y sin archivos sueltos', sinCuenta.status === 401 && sinCuenta.json?.codigo === 'CUENTA_INEXISTENTE' && fs.readdirSync(carpeta).length === nDisco, `${sinCuenta.status} ${sinCuenta.json?.error}`);
     await P_(G2.jar, 'PATCH', `/${pid}/activo`, { activo: false });   // el producto de prueba vuelve a quedar inactivo
 
+    console.log('\n── Documentos de los usuarios (4D) ──');
+    const idE = (await pedir(E.jar, '/api/me')).json.id, idG = (await pedir(G2.jar, '/api/me')).json.id;
+    const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n' + ' '.repeat(40) + '\n%%EOF\n', 'latin1');
+    const PDF_JS = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >> endobj\n%%EOF\n', 'latin1');
+    const subirDoc = (jar, cuenta, buf, tipo, q = 'tipo=hoja_vida&titulo=Hoja%20de%20vida') => pedir(jar, `/api/documentos/usuario/${cuenta}?${q}`, { method: 'POST', raw: buf, tipo });
+    check('sin sesión no se suben documentos (401)', (await subirDoc(null, idE, PDF, 'application/pdf')).status === 401);
+    check('un empleado NO sube ni ve documentos de otra persona (403)', (await subirDoc(E.jar, idG, PDF, 'application/pdf')).status === 403 && (await pedir(E.jar, `/api/documentos/usuario/${idG}`)).status === 403);
+    check('validación: sin tipo o con título corto -> 400', (await subirDoc(E.jar, idE, PDF, 'application/pdf', 'titulo=Hoja')).status === 400 && (await subirDoc(E.jar, idE, PDF, 'application/pdf', 'tipo=otro&titulo=x')).status === 400);
+    check('un archivo que dice ser PDF pero no lo es -> 400; PNG declarado como PDF -> 400', (await subirDoc(E.jar, idE, Buffer.from('<html>hola</html>'.repeat(10)), 'application/pdf')).status === 400 && (await subirDoc(E.jar, idE, PNG, 'application/pdf')).status === 400);
+    check('un PDF con código (JavaScript / acción automática) se rechaza -> 400', (await subirDoc(E.jar, idE, PDF_JS, 'application/pdf')).status === 400);
+    check('formato no permitido (Word, HTML) -> 415', (await subirDoc(E.jar, idE, PDF, 'application/msword')).status === 415 && (await subirDoc(E.jar, idE, PDF, 'text/html')).status === 415);
+    check('más de 5 MB -> 413', (await subirDoc(E.jar, idE, Buffer.concat([PDF, Buffer.alloc(5.5 * 1024 * 1024)]), 'application/pdf')).status === 413);
+    const sd = await subirDoc(E.jar, idE, PDF, 'application/pdf');
+    const doc1 = sd.json?.[0];
+    check('el empleado sube su hoja de vida (PDF) -> 201', sd.status === 201 && doc1?.titulo === 'Hoja de vida' && doc1.tipoTexto === 'Hoja de vida' && doc1.mime === 'application/pdf');
+    const regDoc = (await ngDb.query('SELECT a.ruta, a.sha256 FROM archivo a WHERE a.id = $1', [doc1.archivo_id])).rows[0];
+    check('se guarda en la carpeta privada del usuario (nombre legible + id), con huella SHA-256', regDoc.ruta.startsWith(`usuarios/juan-vargas_${idE.replace(/-/g, '').slice(0, 8)}/documentos/hoja_vida_`) && regDoc.sha256 === crypto.createHash('sha256').update(PDF).digest('hex'), regDoc.ruta);
+    const bajadaPdf = await bajar(E.jar, doc1.url);
+    check('el dueño descarga su PDF: se DESCARGA (attachment), con nosniff y sandbox', bajadaPdf.status === 200 && /^attachment; filename="Hoja de vida\.pdf"$/.test(bajadaPdf.headers.get('content-disposition') || '')
+      && bajadaPdf.headers.get('x-content-type-options') === 'nosniff' && /sandbox/.test(bajadaPdf.headers.get('content-security-policy') || ''), bajadaPdf.headers.get('content-disposition'));
+    check('otro usuario (gerente) NO descarga el documento (403); el administrador sí (200)', (await bajar(G2.jar, doc1.url)).status === 403 && (await bajar(A.jar, doc1.url)).status === 200);
+    check('el administrador ve la lista de documentos del empleado', (await pedir(A.jar, `/api/documentos/usuario/${idE}`)).json?.length === 1);
+    const sdA = await subirDoc(A.jar, idE, PNG, 'image/png', 'tipo=identidad&titulo=C%C3%A9dula');
+    check('el administrador sube un documento a un empleado (imagen) y queda marcado', sdA.status === 201 && sdA.json.find(d => d.tipo === 'identidad')?.subido_por_admin === true);
+    check('la auditoría registra la subida', (await ngDb.query("SELECT count(*)::int n FROM auditoria WHERE accion = 'documento_subido' AND detalle LIKE $1", [`%${idE}%`])).rows[0].n === 2);
+    check('el gerente NO quita documentos de otro (403)', (await pedir(G2.jar, `/api/documentos/${doc1.id}`, { method: 'DELETE' })).status === 403);
+    const qd = await pedir(E.jar, `/api/documentos/${doc1.id}`, { method: 'DELETE' });
+    check('quitar: deja de listarse y de descargarse, pero el archivo sigue en disco (evidencia)', qd.status === 200 && !qd.json.some(d => d.id === doc1.id)
+      && (await bajar(E.jar, doc1.url)).status === 404 && fs.existsSync(path.join(RAIZ, ALMACEN, regDoc.ruta)));
+    const cspApp = (await fetch(NG + '/app.html')).headers.get('content-security-policy') || '';
+    check('la vista previa (blob:) se permite solo para imágenes y el visor de PDF; los scripts siguen siendo solo propios', /img-src 'self' data: blob:/.test(cspApp) && /frame-src blob:/.test(cspApp) && /object-src 'none'/.test(cspApp) && /script-src 'self';/.test(cspApp) && !/script-src[^;]*blob:/.test(cspApp), cspApp);
+    check('la app no puede borrar documentos de la base (solo marcarlos)', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM usuario_documento')).ok);
     console.log('\n── Parámetros del sistema ──');
     check('gerente NO ve parámetros (403)', (await pedir(G2.jar, '/api/parametros')).status === 403);
     const par = await pedir(A.jar, '/api/parametros');
@@ -458,8 +555,22 @@ async function comoApp(c, db, sql) {
       const provs2 = (await H(G2.jar, 'GET', '/api/proveedores')).json;
       const pA = provs2[0], pB = provs2[1];
       const orig = (await ngDb.query('SELECT id, telefono, whatsapp, correo, ciudad, direccion FROM proveedor WHERE id = ANY($1)', [[pA.id, pB.id]])).rows;
+      // Crear proveedor y ver sus artículos
+      const nuevoProv = { nombre: 'Prueba Canastas Ltda', categoria_id: pA.categoria_id, ciudad: 'Tunja', telefono: '3104445566', whatsapp: '3104445566' };
+      check('empleado NO crea proveedores (403); sin sesión (401)', (await H(E.jar, 'POST', '/api/proveedores', nuevoProv)).status === 403 && (await H(null, 'POST', '/api/proveedores', nuevoProv)).status === 401);
+      check('crear proveedor sin categoría -> 400', (await H(G2.jar, 'POST', '/api/proveedores', { nombre: 'Prueba Sin Cat' })).status === 400);
+      const cp = await H(G2.jar, 'POST', '/api/proveedores', nuevoProv);
+      check('crear proveedor -> 201, teléfono en formato internacional y auditoría', cp.status === 201 && cp.json.telefono === '+573104445566' && cp.json.activo === true
+        && (await ngDb.query("SELECT 1 FROM auditoria WHERE accion = 'proveedor_creado' AND entidad_id = $1", [cp.json.id])).rowCount === 1, JSON.stringify(cp.json));
+      check('no se repite un proveedor con el mismo nombre (409, sin importar mayúsculas)', (await H(G2.jar, 'POST', '/api/proveedores', { ...nuevoProv, nombre: 'PRUEBA canastas ltda' })).status === 409);
+      check('el proveedor nuevo sale en la lista con 0 artículos', (await lis(cp.json.id)(G2.jar))?.productos === 0);
+      const artA = await H(G2.jar, 'GET', `/api/proveedores/${pA.id}/productos`), artE = await H(E.jar, 'GET', `/api/proveedores/${pA.id}/productos`);
+      check('artículos de un proveedor: quien edita el inventario ve el costo; quien consulta, no', artA.status === 200 && artA.json.filter(a => a.activo).length === (await lis(pA.id)(G2.jar)).productos
+        && artA.json.length > 0 && 'precio_base' in artA.json[0] && artE.status === 200 && !('precio_base' in artE.json[0]), `${artA.json?.length}`);
+      check('artículos de un proveedor que no existe -> 404; el proveedor (rol) no consulta esto (403)', (await H(G2.jar, 'GET', '/api/proveedores/999999/productos')).status === 404 && (await H(P.jar, 'GET', `/api/proveedores/${pA.id}/productos`)).status === 403);
+      await ngDb.query('DELETE FROM proveedor WHERE id = $1', [cp.json.id]);
       check('quien solo consulta NO ve documento ni dirección del proveedor; quien edita sí', !('numero_doc' in (await H(E.jar, 'GET', '/api/proveedores')).json[0]) && 'numero_doc' in provs2[0] && 'direccion' in provs2[0]);
-      check('las opciones del formulario (categorías y tipos de documento) son solo para quien edita', (await H(E.jar, 'GET', '/api/proveedores/opciones')).status === 403 && (await H(G2.jar, 'GET', '/api/proveedores/opciones')).json.categorias.length === 4);
+      check('las opciones del formulario (categorías y tipos de documento) son solo para quien edita', (await H(E.jar, 'GET', '/api/proveedores/opciones')).status === 403 && (await H(G2.jar, 'GET', '/api/proveedores/opciones')).json.categorias.length === 5);
       check('sin sesión no se edita un proveedor (401)', (await H(null, 'PUT', `/api/proveedores/${pA.id}`, { ciudad: 'X' })).status === 401);
       check('empleado y proveedor NO editan proveedores (403)', (await H(E.jar, 'PUT', `/api/proveedores/${pA.id}`, { ciudad: 'X' })).status === 403 && (await H(P.jar, 'PUT', `/api/proveedores/${pA.id}`, { ciudad: 'X' })).status === 403);
       const nuevosDatos = { telefono: '310 555 0101', whatsapp: '3105550101', correo: 'Contacto@Prueba.CO', ciudad: 'Medellín', direccion: 'Calle 1 # 2-3' };
@@ -484,6 +595,8 @@ async function comoApp(c, db, sql) {
       const mio = await H(P.jar, 'GET', '/api/mi-proveedor');
       check('el proveedor ve los datos de SU empresa, sin calificaciones', mio.status === 200 && !!mio.json.nombre && !/promedio|calificacion|puntaje/i.test(JSON.stringify(mio.json)), mio.json?.nombre);
       const miosDatos = { telefono: '3201112233', whatsapp: '3201112233', correo: 'Nuevo@Plantas.co', ciudad: 'Cali', direccion: 'Carrera 5 # 6-7' };
+      // la empresa del proveedor no siempre está entre las que guardó la sección anterior: se guarda aquí para restaurarla
+      if (!orig.some(o => o.id === mio.json.id)) orig.push(...(await ngDb.query('SELECT id, telefono, whatsapp, correo, ciudad, direccion FROM proveedor WHERE id = $1', [mio.json.id])).rows);
       const mput = await H(P.jar, 'PUT', '/api/mi-proveedor', miosDatos);
       check('el proveedor actualiza su teléfono, WhatsApp, correo y dirección sin el administrador', mput.status === 200 && mput.json.telefono === '+573201112233' && mput.json.correo === 'nuevo@plantas.co' && mput.json.direccion === 'Carrera 5 # 6-7');
       const misId = mio.json.id;
@@ -569,15 +682,19 @@ async function comoApp(c, db, sql) {
         await idDb.query('DELETE FROM cuenta WHERE id = ANY($1)', [ids]);
         await ngDb.query('DELETE FROM perfil WHERE cuenta_id = ANY($1)', [ids]);
         await ngDb.query("DELETE FROM auditoria WHERE accion = 'prueba'");
+        await ngDb.query("DELETE FROM producto_caracteristica WHERE producto_id IN (SELECT id FROM producto WHERE nombre LIKE 'Prueba %') OR caracteristica_id IN (SELECT id FROM caracteristica WHERE nombre LIKE 'Prueba %')");
+        await ngDb.query('DELETE FROM usuario_documento WHERE creado_en >= $1', [inicio]);
         await ngDb.query('DELETE FROM producto_foto WHERE creado_en >= $1', [inicio]);
         await ngDb.query("DELETE FROM producto WHERE nombre LIKE 'Prueba %'");
+        await ngDb.query("DELETE FROM caracteristica WHERE nombre LIKE 'Prueba %'");
+        await ngDb.query("DELETE FROM categoria WHERE nombre LIKE 'Prueba %'");
         await ngDb.query("DELETE FROM auditoria WHERE entidad = 'producto' AND creado_en >= $1", [inicio]);
         await ngDb.query('UPDATE proveedor SET activo = true WHERE NOT activo');
         const subidos = (await ngDb.query('SELECT ruta FROM archivo WHERE creado_en >= $1', [inicio])).rows;
         await ngDb.query('UPDATE perfil SET foto_id = NULL WHERE foto_id IN (SELECT id FROM archivo WHERE creado_en >= $1)', [inicio]);
         await ngDb.query('DELETE FROM archivo WHERE creado_en >= $1', [inicio]);
-        for (const f of subidos) fs.rmSync(path.join(RAIZ, 'almacenamiento', f.ruta), { force: true });
-        for (const d of new Set(subidos.filter(f => f.ruta.startsWith('imagenes/')).map(f => path.join(RAIZ, 'almacenamiento', path.dirname(f.ruta)))))
+        for (const f of subidos) fs.rmSync(path.join(RAIZ, ALMACEN, f.ruta), { force: true });
+        for (const d of new Set(subidos.filter(f => f.ruta.startsWith('imagenes/')).map(f => path.join(RAIZ, ALMACEN, path.dirname(f.ruta)))))
           try { fs.rmdirSync(d); } catch { /* no estaba vacía */ }
       }
     } catch (e) { console.error('Limpieza:', e.message); }
