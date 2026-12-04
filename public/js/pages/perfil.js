@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, avatar, toast, fmtTel, botonIcono } from '../ui.js';
+import { esc, avatar, toast, fmtTel, botonIcono, marcarPaginaConCambios, marcarPaginaGuardada, ojosClave, guardarSoloConCambios } from '../ui.js';
 import { seccionDocumentos } from '../documentos.js';
 export const title = 'Mi perfil';
 const ROL = { administrador: 'Administrador', gerente: 'Gerente', empleado: 'Empleado', proveedor: 'Proveedor' };
@@ -21,6 +21,7 @@ async function reducir(file) {
 
 export async function render(root, { user, alive }) {
   let yo = await api('/me');
+  const puedeSubir = yo.rol !== 'proveedor';   // subir archivos es solo para el personal del vivero
   if (!alive()) return;
 
   const pintar = () => {
@@ -29,20 +30,20 @@ export async function render(root, { user, alive }) {
       <section class="card card-pad">
         <h2 style="margin-bottom:1rem">Datos personales</h2>
         <div class="dlg-prod perfil-foto"><div class="foto-editable">${avatar(yo.nombreCorto, yo.fotoUrl, 'xl')}
-            ${botonIcono('camera', yo.fotoUrl ? 'Cambiar foto' : 'Agregar foto', 'id="foto-elegir"', yo.fotoUrl ? 'Cambiar mi foto' : 'Agregar mi foto')}
-            ${yo.fotoUrl ? botonIcono('trash', 'Quitar foto', 'id="foto-quitar" data-foto="quitar"', 'Quitar mi foto') : ''}
+            ${!puedeSubir ? '' : botonIcono('camera', yo.fotoUrl ? 'Cambiar foto' : 'Agregar foto', 'id="foto-elegir"', yo.fotoUrl ? 'Cambiar mi foto' : 'Agregar mi foto')}
+            ${puedeSubir && yo.fotoUrl ? botonIcono('trash', 'Quitar foto', 'id="foto-quitar" data-foto="quitar"', 'Quitar mi foto') : ''}
             <input type="file" id="foto-input" accept="image/jpeg,image/png,image/webp" hidden></div>
-          <div><strong>${esc(yo.nombreCorto)}</strong><p class="muted">JPG, PNG o WebP. Se recorta en cuadrado.</p>
+          <div><strong>${esc(yo.nombreCorto)}</strong><p class="muted">${puedeSubir ? 'JPG, PNG o WebP. Se recorta en cuadrado.' : 'La foto la gestiona el vivero.'}</p>
             <p class="foto-nota" id="foto-nota" hidden><span></span> <button type="button" class="btn sm" id="foto-deshacer">Deshacer</button></p></div></div>
         <form id="f-datos" class="form-grid" novalidate>
           <div class="form-error" id="e-datos" role="alert" hidden></div>
-          <div class="field"><label for="p-nom">Nombre</label><input class="input" id="p-nom" maxlength="80" value="${esc(yo.nombre)}" required></div>
-          <div class="field"><label for="p-ape">Apellidos</label><input class="input" id="p-ape" maxlength="80" value="${esc(yo.apellidos)}" required></div>
-          <div class="field"><label for="p-tel">Teléfono</label><input class="input" id="p-tel" type="tel" maxlength="24" value="${esc(fmtTel(yo.telefono))}" placeholder="+57 300 123 4567"><span class="hint">Con o sin el +57.</span></div>
           <div class="form-2">
+            <div class="field"><label for="p-nom">Nombre</label><input class="input" id="p-nom" maxlength="80" value="${esc(yo.nombre)}" required></div>
+            <div class="field"><label for="p-ape">Apellidos</label><input class="input" id="p-ape" maxlength="80" value="${esc(yo.apellidos)}" required></div>
+            <div class="field"><label for="p-tel">Teléfono</label><input class="input" id="p-tel" type="tel" maxlength="24" value="${esc(fmtTel(yo.telefono))}" placeholder="+57 300 123 4567"><span class="hint">Con o sin el +57.</span></div>
             <div class="field"><label for="p-ciu">Ciudad</label><input class="input" id="p-ciu" maxlength="80" value="${esc(yo.ciudad)}"></div>
-            <div class="field"><label for="p-dir">Dirección</label><input class="input" id="p-dir" maxlength="160" value="${esc(yo.direccion)}"></div>
           </div>
+          <div class="field"><label for="p-dir">Dirección</label><input class="input" id="p-dir" maxlength="160" value="${esc(yo.direccion)}"></div>
           <p class="form-section">Los define el administrador</p>
           <div class="form-2">
             <div class="field"><label>Correo electrónico</label><input class="input" value="${esc(yo.email)}" disabled></div>
@@ -66,9 +67,9 @@ export async function render(root, { user, alive }) {
         </form>
       </section>
     </div>
-    <section class="card card-pad" style="margin-top:1rem"><h2 style="margin-bottom:.4rem">Mis documentos</h2><div id="docs"></div></section>`;
+    ${puedeSubir ? '<section class="card card-pad" style="margin-top:1rem"><h2 style="margin-bottom:.4rem">Mis documentos</h2><div id="docs"></div></section>' : ''}`;
     enlazar();
-    seccionDocumentos(root.querySelector('#docs'), yo.id);
+    if (puedeSubir) seccionDocumentos(root.querySelector('#docs'), yo.id);
   };
 
   let fotoPendiente = null, quitarFoto = false;
@@ -79,14 +80,20 @@ export async function render(root, { user, alive }) {
     const nota = texto => { root.querySelector('#foto-nota span').textContent = texto; root.querySelector('#foto-nota').hidden = !texto; };
     const verAvatar = src => { const a = caja.querySelector('.avatar'); a.innerHTML = src ? `<img src="${esc(src)}" alt="">` : esc(a.dataset.ini); };
     fotoPendiente = null; quitarFoto = false;
-    root.querySelector('#foto-elegir').onclick = () => input.click();
-    input.onchange = async () => {
-      const f = input.files[0]; input.value = ''; if (!f) return;
-      try { fotoPendiente = await reducir(f); quitarFoto = false; verAvatar(URL.createObjectURL(fotoPendiente)); nota('Foto nueva: se guarda al pulsar «Guardar cambios».'); }
-      catch (ex) { toast(ex.message, 'error'); }
-    };
-    root.querySelector('#foto-quitar')?.addEventListener('click', () => { fotoPendiente = null; quitarFoto = true; verAvatar(null); nota('Tu foto se quitará al pulsar «Guardar cambios».'); });
-    root.querySelector('#foto-deshacer').onclick = () => { fotoPendiente = null; quitarFoto = false; verAvatar(yo.fotoUrl); nota(''); };
+    ojosClave(root);
+    // «Guardar» deshabilitado mientras no haya cambios (campos o foto pendiente); el de la contraseña, hasta escribirla
+    const datos = guardarSoloConCambios(root.querySelector('#f-datos'), { extra: () => fotoPendiente || quitarFoto });
+    const clave = guardarSoloConCambios(root.querySelector('#f-clave'));
+    if (puedeSubir) {   // los proveedores no suben archivos: para ellos la foto solo se muestra
+      root.querySelector('#foto-elegir').onclick = () => input.click();
+      input.onchange = async () => {
+        const f = input.files[0]; input.value = ''; if (!f) return;
+        try { fotoPendiente = await reducir(f); quitarFoto = false; marcarPaginaConCambios(); verAvatar(URL.createObjectURL(fotoPendiente)); nota('Foto nueva: se guarda al pulsar «Guardar cambios».'); datos.revisar(); }
+        catch (ex) { toast(ex.message, 'error'); }
+      };
+      root.querySelector('#foto-quitar')?.addEventListener('click', () => { fotoPendiente = null; quitarFoto = true; marcarPaginaConCambios(); verAvatar(null); nota('Tu foto se quitará al pulsar «Guardar cambios».'); datos.revisar(); });
+      root.querySelector('#foto-deshacer').onclick = () => { fotoPendiente = null; quitarFoto = false; marcarPaginaGuardada(); verAvatar(yo.fotoUrl); nota(''); datos.revisar(); };
+    }
 
     root.querySelector('#f-datos').addEventListener('submit', async e => {
       e.preventDefault();
@@ -98,13 +105,15 @@ export async function render(root, { user, alive }) {
       if (v('#p-ciu') !== yo.ciudad) cambios.ciudad = v('#p-ciu');
       if (v('#p-dir') !== yo.direccion) cambios.direccion = v('#p-dir');
       if (!Object.keys(cambios).length && !fotoPendiente && !quitarFoto) { toast('No hay cambios para guardar'); return; }
+      const btn = e.submitter || e.target.querySelector('[type="submit"]');
+      btn.disabled = true; btn.textContent = 'Guardando…';   // (un doble clic lo ignora ui.js)
       try {
         if (Object.keys(cambios).length) yo = await api('/me', { method: 'PATCH', body: cambios });
         if (fotoPendiente) yo = await api('/me/foto', { method: 'PUT', blob: fotoPendiente });
         else if (quitarFoto) yo = await api('/me/foto', { method: 'DELETE' });
         toast('Cambios guardados'); pintar(); avisar();
       }
-      catch (ex) { err.textContent = ex.message; err.hidden = false; }
+      catch (ex) { btn.textContent = 'Guardar cambios'; datos.revisar(); err.textContent = ex.message; err.hidden = false; }
     });
 
     root.querySelector('#f-clave').addEventListener('submit', async e => {
@@ -112,8 +121,11 @@ export async function render(root, { user, alive }) {
       const err = root.querySelector('#e-clave'); err.hidden = true;
       const nueva = root.querySelector('#k-new').value;
       if (nueva !== root.querySelector('#k-rep').value) { err.textContent = 'Las contraseñas nuevas no coinciden'; err.hidden = false; return; }
-      try { await api('/auth/cambiar-clave', { method: 'POST', body: { actual: root.querySelector('#k-act').value, nueva } }); toast('Contraseña actualizada'); e.target.reset(); }
+      const btn = e.submitter || e.target.querySelector('[type="submit"]');
+      btn.disabled = true; btn.textContent = 'Cambiando…';
+      try { const r = await api('/auth/cambiar-clave', { method: 'POST', body: { actual: root.querySelector('#k-act').value, nueva } }); toast(r.correo === 'enviado' ? 'Contraseña actualizada. Te enviamos un aviso a tu correo.' : 'Contraseña actualizada'); e.target.reset(); }
       catch (ex) { err.textContent = ex.message; err.hidden = false; }
+      finally { btn.textContent = 'Cambiar contraseña'; clave.revisar(); }
     });
   }
   pintar();

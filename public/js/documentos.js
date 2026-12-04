@@ -4,7 +4,9 @@ import { api } from './api.js';
 import { esc, toast, fechaHora, dialogo, botonIcono, enlaceIcono } from './ui.js';
 
 const kb = n => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toLocaleString('es-CO', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
-const TIPOS_MIME = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];
+const OFFICE = { 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'DOC', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'XLS' };
+const TIPOS_MIME = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp', ...Object.keys(OFFICE)];   // el servidor aplica lo que permita el repositorio
+const etiqueta = mime => mime === 'application/pdf' ? 'PDF' : OFFICE[mime] || 'IMG';
 
 // Vista previa dentro de la app: el archivo se trae con la sesión y se muestra desde la memoria del navegador (blob),
 // así el PDF se ve sin abrirlo como página de la aplicación. Desde ahí también se puede descargar.
@@ -18,7 +20,7 @@ export async function verDocumento(d) {
     if (!r.ok) throw new Error('No se pudo abrir el documento');
     const u = URL.createObjectURL(await r.blob());
     v.addEventListener('close', () => URL.revokeObjectURL(u));
-    v.querySelector('.doc-visor').innerHTML = d.mime === 'application/pdf' ? `<iframe src="${u}" title="${esc(d.titulo)}"></iframe>` : `<img src="${u}" alt="${esc(d.titulo)}">`;
+    v.querySelector('.doc-visor').innerHTML = OFFICE[d.mime] ? '<p class="muted">Los archivos de Word y Excel no se pueden ver aquí; usa «Descargar».</p>' : d.mime === 'application/pdf' ? `<iframe src="${u}" title="${esc(d.titulo)}"></iframe>` : `<img src="${u}" alt="${esc(d.titulo)}">`;
   } catch (ex) { v.querySelector('.doc-visor').innerHTML = `<p class="form-error">${esc(ex.message)}</p>`; }
 }
 
@@ -28,19 +30,19 @@ export async function seccionDocumentos(cont, cuentaId, { propios = true } = {})
   catch (ex) { cont.innerHTML = `<p class="form-error">${esc(ex.message)}</p>`; return; }
 
   const pintar = () => {
-    cont.innerHTML = `<p class="hint" style="margin-bottom:.8rem">${propios ? 'Solo tú y el administrador pueden ver estos documentos.' : 'Documentos privados de este usuario.'} PDF o imagen, hasta 5 MB.</p>
+    cont.innerHTML = `<p class="hint" style="margin-bottom:.8rem">${propios ? 'Solo tú y el administrador pueden ver estos documentos.' : 'Documentos privados de este usuario.'} El tamaño y los tipos permitidos los define el repositorio de documentos.</p>
       <form class="doc-subir" novalidate>
         <div class="form-2">
           <div class="field"><label for="d-tipo">Tipo</label><select class="input" id="d-tipo"><option value="">Elige…</option>${tipos.map(t => `<option value="${t.valor}">${esc(t.texto)}</option>`).join('')}</select></div>
           <div class="field"><label for="d-tit">Título</label><input class="input" id="d-tit" maxlength="80" placeholder="Ej. Hoja de vida 2026"></div>
         </div>
-        <div class="doc-subir-fila"><input type="file" id="d-arch" accept="application/pdf,image/png,image/jpeg,image/webp">
+        <div class="doc-subir-fila"><input type="file" id="d-arch" accept=".pdf,.jpg,.jpeg,.png,.webp,.docx,.xlsx">
           <div class="doc-previa" id="d-previa" hidden></div>
           <button class="btn sm primary" type="submit">Subir documento</button></div>
         <div class="form-error" role="alert" hidden></div>
       </form>
       ${docs.length ? `<ul class="doc-lista">${docs.map(d => `<li>
-          <span class="doc-ico">${d.mime === 'application/pdf' ? 'PDF' : 'IMG'}</span>
+          <span class="doc-ico">${etiqueta(d.mime)}</span>
           <div><strong>${esc(d.titulo)}</strong><small>${esc(d.tipoTexto)} · ${kb(d.bytes)} · ${esc(fechaHora(d.creado_en))}${d.subido_por_admin ? ' · lo subió el administrador' : ''}</small></div>
           <div class="acts">${botonIcono('eye', 'Ver', `data-ver="${d.id}"`, `Ver ${d.titulo}`)}${enlaceIcono('download', 'Descargar', d.url, 'download', `Descargar ${d.titulo}`)}
             ${botonIcono('trash', 'Quitar', `data-quitar="${d.id}"`, `Quitar ${d.titulo}`)}</div></li>`).join('')}</ul>`
@@ -51,6 +53,10 @@ export async function seccionDocumentos(cont, cuentaId, { propios = true } = {})
   function enlazar() {
     const f = cont.querySelector('.doc-subir'), err = f.querySelector('.form-error');
     f.addEventListener('input', () => { err.hidden = true; });
+    // «Subir documento» deshabilitado hasta elegir un archivo
+    const subir = f.querySelector('[type="submit"]');
+    const revisar = () => { const hay = !!f.querySelector('#d-arch').files[0]; subir.disabled = !hay; subir.title = hay ? '' : 'Elige primero el archivo'; };
+    f.addEventListener('change', revisar); revisar();
     // Vista previa del archivo elegido ANTES de subirlo (no se guarda nada hasta «Subir documento»)
     let previa = null;
     f.querySelector('#d-arch').addEventListener('change', e => {
@@ -58,7 +64,7 @@ export async function seccionDocumentos(cont, cuentaId, { propios = true } = {})
       if (previa) URL.revokeObjectURL(previa); previa = null;
       if (!a || !TIPOS_MIME.includes(a.type)) { caja.hidden = true; caja.innerHTML = ''; return; }
       previa = URL.createObjectURL(a);
-      caja.innerHTML = `${a.type === 'application/pdf' ? `<iframe src="${previa}" title="Vista previa"></iframe>` : `<img src="${previa}" alt="Vista previa">`}
+      caja.innerHTML = `${OFFICE[a.type] ? '<p class="muted">Vista previa no disponible para Word o Excel.</p>' : a.type === 'application/pdf' ? `<iframe src="${previa}" title="Vista previa"></iframe>` : `<img src="${previa}" alt="Vista previa">`}
         <p class="foto-nota">Vista previa: se guarda al pulsar «Subir documento».</p>`;
       caja.hidden = false;
       if (!f.querySelector('#d-tit').value.trim()) f.querySelector('#d-tit').value = a.name.replace(/\.[^.]+$/, '').slice(0, 80);   // sugerencia de título
@@ -71,18 +77,19 @@ export async function seccionDocumentos(cont, cuentaId, { propios = true } = {})
       if (!tipo) return falla('Elige el tipo de documento');
       if (titulo.length < 2) return falla('Escribe un título (mínimo 2 caracteres)');
       if (!archivo) return falla('Elige el archivo');
-      if (!TIPOS_MIME.includes(archivo.type)) return falla('Solo se aceptan PDF o imágenes JPG, PNG o WebP');
-      if (archivo.size > 5 * 1024 * 1024) return falla('El archivo pesa más de 5 MB');
+      if (!TIPOS_MIME.includes(archivo.type)) return falla('Tipo de archivo no aceptado (sin macros: PDF, imágenes, Word docx o Excel xlsx)');
       const btn = e.submitter; btn.disabled = true; btn.textContent = 'Subiendo…';
       try {
         docs = await api(`/documentos/usuario/${cuentaId}?tipo=${encodeURIComponent(tipo)}&titulo=${encodeURIComponent(titulo)}`, { method: 'POST', blob: archivo });
         toast('Documento subido'); pintar();
-      } catch (ex) { falla(ex.message); btn.disabled = false; btn.textContent = 'Subir documento'; }
+      } catch (ex) { falla(ex.message); btn.textContent = 'Subir documento'; revisar(); }
     });
     cont.querySelectorAll('[data-quitar]').forEach(b => b.addEventListener('click', async () => {
-      if (b.dataset.confirmar !== '1') { b.dataset.confirmar = '1'; b.dataset.tip = '¿Quitar? Pulsa de nuevo'; b.classList.add('danger'); b.focus(); return; }   // segundo clic confirma
+      if (b.dataset.confirmar !== '1') { b.dataset.confirmar = '1'; b.dataset.armado = Date.now(); b.dataset.tip = '¿Quitar? Pulsa de nuevo'; b.classList.add('danger'); b.focus(); return; }   // segundo clic confirma
+      if (Date.now() - Number(b.dataset.armado) < 500) return;   // un doble clic no confirma: debe ser un segundo clic aparte
+      b.disabled = true;
       try { docs = await api(`/documentos/${b.dataset.quitar}`, { method: 'DELETE' }); toast('Documento quitado'); pintar(); }
-      catch (ex) { toast(ex.message, 'error'); }
+      catch (ex) { toast(ex.message, 'error'); b.disabled = false; }
     }));
   }
   pintar();

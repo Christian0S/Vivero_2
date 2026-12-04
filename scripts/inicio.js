@@ -2,9 +2,9 @@
 //   - las 4 categorías del vivero (con su imagen genérica para el catálogo)
 //   - UNA cuenta de administrador con clave temporal (se obliga a cambiarla al entrar)
 // Uso:  npm run db:inicio -- tu@correo.com
-//       npm run db:inicio -- tu@correo.com --vaciar   (borra TODO lo que haya: productos, proveedores, usuarios, archivos)
+//       npm run db:inicio -- tu@correo.com --vaciar   (borra TODO lo que haya en la base: productos, proveedores, usuarios; los archivos de los repositorios se revisan con purgar-archivos)
 // Sin --vaciar, solo funciona si la base todavía no tiene usuarios (para no pisar datos reales por error).
-const fs = require('fs'), path = require('path'), readline = require('readline');
+const readline = require('readline');
 const { Client } = require('pg');
 const cfg = require('../src/config');
 const { hash: hashClave, claveTemporal } = require('../identidad/lib/password');
@@ -12,8 +12,6 @@ cfg.exigir(['PG_ADMIN_PASSWORD', 'IDENTIDAD_DB', 'NEGOCIO_DB']);
 
 const args = process.argv.slice(2), vaciar = args.includes('--vaciar');
 const email = (args.find(a => !a.startsWith('--')) || '').trim().toLowerCase();
-const CATEGORIAS = ['Plantas', 'Materas', 'Abonos-Tierra', 'Artesanías', 'Canastas'];
-const ALMACEN = path.resolve(__dirname, '..', process.env.ALMACEN_DIR || 'almacenamiento');
 const conectar = async c => { const cl = new Client({ ...cfg.pg, user: cfg.admin.user, password: cfg.admin.password, database: c.database }); await cl.connect(); return cl; };
 const preguntar = q => new Promise(r => { const i = readline.createInterface({ input: process.stdin, output: process.stdout }); i.question(q, a => { i.close(); r(a); }); });
 
@@ -24,7 +22,7 @@ const preguntar = q => new Promise(r => { const i = readline.createInterface({ i
   if (vaciar && process.env.NODE_ENV === 'production') { console.error('--vaciar está bloqueado en producción.'); process.exit(1); }
   const idc = await conectar(cfg.identidad), neg = await conectar(cfg.negocio);
   try {
-    const { n } = (await idc.query('SELECT count(*)::int n FROM cuenta')).rows[0];
+    const { n } = (await idc.query('SELECT count(*)::int n FROM "Cuenta"')).rows[0];
     if (n && !vaciar) {
       console.error(`La base ${cfg.identidad.database} ya tiene ${n} usuario(s). No se toca nada.\n`
         + 'Si quieres empezar de cero (se BORRA todo: productos, proveedores, usuarios y archivos), agrega --vaciar.');
@@ -37,22 +35,23 @@ const preguntar = q => new Promise(r => { const i = readline.createInterface({ i
 
     await idc.query('BEGIN'); await neg.query('BEGIN');
     if (vaciar) {
-      await neg.query('UPDATE categoria SET actualizado_por = NULL');   // las categorías se conservan; los usuarios no
-      await idc.query('TRUNCATE evento_seguridad, sesion, cuenta RESTART IDENTITY CASCADE');
-      await neg.query('TRUNCATE auditoria, calificacion, orden_item, orden_compra, producto_caracteristica, producto_foto, usuario_documento, producto, proveedor, empleado, archivo, perfil RESTART IDENTITY');
+      await neg.query('UPDATE "Categoria" SET "CatActPor" = NULL');   // las categorías se conservan; los usuarios no
+      await idc.query('TRUNCATE "BitacoraSeguridad", "Sesion", "Cuenta" RESTART IDENTITY CASCADE');
+      await neg.query('TRUNCATE "Auditoria", "CalificacionProveedor", "OrdenCompraDetalle", "OrdenCompra", "ProductoCaracteristica", "ProductoFoto", "UsuarioDocumento", "Producto", "ProveedorCategoria", "Proveedor", "Archivo", "Perfil" RESTART IDENTITY');
     }
     const clave = claveTemporal();
-    const { rows: [c] } = await idc.query(`INSERT INTO cuenta(email, password_hash, rol, debe_cambiar_clave) VALUES ($1, $2, 'administrador', true) RETURNING id`,
+    const { rows: [c] } = await idc.query(`INSERT INTO "Cuenta"("CueEma", "CuePas", "CueRolNom", "CueDebCamCla") VALUES ($1, $2, 'administrador', true) RETURNING "CueId" AS id`,
       [email, await hashClave(clave)]);
-    await neg.query("INSERT INTO perfil(cuenta_id, nombre, apellidos) VALUES ($1, 'Administrador', 'Vivero')", [c.id]);
-    for (const nombre of CATEGORIAS) await neg.query('INSERT INTO categoria(nombre) SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM categoria WHERE nombre = $1)', [nombre]);
-    await neg.query("INSERT INTO auditoria(usuario_id, accion, entidad, detalle) VALUES ($1, 'sistema_iniciado', 'sistema', $2)",
+    await neg.query(`INSERT INTO "Perfil"("PerCueId", "PerNom", "PerApe") VALUES ($1, 'Administrador', 'Vivero')`, [c.id]);
+    // Las categorías no se escriben aquí: las crea la migración inicial (con imagen y características) y se administran en Categorías
+    const { n: nCategorias } = (await neg.query('SELECT count(*)::int AS n FROM "Categoria" WHERE "CatAct"')).rows[0];
+    await neg.query(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudDet") VALUES ($1, 'sistema_iniciado', 'sistema', $2)`,
       [c.id, vaciar ? 'Base vaciada y preparada para datos reales' : 'Base preparada para datos reales']);
     await neg.query('COMMIT'); await idc.query('COMMIT');
-    // los archivos sin registro en la base ya no sirven (solo si el almacén está dentro del proyecto)
-    if (vaciar && ALMACEN.startsWith(path.resolve(__dirname, '..') + path.sep)) fs.rmSync(ALMACEN, { recursive: true, force: true });
+    // Los archivos de los repositorios no se borran aquí (están fuera del proyecto y pueden ser valiosos): se revisan con purgar-archivos
+    if (vaciar) console.log('Los archivos que quedaron sin registro se listan con: node --env-file=.env scripts/purgar-archivos.js (y se borran con --huerfanos)');
 
-    console.log(`\nListo. Base real preparada con ${CATEGORIAS.length} categorías y sin datos de ejemplo.`);
+    console.log(`\nListo. Base real preparada con ${nCategorias} categorías activas y sin datos de ejemplo.`);
     console.log(`Administrador: ${email}`);
     console.log(`Clave temporal: ${clave}   (se muestra UNA sola vez; al entrar te pedirá cambiarla)`);
     console.log('Siguiente: npm start, entra y crea los usuarios, proveedores y productos reales.');

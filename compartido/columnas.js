@@ -1,0 +1,53 @@
+// Nombres de las columnas en la base (convención: prefijo de la tabla + abreviatura) y su nombre en la API.
+// La API y las pantallas siguen usando los nombres descriptivos (precio_base, nombre...): db.js traduce cada fila al devolverla.
+// Como cada columna lleva el prefijo de su tabla, ningún nombre se repite dentro de una base y la traducción no es ambigua.
+const COLUMNAS = {
+  identidad: {
+    cuenta: { id: 'CueId', email: 'CueEma', password_hash: 'CuePas', rol: 'CueRolNom', activo: 'CueAct', creada_en: 'CueCreEn', ultimo_acceso: 'CueUltAcc', debe_cambiar_clave: 'CueDebCamCla' },
+    rol: { nombre: 'RolNom', descripcion: 'RolDes' },
+    permiso: { codigo: 'PrmCod', descripcion: 'PrmDes' },
+    rol_permiso: { rol: 'RolPrmRolNom', permiso: 'RolPrmPrmCod' },
+    sesion: { id: 'SesId', cuenta_id: 'SesCueId', familia: 'SesFam', refresh_huella: 'SesRefHue', familia_inicio: 'SesFamIni', expira_en: 'SesExpEn', rotada_en: 'SesRotEn', revocada: 'SesRev', ip: 'SesIp', agente: 'SesAge', creada_en: 'SesCreEn' },
+    evento_seguridad: { id: 'BitSegId', cuenta_id: 'BitSegCueId', email_intentado: 'BitSegEmaInt', tipo: 'BitSegTip', ip: 'BitSegIp', agente: 'BitSegAge', creado_en: 'BitSegCreEn', actor_id: 'BitSegActCueId', detalle: 'BitSegDet' },
+  },
+  negocio: {
+    perfil: { cuenta_id: 'PerCueId', nombre: 'PerNom', apellidos: 'PerApe', creado_en: 'PerCreEn', telefono: 'PerTel', foto_id: 'PerFotId', tipo_doc: 'PerTipDoc', numero_doc: 'PerNumDoc', cargo: 'PerCar', ciudad: 'PerCiu', direccion: 'PerDir' },
+    archivo: { id: 'ArcId', tipo: 'ArcTip', ruta: 'ArcRut', nombre_original: 'ArcNomOri', mime: 'ArcMim', bytes: 'ArcByt', sha256: 'ArcSha', subido_por: 'ArcSubPor', entidad: 'ArcEnt', entidad_id: 'ArcEntId', creado_en: 'ArcCreEn', eliminado_en: 'ArcEliEn', eliminado_por: 'ArcEliPor', repositorio: 'ArcRepCod', borrado_en: 'ArcBorEn' },
+    repositorio: { secuencia: 'RepSec', codigo: 'RepCod', nombre: 'RepNom', carpeta: 'RepCar', max_bytes: 'RepMaxByt', tipos: 'RepTip', tipos_posibles: 'RepTipPos', descripcion: 'RepDes', actualizado_en: 'RepActEn', actualizado_por: 'RepActPor', ubicacion: 'RepUbi' },
+    auditoria: { id: 'AudId', usuario_id: 'AudCueId', accion: 'AudAcc', entidad: 'AudEnt', entidad_id: 'AudEntId', detalle: 'AudDet', creado_en: 'AudCreEn' },
+    parametro: { clave: 'ParCla', valor: 'ParVal', tipo: 'ParTip', grupo: 'ParGru', descripcion: 'ParDes', minimo: 'ParMin', maximo: 'ParMax', publico: 'ParPub', orden: 'ParOrd', ayuda: 'ParAyu', actualizado_por: 'ParActPor', actualizado_en: 'ParActEn' },
+    categoria: { id: 'CatId', nombre: 'CatNom', descripcion: 'CatDes', imagen_url: 'CatImaUrl', activo: 'CatAct', actualizado_en: 'CatActEn', actualizado_por: 'CatActPor' },
+    caracteristica: { id: 'CarId', categoria_id: 'CarCatId', nombre: 'CarNom', tipo: 'CarTip', unidad: 'CarUni', opciones: 'CarOpc', orden: 'CarOrd', publico: 'CarPub', activo: 'CarAct', creado_en: 'CarCreEn' },
+    proveedor: { id: 'PrvId', cuenta_id: 'PrvCueId', nombre: 'PrvNom', tipo_doc: 'PrvTipDoc', numero_doc: 'PrvNumDoc', pais: 'PrvPai', ciudad: 'PrvCiu', direccion: 'PrvDir', telefono: 'PrvTel', correo: 'PrvCor', categoria_id: 'PrvCatId', imagen_url: 'PrvImaUrl', activo: 'PrvAct', creado_por: 'PrvCrePor', creado_en: 'PrvCreEn', whatsapp: 'PrvWha', actualizado_en: 'PrvActEn', actualizado_por: 'PrvActPor' },
+    proveedor_categoria: { proveedor_id: 'PrvCatPrvId', categoria_id: 'PrvCatCatId' },
+    producto: { id: 'ProId', nombre: 'ProNom', categoria_id: 'ProCatId', proveedor_id: 'ProPrvId', descripcion: 'ProDes', imagen_url: 'ProImaUrl', precio_base: 'ProPreBas', pct_ganancia: 'ProPctGan', pct_iva: 'ProPctIva', precio_venta: 'ProPreVen', stock: 'ProSto', stock_minimo: 'ProStoMin', activo: 'ProAct', creado_por: 'ProCrePor', creado_en: 'ProCreEn', actualizado_en: 'ProActEn', actualizado_por: 'ProActPor', alias: 'ProAli', costo_transporte: 'ProCosTra' },
+    producto_foto: { id: 'ProFotId', producto_id: 'ProFotProId', grande_id: 'ProFotGraId', mini_id: 'ProFotMinId', ancho: 'ProFotAnc', alto: 'ProFotAlt', principal: 'ProFotPri', creado_por: 'ProFotCrePor', creado_en: 'ProFotCreEn', eliminado_en: 'ProFotEliEn', eliminado_por: 'ProFotEliPor' },
+    producto_caracteristica: { producto_id: 'ProCarProId', caracteristica_id: 'ProCarCarId', valor: 'ProCarVal' },
+    usuario_documento: { id: 'UsuDocId', cuenta_id: 'UsuDocCueId', archivo_id: 'UsuDocArcId', tipo: 'UsuDocTip', titulo: 'UsuDocTit', creado_por: 'UsuDocCrePor', creado_en: 'UsuDocCreEn', eliminado_en: 'UsuDocEliEn', eliminado_por: 'UsuDocEliPor' },
+    orden_compra: { id: 'OrdComId', nombre: 'OrdComNom', proveedor_id: 'OrdComPrvId', creada_por: 'OrdComCrePor', estado: 'OrdComEst', direccion_entrega: 'OrdComDirEnt', fecha_entrega: 'OrdComFecEnt', total: 'OrdComTot', motivo_rechazo: 'OrdComMotRec', creada_en: 'OrdComCreEn', actualizada_en: 'OrdComActEn' },
+    orden_item: { id: 'OrdComDetId', orden_id: 'OrdComDetOrdComId', producto_id: 'OrdComDetProId', descripcion: 'OrdComDetDes', cantidad: 'OrdComDetCan', valor_unitario: 'OrdComDetValUni' },
+    calificacion: { id: 'CalPrvId', orden_id: 'CalPrvOrdComId', proveedor_id: 'CalPrvPrvId', puntaje: 'CalPrvPun', puntualidad: 'CalPrvPnt', calidad: 'CalPrvCal', comentario: 'CalPrvCom', calificado_por: 'CalPrvCalPor', creada_en: 'CalPrvCreEn' },
+    proveedor_desempeno: { proveedor_id: 'PrvDesPrvId', promedio: 'PrvDesPro', n: 'PrvDesCan' },
+  },
+};
+
+// Nombre en la base de una columna de la API: col('negocio', 'producto', 'precio_base') -> "ProPreBas" (con comillas, listo para el SQL)
+const col = (base, tabla, campo) => {
+  const n = COLUMNAS[base][tabla]?.[campo];
+  if (!n) throw new Error(`Columna desconocida: ${tabla}.${campo}`);
+  return '"' + n + '"';
+};
+
+// Traductor de filas de una base: { ProPreBas: 100, n: 3 } -> { precio_base: 100, n: 3 }. Los alias escritos en el SQL (AS n) se respetan.
+const traductor = base => {
+  const mapa = new Map();
+  for (const cols of Object.values(COLUMNAS[base])) for (const [api, bd] of Object.entries(cols)) mapa.set(bd, api);
+  return fila => {
+    if (!fila) return fila;
+    const o = {};
+    for (const k in fila) o[mapa.get(k) ?? k] = fila[k];
+    return o;
+  };
+};
+
+module.exports = { COLUMNAS, col, traductor };

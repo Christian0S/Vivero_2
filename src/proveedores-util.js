@@ -1,11 +1,17 @@
 // Validación y actualización de proveedores, compartida por la edición del gerente y la del propio proveedor.
 const V = require('../compartido/validaciones');
+const { col } = require('../compartido/columnas');
+const C = c => col('negocio', 'proveedor', c);
 
-const CAMPOS_EDITOR = ['nombre', 'tipo_doc', 'numero_doc', 'pais', 'ciudad', 'direccion', 'telefono', 'whatsapp', 'correo', 'categoria_id'];
+// categorias: lista de ids (Fase 5A: un proveedor puede suministrar varias). La primera queda como principal (proveedor.categoria_id).
+const CAMPOS_EDITOR = ['nombre', 'tipo_doc', 'numero_doc', 'pais', 'ciudad', 'direccion', 'telefono', 'whatsapp', 'correo', 'categorias'];
 const CAMPOS_PROPIO = ['ciudad', 'direccion', 'telefono', 'whatsapp', 'correo'];   // el proveedor solo toca su contacto
 
-const SELECT = `p.id, p.nombre, p.tipo_doc, p.numero_doc, p.pais, p.ciudad, p.direccion, p.telefono, p.whatsapp, p.correo, p.categoria_id, c.nombre AS categoria, p.activo`;
-const FROM = 'FROM proveedor p LEFT JOIN categoria c ON c.id = p.categoria_id';
+// categorias: [{ id, nombre }] de las que suministra; categoria: la principal (para mostrar en una línea)
+const CATEGORIAS = `(SELECT coalesce(json_agg(json_build_object('id', c2."CatId", 'nombre', c2."CatNom") ORDER BY c2."CatId" = p."PrvCatId" DESC, c2."CatNom"), '[]')
+  FROM "ProveedorCategoria" pc JOIN "Categoria" c2 ON c2."CatId" = pc."PrvCatCatId" WHERE pc."PrvCatPrvId" = p."PrvId") AS categorias`;
+const SELECT = `p."PrvId", p."PrvNom", p."PrvTipDoc", p."PrvNumDoc", p."PrvPai", p."PrvCiu", p."PrvDir", p."PrvTel", p."PrvWha", p."PrvCor", p."PrvCatId", c."CatNom" AS categoria, p."PrvAct", ${CATEGORIAS}`;
+const FROM = 'FROM "Proveedor" p LEFT JOIN "Categoria" c ON c."CatId" = p."PrvCatId"';
 
 // Devuelve { error } o { datos } con SOLO los campos recibidos ('' = dejar vacío)
 async function validar(negocio, b, permitidos, actual) {
@@ -21,13 +27,22 @@ async function validar(negocio, b, permitidos, actual) {
   if ('telefono' in b) { const t = V.telefono(b.telefono); if (t?.error) return falla(t.error); d.telefono = t; }
   if ('whatsapp' in b) { const t = V.whatsapp(b.whatsapp); if (t?.error) return falla(t.error); d.whatsapp = t; }
   if ('correo' in b) { const c = V.correo(b.correo); if (c?.error) return falla(c.error); d.correo = c; }
-  if ('categoria_id' in b) {
-    if (!Number.isInteger(b.categoria_id) || !(await negocio.get('SELECT 1 FROM categoria WHERE id = $1', [b.categoria_id]))) return falla('Elige una categoría válida');
-    if (actual && b.categoria_id !== actual.categoria_id) {   // cambiar la categoría dejaría productos con un proveedor de otra categoría
-      const { n } = await negocio.get('SELECT COUNT(*) n FROM producto WHERE proveedor_id = $1', [actual.id]);
-      if (n > 0) return falla(`No se puede cambiar la categoría: este proveedor tiene ${n} producto${n === 1 ? '' : 's'} asociado${n === 1 ? '' : 's'}`);
+  if ('categorias' in b) {
+    const ids = Array.isArray(b.categorias) ? [...new Set(b.categorias)] : null;
+    if (!ids || !ids.length || ids.length > 10 || ids.some(x => !Number.isInteger(x) || x < 1)) return falla('Elige entre 1 y 10 categorías');
+    const actuales = actual ? (await negocio.all('SELECT "PrvCatCatId" AS categoria_id FROM "ProveedorCategoria" WHERE "PrvCatPrvId" = $1', [actual.id])).map(x => x.categoria_id) : [];
+    const cats = await negocio.all('SELECT "CatId", "CatNom", "CatAct" FROM "Categoria" WHERE "CatId" = ANY($1::int[])', [ids]);
+    if (cats.length !== ids.length) return falla('Elige categorías válidas');
+    const inactiva = cats.find(c => !c.activo && !actuales.includes(c.id));   // una inactiva solo se conserva si ya la tenía
+    if (inactiva) return falla(`La categoría ${inactiva.nombre} está inactiva`);
+    // quitar una categoría dejaría productos con un proveedor que ya no la suministra
+    const quitadas = actuales.filter(x => !ids.includes(x));
+    if (quitadas.length) {
+      const enUso = await negocio.get(`SELECT c."CatNom", count(*)::int n FROM "Producto" p JOIN "Categoria" c ON c."CatId" = p."ProCatId"
+        WHERE p."ProPrvId" = $1 AND p."ProCatId" = ANY($2::int[]) GROUP BY c."CatNom" ORDER BY n DESC LIMIT 1`, [actual.id, quitadas]);
+      if (enUso) return falla(`No se puede quitar ${enUso.nombre}: este proveedor tiene ${enUso.n} producto${enUso.n === 1 ? '' : 's'} de esa categoría`);
     }
-    d.categoria_id = b.categoria_id;
+    d.categorias = ids;
   }
   return { datos: d };
 }
@@ -35,19 +50,30 @@ async function validar(negocio, b, permitidos, actual) {
 // Aplica los cambios y deja en la auditoría cada campo como [antes, después]. Devuelve la fila actualizada o null si no existe.
 async function actualizar(negocio, req, id, datos) {
   return negocio.tx(async t => {
-    const antes = await t.get('SELECT * FROM proveedor WHERE id = $1 FOR UPDATE', [id]);
+    const antes = await t.get('SELECT * FROM "Proveedor" WHERE "PrvId" = $1 FOR UPDATE', [id]);
     if (!antes) return null;
     const cambios = {};
-    for (const [k, v] of Object.entries(datos)) if (String(antes[k] ?? '') !== String(v ?? '')) cambios[k] = [antes[k] ?? null, v === '' ? null : v];
+    const { categorias, ...simples } = datos;
+    if (categorias) {   // la lista se sincroniza en su tabla; la primera queda como principal
+      const previas = (await t.all('SELECT "PrvCatCatId" AS categoria_id FROM "ProveedorCategoria" WHERE "PrvCatPrvId" = $1 ORDER BY 1', [id])).map(x => x.categoria_id);
+      const nuevas = [...categorias].sort((a, b) => a - b);
+      if (previas.join() !== nuevas.join()) {
+        await t.run('DELETE FROM "ProveedorCategoria" WHERE "PrvCatPrvId" = $1 AND NOT ("PrvCatCatId" = ANY($2::int[]))', [id, categorias]);
+        await t.run('INSERT INTO "ProveedorCategoria"("PrvCatPrvId", "PrvCatCatId") SELECT $1, unnest($2::int[]) ON CONFLICT DO NOTHING', [id, categorias]);
+        cambios.categorias = [previas, nuevas];
+      }
+      if (antes.categoria_id !== categorias[0]) simples.categoria_id = categorias[0];
+    }
+    for (const [k, v] of Object.entries(simples)) if (String(antes[k] ?? '') !== String(v ?? '')) cambios[k] = [antes[k] ?? null, v === '' ? null : v];
     if (Object.keys(cambios).length) {
       if (antes.telefono && !/^\+[1-9][0-9]{7,14}$/.test(antes.telefono) && !('telefono' in cambios))
         throw Object.assign(new Error('El teléfono guardado no tiene formato internacional (+57 …). Corrígelo para poder guardar.'), { servicio: true, status: 400 });
-      const pares = Object.entries(cambios).map(([c, [, v]]) => [c, v]);
+      const pares = Object.entries(cambios).filter(([c]) => c !== 'categorias').map(([c, [, v]]) => [c, v]);
       const vals = [...pares.map(x => x[1]), req.user.id, id];
-      await t.run(`UPDATE proveedor SET ${pares.map(([c], i) => `${c} = $${i + 1}`).join(', ')}, actualizado_en = now(), actualizado_por = $${pares.length + 1} WHERE id = $${pares.length + 2}`, vals);   // columnas de la lista fija
-      await t.run("INSERT INTO auditoria(usuario_id, accion, entidad, entidad_id, detalle) VALUES ($1, 'proveedor_modificado', 'proveedor', $2, $3)", [req.user.id, id, JSON.stringify(cambios)]);
+      await t.run(`UPDATE "Proveedor" SET ${pares.map(([c], i) => `${C(c)} = $${i + 1}, `).join('')}"PrvActEn" = now(), "PrvActPor" = $${pares.length + 1} WHERE "PrvId" = $${pares.length + 2}`, vals);   // columnas de la lista fija
+      await t.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudEntId", "AudDet") VALUES ($1, 'proveedor_modificado', 'proveedor', $2, $3)`, [req.user.id, id, JSON.stringify(cambios)]);
     }
-    return t.get(`SELECT ${SELECT} ${FROM} WHERE p.id = $1`, [id]);
+    return t.get(`SELECT ${SELECT} ${FROM} WHERE p."PrvId" = $1`, [id]);
   });
 }
-module.exports = { CAMPOS_EDITOR, CAMPOS_PROPIO, SELECT, FROM, validar, actualizar };
+module.exports = { CAMPOS_EDITOR, CAMPOS_PROPIO, CATEGORIAS, SELECT, FROM, C, validar, actualizar };

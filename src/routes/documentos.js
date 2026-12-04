@@ -4,10 +4,11 @@
 const express = require('express');
 const { requireAuth } = require('../../compartido/auth');
 const almacen = require('../almacen');
+const repos = require('../repositorios');
 
 const TIPOS = { hoja_vida: 'Hoja de vida', identidad: 'Documento de identidad', certificado_estudio: 'Certificado de estudio',
   certificado_laboral: 'Certificado laboral', contrato: 'Contrato', otro: 'Otro' };
-const MAX_BYTES = 5 * 1024 * 1024, MAX_DOCS = 15;
+const MAX_DOCS = 15;   // tamaño y tipos permitidos: repositorio DOC_USUARIO
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PELIGROSO = /\/(JavaScript|JS|Launch|EmbeddedFile|OpenAction|AA|RichMedia|XFA)\b/;
 
@@ -22,12 +23,15 @@ module.exports = ({ negocio }) => {
   r.use(requireAuth());
   const esAdmin = req => req.user.permisos.includes('usuarios.admin');
   const puede = (req, cuentaId) => cuentaId === req.user.id || esAdmin(req);
-  const listar = cuentaId => negocio.all(`SELECT d.id, d.tipo, d.titulo, d.creado_en, a.mime, a.bytes, a.id AS archivo_id,
-      (d.creado_por <> d.cuenta_id) AS subido_por_admin
-    FROM usuario_documento d JOIN archivo a ON a.id = d.archivo_id
-    WHERE d.cuenta_id = $1 AND d.eliminado_en IS NULL ORDER BY d.creado_en DESC`, [cuentaId])
+  const listar = cuentaId => negocio.all(`SELECT d."UsuDocId", d."UsuDocTip", d."UsuDocTit", d."UsuDocCreEn", a."ArcMim", a."ArcByt", a."ArcId" AS archivo_id,
+      (d."UsuDocCrePor" <> d."UsuDocCueId") AS subido_por_admin
+    FROM "UsuarioDocumento" d JOIN "Archivo" a ON a."ArcId" = d."UsuDocArcId"
+    WHERE d."UsuDocCueId" = $1 AND d."UsuDocEliEn" IS NULL ORDER BY d."UsuDocCreEn" DESC`, [cuentaId])
     .then(rows => rows.map(d => ({ ...d, tipoTexto: TIPOS[d.tipo], url: `/api/archivos/${d.archivo_id}` })));
-  const existe = id => negocio.get('SELECT 1 FROM perfil WHERE cuenta_id = $1', [id]);
+  const existe = id => negocio.get('SELECT 1 FROM "Perfil" WHERE "PerCueId" = $1', [id]);
+  // Subir archivos es solo para el personal del vivero: ni el proveedor sube, ni se le suben documentos a su cuenta
+  const esCuentaProveedor = async id => !!(await negocio.get('SELECT 1 FROM "Proveedor" WHERE "PrvCueId" = $1', [id]));
+  const NO_PROVEEDOR = 'La carga de archivos es solo para el personal del vivero; los proveedores no suben documentos.';
 
   r.get('/tipos', (req, res) => res.json(Object.entries(TIPOS).map(([valor, texto]) => ({ valor, texto }))));
 
@@ -39,47 +43,55 @@ module.exports = ({ negocio }) => {
   });
 
   // Subir: el archivo llega como bytes; tipo y título van en la URL (?tipo=hoja_vida&titulo=...)
-  r.post('/usuario/:cuentaId', express.raw({ type: ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'], limit: MAX_BYTES }), async (req, res) => {
+  r.post('/usuario/:cuentaId', express.raw({ type: [...new Set(Object.values(repos.FORMATOS).map(x => x.mime))], limit: repos.TECHO }), async (req, res) => {
     const id = req.params.cuentaId;
     if (!UUID.test(id) || !(await existe(id))) return res.status(404).json({ error: 'El usuario no existe' });
     if (!puede(req, id)) return res.status(403).json({ error: 'No puedes subir documentos a otra persona' });
+    if (req.user.rol === 'proveedor' || await esCuentaProveedor(id)) return res.status(403).json({ error: NO_PROVEEDOR });
     const tipo = String(req.query.tipo || ''), titulo = String(req.query.titulo || '').trim();
     if (!TIPOS[tipo]) return res.status(400).json({ error: 'Elige el tipo de documento' });
     if (titulo.length < 2 || titulo.length > 80) return res.status(400).json({ error: 'El título debe tener entre 2 y 80 caracteres' });
     const buf = req.body;
-    if (!Buffer.isBuffer(buf) || !buf.length) return res.status(415).json({ error: 'Sube un PDF o una imagen (JPG, PNG o WebP)' });
+    if (!Buffer.isBuffer(buf) || !buf.length) return res.status(415).json({ error: 'Ese tipo de archivo no se acepta' });
     const declarado = String(req.get('content-type')).split(';')[0];
+    const repo = await repos.obtener(negocio, 'DOC_USUARIO');
+    const mal = repos.comprobar(repo, buf.length, declarado);
+    if (mal) return res.status(mal.status).json({ error: mal.error });
     const pdf = declarado === 'application/pdf' ? detectarPdf(buf) : null;
     if (pdf?.peligroso) return res.status(400).json({ error: 'Ese PDF trae código o acciones automáticas y no se acepta por seguridad. Guárdalo de nuevo como PDF simple (Imprimir → Guardar como PDF).' });
-    const real = pdf || almacen.detectarImagen(buf);
-    if (!real || real.mime !== declarado) return res.status(400).json({ error: 'El archivo no es un PDF o una imagen válida' });
+    const office = declarado.includes('openxmlformats') ? repos.detectarOffice(buf, declarado) : null;
+    if (office?.peligroso) return res.status(400).json({ error: 'Ese archivo de Office trae macros y no se acepta por seguridad. Guárdalo sin macros (docx o xlsx).' });
+    const real = pdf || office || almacen.detectarImagen(buf);
+    if (!real || real.mime !== declarado) return res.status(400).json({ error: 'El contenido del archivo no corresponde a su tipo' });
 
-    const rel = `${await almacen.carpetaUsuario(negocio, id)}/documentos/${almacen.nombreArchivo(tipo, real.ext)}`;
-    almacen.guardar(rel, buf);
+    const rel = `${await almacen.carpetaUsuario(negocio, id, repo.carpeta)}/documentos/${almacen.nombreArchivo(tipo, real.ext)}`;
+    const raiz = repos.raiz(repo);
+    almacen.guardar(rel, buf, raiz);
     try {
       await negocio.tx(async t => {
-        const { n } = await t.get('SELECT count(*)::int n FROM usuario_documento WHERE cuenta_id = $1 AND eliminado_en IS NULL', [id]);
+        const { n } = await t.get('SELECT count(*)::int n FROM "UsuarioDocumento" WHERE "UsuDocCueId" = $1 AND "UsuDocEliEn" IS NULL', [id]);
         if (n >= MAX_DOCS) throw Object.assign(new Error(`Cada usuario admite hasta ${MAX_DOCS} documentos; quita alguno antes de subir otro`), { servicio: true, status: 409 });
-        const a = await t.get(`INSERT INTO archivo(tipo, ruta, nombre_original, mime, bytes, sha256, subido_por, entidad, entidad_id)
-          VALUES ('documento_usuario', $1, $2, $3, $4, $5, $6, 'usuario_doc', $7) RETURNING id`, [rel, titulo, real.mime, buf.length, almacen.sha256(buf), req.user.id, id]);
-        const d = await t.get('INSERT INTO usuario_documento(cuenta_id, archivo_id, tipo, titulo, creado_por) VALUES ($1,$2,$3,$4,$5) RETURNING id', [id, a.id, tipo, titulo, req.user.id]);
-        await t.run("INSERT INTO auditoria(usuario_id, accion, entidad, detalle) VALUES ($1, 'documento_subido', 'usuario', $2)", [req.user.id, JSON.stringify({ usuario: id, documento: d.id, tipo, titulo })]);
+        const a = await t.get(`INSERT INTO "Archivo"("ArcRepCod", "ArcTip", "ArcRut", "ArcNomOri", "ArcMim", "ArcByt", "ArcSha", "ArcSubPor", "ArcEnt", "ArcEntId")
+          VALUES ('DOC_USUARIO', 'documento_usuario', $1, $2, $3, $4, $5, $6, 'usuario_doc', $7) RETURNING "ArcId"`, [rel, titulo, real.mime, buf.length, almacen.sha256(buf), req.user.id, id]);
+        const d = await t.get('INSERT INTO "UsuarioDocumento"("UsuDocCueId", "UsuDocArcId", "UsuDocTip", "UsuDocTit", "UsuDocCrePor") VALUES ($1,$2,$3,$4,$5) RETURNING "UsuDocId"', [id, a.id, tipo, titulo, req.user.id]);
+        await t.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudDet") VALUES ($1, 'documento_subido', 'usuario', $2)`, [req.user.id, JSON.stringify({ usuario: id, documento: d.id, tipo, titulo })]);
       });
-    } catch (e) { almacen.borrarFisico(rel); throw e; }   // sin archivos huérfanos
+    } catch (e) { almacen.borrarFisico(rel, raiz); throw e; }   // sin archivos huérfanos
     res.status(201).json(await listar(id));
   });
 
-  // Quitar: deja de verse, pero el archivo se conserva marcado como eliminado (evidencia)
+  // Quitar: el archivo se BORRA del disco; el registro (quién lo subió, cuándo, su huella y quién lo quitó) queda como historial
   r.delete('/:id', async (req, res) => {
     if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'El documento no existe' });
-    const d = await negocio.get('SELECT * FROM usuario_documento WHERE id = $1 AND eliminado_en IS NULL', [req.params.id]);
+    const d = await negocio.get('SELECT * FROM "UsuarioDocumento" WHERE "UsuDocId" = $1 AND "UsuDocEliEn" IS NULL', [req.params.id]);
     if (!d) return res.status(404).json({ error: 'El documento no existe' });
     if (!puede(req, d.cuenta_id)) return res.status(403).json({ error: 'No puedes quitar documentos de otra persona' });
     await negocio.tx(async t => {
-      await t.run('UPDATE usuario_documento SET eliminado_en = now(), eliminado_por = $1 WHERE id = $2', [req.user.id, d.id]);
-      await t.run('UPDATE archivo SET eliminado_en = now(), eliminado_por = $1 WHERE id = $2', [req.user.id, d.archivo_id]);
-      await t.run("INSERT INTO auditoria(usuario_id, accion, entidad, detalle) VALUES ($1, 'documento_quitado', 'usuario', $2)", [req.user.id, JSON.stringify({ usuario: d.cuenta_id, documento: d.id, titulo: d.titulo })]);
+      await t.run('UPDATE "UsuarioDocumento" SET "UsuDocEliEn" = now(), "UsuDocEliPor" = $1 WHERE "UsuDocId" = $2', [req.user.id, d.id]);
+      await t.run('UPDATE "Archivo" SET "ArcEliEn" = now(), "ArcEliPor" = $1 WHERE "ArcId" = $2', [req.user.id, d.archivo_id]);
+      await t.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudDet") VALUES ($1, 'documento_quitado', 'usuario', $2)`, [req.user.id, JSON.stringify({ usuario: d.cuenta_id, documento: d.id, titulo: d.titulo })]);
     });
+    await repos.purgar(negocio, [d.archivo_id]);   // se borra del disco; el registro queda como historial
     res.json(await listar(d.cuenta_id));
   });
   return r;

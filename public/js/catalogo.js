@@ -1,6 +1,6 @@
 // Catálogo público: no requiere sesión. Consume GET /api/catalogo y, al abrir un producto, GET /api/catalogo/:id
 import { api } from './api.js';
-import { esc, money, img, norm, debounce, watchImages, settleImages, dialogo, listaCaracteristicas } from './ui.js';
+import { esc, money, img, norm, debounce, watchImages, settleImages, dialogo, listaCaracteristicas, icon, fmtTel } from './ui.js';
 import { galeria } from './galeria.js';
 
 watchImages();
@@ -9,28 +9,61 @@ const list = document.getElementById('list'), count = document.getElementById('c
 const st = { q: '', cat: '' };
 let info = {};
 
-// Créditos de las imágenes genéricas de categoría (Wikimedia Commons). CC BY-SA exige mostrarlos; las CC0 se acreditan por cortesía.
-const CREDITOS_CATEGORIA = [
-  ['Plantas', 'Jothisettu', 'CC0', 'https://commons.wikimedia.org/wiki/File:Flower_nursery_or_garden,_located_in_a_hilly_area,_with_many_potted_plants_arranged_on_tiered_shelves.jpg'],
-  ['Materas', 'Annie Spratt', 'CC0', 'https://commons.wikimedia.org/wiki/File:Terracotta_Pots_(Unsplash).jpg'],
-  ['Abonos', 'Neslihan Gunaydin', 'CC0', 'https://commons.wikimedia.org/wiki/File:Trowel.jpg'],
-  ['Canastas', 'Kolforn', 'CC BY-SA 4.0', 'https://commons.wikimedia.org/wiki/File:-2022-06-23_Hanging_basket,_Trimingham,_Norfolk_(2).JPG'],
-  ['Artesanías', 'Raúl Joya', 'CC BY-SA 3.0', 'https://commons.wikimedia.org/wiki/File:R%C3%A1quira_boyac%C3%A1_f%C3%A1brica_de_artesan%C3%ADas_materas_etc..._tradicional_de_la_regi%C3%B3n_-_panoramio_(3).jpg'],
-];
-const creditosHtml = () => `<p class="creditos">Imágenes de categoría (Wikimedia Commons): ${CREDITOS_CATEGORIA
-  .map(([cat, autor, lic, url]) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(cat)}: ${esc(autor)}, ${esc(lic)}</a>`).join(' · ')}</p>`;
-
-// Datos del vivero (los define el administrador en Parámetros): botón de WhatsApp y pie de página
+// ── Contacto del vivero (lo define el administrador en Parámetros: datos de la empresa y redes sociales) ──
+// Se muestra en el encabezado (WhatsApp y «Contacto»), en el banner y en el pie de página, que lo reúne todo.
+// Un dato vacío simplemente no aparece (tampoco su columna).
+const REDES = [['instagram', 'Instagram'], ['facebook', 'Facebook'], ['tiktok', 'TikTok']];
 const wa = (texto) => info.whatsapp ? `https://wa.me/${info.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(texto)}` : null;
-(async () => {
-  try {
-    info = await api('/catalogo/info');
-    const nombre = info.nombre || 'Vivero Las Magnolias';
-    const enlace = wa(`Hola ${nombre}, quiero consultar por los productos del catálogo.`);
-    if (enlace) document.getElementById('wa-slot').innerHTML = `<a class="btn sm primary" href="${esc(enlace)}" target="_blank" rel="noopener">Escríbenos por WhatsApp</a>`;
-    const partes = [`© ${esc(nombre)}`, info.direccion && esc(info.direccion), info.telefono && `Tel. ${esc(info.telefono)}`, 'La disponibilidad puede cambiar durante el día.'].filter(Boolean);
-    document.getElementById('pie').innerHTML = partes.join(' · ') + creditosHtml();
-  } catch { document.getElementById('pie').innerHTML = creditosHtml(); }   // el catálogo funciona sin estos datos
+const telHref = t => `tel:${String(t).replace(/[^\d+]/g, '')}`;
+function pintarContacto() {
+  const nombre = info.nombre || 'Vivero Las Magnolias';
+  const enlace = wa(`Hola ${nombre}, quiero consultar por los productos del catálogo.`);
+  const lugar = [info.direccion, info.ciudad].filter(Boolean).join(', ');
+  const mapa = lugar && `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${nombre}, ${lugar}`)}`;
+  const boton = (href, texto, cls = '') => `<a class="btn ${cls}" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${texto}</a>`;
+
+  if (enlace) document.getElementById('wa-slot').innerHTML = `<a class="btn sm primary" href="${esc(enlace)}" target="_blank" rel="noopener noreferrer">${icon('chat')}<span>WhatsApp</span></a>`;
+  const fuera = 'target="_blank" rel="noopener noreferrer"';
+  // Cada opción de contacto es una tarjeta pequeña y TODA la tarjeta es el enlace (no hay que atinarle a un texto)
+  const tarjeta = (i, titulo, valor, href, attrs = '') => {
+    const dentro = `<span class="pie-ico">${icon(i)}</span><span><small>${titulo}</small><b>${valor}</b></span>`;
+    return href ? `<a class="pie-tarjeta" href="${esc(href)}" ${attrs}>${dentro}</a>` : `<div class="pie-tarjeta">${dentro}</div>`;
+  };
+  const tarjetas = [
+    info.whatsapp && tarjeta('chat', 'WhatsApp', esc(fmtTel(info.whatsapp)), enlace, fuera),
+    info.telefono && tarjeta('phone', 'Llámanos', esc(fmtTel(info.telefono)), telHref(info.telefono)),
+    info.correo && tarjeta('mail', 'Correo', esc(info.correo), `mailto:${info.correo}`),
+    lugar && tarjeta('pin', 'Cómo llegar', esc(lugar), mapa, fuera),
+  ].filter(Boolean);   // el horario no es una acción: va como texto junto a la marca
+  // solo se enlazan perfiles https de la propia red (el servidor ya lo valida al guardarlos)
+  const redes = REDES.filter(([k]) => /^https:\/\//.test(info[k] || ''))
+    .map(([k, t]) => `<a class="pie-red" href="${esc(info[k])}" ${fuera} aria-label="${t} de ${esc(nombre)}" title="${t}">${icon(k)}</a>`);
+
+  // Banner: lo más importante a la vista apenas se abre el catálogo
+  const hayContacto = tarjetas.length > 0;
+  document.getElementById('hero-contacto').innerHTML = [
+    enlace && boton(enlace, `${icon('chat')}<span>Escríbenos por WhatsApp</span>`, 'primary'),
+    hayContacto && `<a class="btn" href="#pie">${icon('pin')}<span>Dónde estamos</span></a>`,
+    info.horario && `<span class="hero-horario">${icon('clock')}${esc(info.horario)}</span>`,
+  ].filter(Boolean).join('');
+  if (hayContacto) document.getElementById('ir-contacto').hidden = false;
+
+  // Pie de página a todo el ancho: la marca y las redes a la izquierda; las tarjetas de contacto en fila a la derecha
+  document.getElementById('pie').innerHTML = `<div class="pie-in">
+      <div class="pie-marca"><div class="pie-nombre"><img src="/img/logo.png" alt=""><strong>${esc(nombre)}</strong></div>
+        <p>Pregúntanos por disponibilidad, precios por cantidad o pedidos especiales.</p>
+        ${info.horario ? `<p class="pie-horario">${icon('clock')}<span>${esc(info.horario)}</span></p>` : ''}
+        ${redes.length ? `<div class="pie-redes">${redes.join('')}</div>` : ''}</div>
+      ${hayContacto ? `<div class="pie-tarjetas">${tarjetas.join('')}</div>` : ''}
+    </div>
+    <div class="pie-base"><p>© ${new Date().getFullYear()} ${esc(nombre)} · La disponibilidad puede cambiar durante el día.</p></div>`;
+}
+const infoLista = (async () => {
+  try { info = await api('/catalogo/info'); } catch { /* el catálogo funciona sin estos datos */ }
+  pintarContacto();
+  // Presentación bajo el título: la escribe el administrador en Parámetros (ninguna categoría queda escrita en el código)
+  const pres = document.getElementById('hero-presentacion');
+  pres.textContent = info.presentacion || ''; pres.hidden = !info.presentacion;
 })();
 
 // Detalle: foto grande, galería, descripción y consulta por WhatsApp. La foto grande solo se descarga al abrirlo.
@@ -43,7 +76,7 @@ async function detalle(id) {
       <div class="detalle-galeria"></div>
       <div class="detalle-info">
         <span class="muted">${esc(p.categoria || '')}</span>
-        <h2>${esc(p.nombre)}</h2>
+        <h2>${esc(p.nombre)}</h2>${p.alias ? `<span class="muted">Ref.: ${esc(p.alias)}</span>` : ''}
         <div class="row"><span class="price">${money(p.precio_venta)}</span><span class="badge ${c}">${esc(t)}</span></div>
         ${p.descripcion ? `<p class="detalle-desc">${esc(p.descripcion)}</p>` : '<p class="muted">Pregúntanos por más detalles de este producto.</p>'}
         ${listaCaracteristicas(p.caracteristicas)}
@@ -61,6 +94,15 @@ async function detalle(id) {
 
   // Filtros desde las categorías activas (también las nuevas, aún sin productos); respaldo: las de los productos
   const cats = categorias.length ? categorias.map(c => c.nombre) : [...new Set(data.map(p => p.categoria).filter(Boolean))].sort();
+  // La descripción para buscadores y el ejemplo del buscador se arman con las categorías activas
+  if (cats.length) {
+    await infoLista;
+    const lista = new Intl.ListFormat('es', { type: 'conjunction' }).format(cats);
+    document.querySelector('meta[name="description"]').content = `${lista} disponibles en ${info.nombre || 'Vivero Las Magnolias'}.`;
+    // ejemplo del buscador: las tres categorías con más productos
+    const top = categorias.length ? [...categorias].sort((a, b) => b.productos - a.productos).map(c => c.nombre) : cats;
+    document.getElementById('q').placeholder = `Buscar ${top.slice(0, 3).map(c => c.toLowerCase()).join(', ')}…`;
+  }
   chips.innerHTML = ['', ...cats].map(c => `<button class="chip" type="button" data-c="${esc(c)}" aria-pressed="${c === ''}">${esc(c || 'Todo')}</button>`).join('');
 
   // Categoría sin productos todavía: se presenta y se invita a preguntar, en vez de un «sin resultados» seco
@@ -75,7 +117,7 @@ async function detalle(id) {
   };
   function draw() {
     const q = norm(st.q);
-    const rows = data.filter(p => (!st.cat || p.categoria === st.cat) && (!q || norm(p.nombre + ' ' + (p.categoria || '')).includes(q)));
+    const rows = data.filter(p => (!st.cat || p.categoria === st.cat) && (!q || norm(p.nombre + ' ' + (p.alias || '') + ' ' + (p.categoria || '')).includes(q)));
     count.textContent = `${rows.length} productos`;
     // Toda la tarjeta abre el detalle (con o sin foto propia): foto real si la tiene, si no la de su categoría
     list.innerHTML = rows.map(p => { const [t, c] = DISP[p.disponibilidad] || ['', '']; return `<article class="card pcard">

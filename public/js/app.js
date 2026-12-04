@@ -1,24 +1,26 @@
 import { api } from './api.js';
-import { esc, icon, toast, dialogo, avatar, BOTON_TEMA, watchImages, settleImages, skKpis, skBlocks, skHead } from './ui.js';
+import { esc, icon, toast, dialogo, avatar, BOTON_TEMA, watchImages, settleImages, skKpis, skBlocks, skHead, salirDePagina, salirDePaginaSilencioso, ojosClave } from './ui.js';
 
-// Un solo menú para todos los roles. Las pantallas reales se muestran según PERMISOS; las "pronto", según rol.
+// Un solo menú para todos los roles, agrupado por secciones (g). Las pantallas reales se muestran según PERMISOS; las "pronto",
+// según rol. Una sección sin opciones visibles no se muestra.
+const SECCIONES = { '': '', op: 'Operación', personal: 'Personal', config: 'Configuración', control: 'Control', empresa: 'Mi empresa' };
 const NAV = [
-  { r: 'dashboard', t: 'Inicio', i: 'home', perm: 'dashboard.ver' },
-  { r: 'inventario', t: 'Inventario', i: 'box', perm: 'inventario.ver' },
-  { r: 'proveedores', t: 'Proveedores', i: 'truck', perm: 'proveedores.ver' },
-  { r: 'categorias', t: 'Categorías', i: 'tag', perm: 'categorias.admin' },
-  { r: 'usuarios', t: 'Usuarios', i: 'users', perm: 'usuarios.admin' },
-  { r: 'permisos', t: 'Permisos', i: 'shield', perm: 'permisos.admin' },
-  { r: 'parametros', t: 'Parámetros', i: 'settings', perm: 'parametros.admin' },
-  { r: 'ordenes', t: 'Órdenes de compra', i: 'cart', soon: 1, roles: ['administrador', 'gerente'] },
-  { r: 'ordenes', t: 'Recepción de pedidos', i: 'cart', soon: 1, roles: ['empleado'] },
-  { r: 'empleados', t: 'Empleados', i: 'users', soon: 1, roles: ['administrador', 'gerente'] },
-  { r: 'auditoria', t: 'Auditoría', i: 'clipboard', soon: 1, roles: ['administrador', 'gerente'] },
-  { r: 'mi-empresa', t: 'Mi empresa', i: 'truck', perm: 'proveedor.editar_propio', roles: ['proveedor'] },
-  { r: 'pedidos', t: 'Mis pedidos', i: 'cart', soon: 1, roles: ['proveedor'] },
-  { r: 'cotizaciones', t: 'Cotizaciones', i: 'file', soon: 1, roles: ['proveedor'] },
-];
-const PAGES = {
+  { g: '', r: 'dashboard', t: 'Inicio', i: 'home', perm: 'dashboard.ver' },
+  { g: 'op', r: 'inventario', t: 'Inventario', i: 'box', perm: 'inventario.ver' },
+  { g: 'op', r: 'proveedores', t: 'Proveedores', i: 'truck', perm: 'proveedores.ver' },
+  { g: 'op', r: 'ordenes', t: 'Órdenes de compra', i: 'cart', soon: 1, roles: ['administrador', 'gerente'] },
+  { g: 'op', r: 'ordenes', t: 'Recepción de pedidos', i: 'cart', soon: 1, roles: ['empleado'] },
+  { g: 'personal', r: 'usuarios', t: 'Usuarios', i: 'users', perm: 'usuarios.admin' },
+  { g: 'personal', r: 'empleados', t: 'Empleados', i: 'users', soon: 1, roles: ['administrador', 'gerente'] },
+  { g: 'config', r: 'categorias', t: 'Categorías', i: 'tag', perm: 'categorias.admin' },
+  { g: 'config', r: 'parametros', t: 'Parámetros', i: 'settings', perm: 'parametros.admin' },
+  { g: 'config', r: 'permisos', t: 'Permisos', i: 'shield', perm: 'permisos.admin' },
+  { g: 'config', r: 'repositorios', t: 'Repositorios', i: 'folder', perm: 'repositorios.admin' },
+  { g: 'control', r: 'auditoria', t: 'Auditoría', i: 'clipboard', soon: 1, roles: ['administrador', 'gerente'] },
+  { g: 'empresa', r: 'mi-empresa', t: 'Mi empresa', i: 'truck', perm: 'proveedor.editar_propio', roles: ['proveedor'] },
+  { g: 'empresa', r: 'pedidos', t: 'Mis pedidos', i: 'cart', soon: 1, roles: ['proveedor'] },
+  { g: 'empresa', r: 'cotizaciones', t: 'Cotizaciones', i: 'file', soon: 1, roles: ['proveedor'] },
+];const PAGES = {
   dashboard: () => import('./pages/dashboard.js'),
   inventario: () => import('./pages/inventario.js'),
   proveedores: () => import('./pages/proveedores.js'),
@@ -26,6 +28,7 @@ const PAGES = {
   usuarios: () => import('./pages/usuarios.js'),
   permisos: () => import('./pages/permisos.js'),
   parametros: () => import('./pages/parametros.js'),
+  repositorios: () => import('./pages/repositorios.js'),
   'mi-empresa': () => import('./pages/mi-empresa.js'),
   perfil: () => import('./pages/perfil.js'),       // Mi perfil: lo ve cualquier usuario con sesión
 };
@@ -47,11 +50,35 @@ const calcularVisibles = () => NAV.filter(n => (!n.perm || user.permisos.include
 
 async function salir() { try { await api('/auth/logout', { method: 'POST' }); } finally { location.replace('/login.html'); } }
 
+// Secciones del menú que cada persona dejó cerradas (se recuerda en este navegador)
+const CLAVE_MENU = 'menu-cerradas';
+const leerCerradas = () => { try { return new Set(JSON.parse(localStorage.getItem(CLAVE_MENU)) || []); } catch { return new Set(); } };
+const guardarCerradas = s => { try { localStorage.setItem(CLAVE_MENU, JSON.stringify([...s])); } catch { /* sin almacenamiento: solo dura la visita */ } };
+function abrirSeccion(grupo, abierta) {
+  grupo.querySelector('.nav-items').hidden = !abierta;
+  grupo.querySelector('.nav-seccion').setAttribute('aria-expanded', String(abierta));
+}
+
 function shell() {
+  const cerradas = leerCerradas();
+  const enlace = n => `<a href="#/${n.r}" data-r="${n.r}">${icon(n.i)}<span>${esc(n.t)}</span>${n.soon ? '<span class="soon">Pronto</span>' : ''}</a>`;
   $('#sidebar').innerHTML = `
     <div class="brand"><img src="/img/logo.png" alt=""><span>Vivero Las Magnolias<small>Gestión de proveedores</small></span></div>
-    <nav class="nav" aria-label="Principal">${visibles.map(n =>
-      `<a href="#/${n.r}" data-r="${n.r}">${icon(n.i)}<span>${esc(n.t)}</span>${n.soon ? '<span class="soon">Pronto</span>' : ''}</a>`).join('')}</nav>`;
+    <nav class="nav" aria-label="Principal">${Object.keys(SECCIONES).map(g => {
+      const items = visibles.filter(n => n.g === g);
+      if (!items.length) return '';
+      if (!SECCIONES[g]) return items.map(enlace).join('');   // Inicio: siempre visible, sin sección
+      const abierta = !cerradas.has(g);
+      return `<div class="nav-grupo" data-g="${g}"><button class="nav-seccion" type="button" aria-expanded="${abierta}" aria-controls="nav-${g}">
+          <span>${esc(SECCIONES[g])}</span>${icon('chevron')}</button>
+        <div class="nav-items" id="nav-${g}" ${abierta ? '' : 'hidden'}>${items.map(enlace).join('')}</div></div>`;
+    }).join('')}</nav>`;
+  $('#sidebar').querySelectorAll('.nav-seccion').forEach(b => b.addEventListener('click', () => {
+    const grupo = b.closest('.nav-grupo'), abrir = b.getAttribute('aria-expanded') !== 'true', s = leerCerradas();
+    abrirSeccion(grupo, abrir);
+    if (abrir) s.delete(grupo.dataset.g); else s.add(grupo.dataset.g);
+    guardarCerradas(s);
+  }));
 }
 
 // ── Encabezado: campana de notificaciones, tema y menú de usuario ──
@@ -78,7 +105,7 @@ function cabecera() {
         <a class="dd-item" href="#/perfil">Mi perfil</a>
         <button class="dd-item dd-sep" id="logout" type="button">Cerrar sesión</button></div></div>`;
   menu('btn-user', 'panel-user'); menu('btn-notif', 'panel-notif', notificaciones);
-  $('#logout').onclick = salir;
+  $('#logout').onclick = async () => { cerrarMenus(); if (await salirDePagina()) salir(); };   // con cambios sin guardar, pregunta primero
   document.querySelectorAll('#panel-user a').forEach(a => a.addEventListener('click', cerrarMenus));
 }
 async function notificaciones() {
@@ -106,15 +133,19 @@ function exigirCambioDeClave() {
         <div class="dlg-actions"><button class="btn" type="button" id="c-salir">Cerrar sesión</button><button class="btn primary" type="submit">Guardar contraseña</button></div>
       </form>`, { cerrable: false });
     const err = d.querySelector('#e-clave');
+    ojosClave(d);
     d.querySelector('#c-salir').onclick = salir;
     d.querySelector('#f-clave').addEventListener('submit', async e => {
       e.preventDefault(); err.hidden = true;
       const nueva = d.querySelector('#c-new').value;
       if (nueva !== d.querySelector('#c-rep').value) { err.textContent = 'Las contraseñas nuevas no coinciden'; err.hidden = false; return; }
+      const btn = e.submitter || e.target.querySelector('[type="submit"]'), txt = btn.textContent;
+      if (btn.disabled) return;   // doble clic: ya se está cambiando
+      btn.disabled = true; btn.textContent = 'Cambiando…';
       try {
         await api('/auth/cambiar-clave', { method: 'POST', body: { actual: d.querySelector('#c-act').value, nueva } });
         user = await api('/me'); d.close(); toast('Contraseña actualizada'); resolve();
-      } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+      } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; btn.textContent = txt; }
     });
   });
 }
@@ -126,6 +157,9 @@ async function route() {
   const permitidas = [...visibles.map(n => n.r), 'perfil'];
   const name = permitidas.includes(raw) ? raw : (permitidas.includes('dashboard') ? 'dashboard' : permitidas[0]);
   document.querySelectorAll('.nav a').forEach(a => (a.dataset.r === name ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  // Si se llega a una pantalla cuya sección está cerrada (p. ej. desde una notificación), la sección se abre para mostrarla
+  const grupoActual = document.querySelector('.nav a[aria-current]')?.closest('.nav-grupo');
+  if (grupoActual?.querySelector('.nav-items').hidden) abrirSeccion(grupoActual, true);
 
   if (!PAGES[name]) {
     const [t, d] = SOON[name] || [name, ''];
@@ -164,6 +198,16 @@ async function route() {
   visibles = calcularVisibles();
   shell(); cabecera(); notificaciones(); setInterval(notificaciones, 5 * 60 * 1000);
   if (user.debeCambiarClave) await exigirCambioDeClave();
-  window.addEventListener('hashchange', route);
+  // Cambios sin guardar en la página actual: antes de cambiar de sección se pregunta con la ventana del sistema.
+  // Mientras se responde, la dirección vuelve a la pantalla actual; si acepta salir, se va al destino.
+  let hashActual = location.hash;
+  window.addEventListener('hashchange', async () => {
+    if (salirDePaginaSilencioso()) { hashActual = location.hash; return route(); }
+    const destino = location.hash;
+    history.replaceState(null, '', hashActual);
+    if (await salirDePagina()) location.hash = destino;   // ya sin cambios pendientes: vuelve a entrar aquí y navega
+  });
+  // Cerrar la pestaña o recargar: el navegador solo permite su propio aviso (no se puede reemplazar por uno del sistema)
+  window.addEventListener('beforeunload', e => { if (!salirDePaginaSilencioso()) { e.preventDefault(); e.returnValue = ''; } });
   route();
 })();

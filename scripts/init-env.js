@@ -11,6 +11,7 @@ const DEF = [
   ['PG_HOST', '127.0.0.1'], ['PG_PORT', '5432'], ['PG_ADMIN_USER', 'postgres'], ['PG_ADMIN_PASSWORD', clave],
   ['IDENTIDAD_DB', 'srm_identidad'], ['IDENTIDAD_USER', 'srm_identidad_app'], ['IDENTIDAD_PASSWORD', clave],
   ['NEGOCIO_DB', 'srm_negocio'], ['NEGOCIO_USER', 'srm_negocio_app'], ['NEGOCIO_PASSWORD', clave],
+  // la ubicación de los archivos NO va aquí: la decide cada repositorio (Administración → Repositorios)
 ];
 const nuevas = DEF.filter(([k]) => !llenas.has(k));
 if (!nuevas.length) { console.log('.env ya está completo. No se cambió nada.'); }

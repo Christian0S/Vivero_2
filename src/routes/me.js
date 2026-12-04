@@ -3,18 +3,20 @@ const express = require('express');
 const { requireAuth } = require('../../compartido/auth');
 const V = require('../../compartido/validaciones');
 const { perfil } = require('../nombres');
+const { col } = require('../../compartido/columnas');
+const P = c => col('negocio', 'perfil', c);
 const almacen = require('../almacen');
+const repos = require('../repositorios');
 
-const MAX_FOTO = 600 * 1024;
 const CAMPOS = ['nombre', 'apellidos', 'telefono', 'ciudad', 'direccion'];
-const COLUMNAS = 'nombre, apellidos, telefono, foto_id, tipo_doc, numero_doc, cargo, ciudad, direccion';
+const COLUMNAS = ['nombre', 'apellidos', 'telefono', 'foto_id', 'tipo_doc', 'numero_doc', 'cargo', 'ciudad', 'direccion'].map(P).join(', ');
 
 module.exports = ({ negocio }) => {
   const r = express.Router();
   r.use(requireAuth());
-  const auditar = (req, accion, detalle) => negocio.run("INSERT INTO auditoria(usuario_id, accion, entidad, detalle) VALUES ($1,$2,'perfil',$3)", [req.user.id, accion, detalle]);
+  const auditar = (req, accion, detalle) => negocio.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudDet") VALUES ($1,$2,'perfil',$3)`, [req.user.id, accion, detalle]);
   const responder = async (req, res) => {
-    const p = await negocio.get(`SELECT ${COLUMNAS} FROM perfil WHERE cuenta_id = $1`, [req.user.id]);
+    const p = await negocio.get(`SELECT ${COLUMNAS} FROM "Perfil" WHERE "PerCueId" = $1`, [req.user.id]);
     res.json(perfil({ ...req.user, ...(p || {}), nombre: p?.nombre || '', apellidos: p?.apellidos || '' }));
   };
 
@@ -32,40 +34,50 @@ module.exports = ({ negocio }) => {
     if ('direccion' in b) { c.direccion = V.opcional(b.direccion, 160); if (c.direccion === null) return res.status(400).json({ error: 'La dirección admite hasta 160 caracteres' }); }
     if (!Object.keys(c).length) return res.status(400).json({ error: 'No hay cambios para guardar' });
     const sets = [], vals = [];
-    for (const [col, v] of Object.entries(c)) { vals.push(v === '' ? null : v); sets.push(`${col} = $${vals.length}`); }   // las columnas salen de la lista fija CAMPOS
+    for (const [col, v] of Object.entries(c)) { vals.push(v === '' ? null : v); sets.push(`${P(col)} = $${vals.length}`); }   // las columnas salen de la lista fija CAMPOS
     vals.push(req.user.id);
-    await negocio.run(`UPDATE perfil SET ${sets.join(', ')} WHERE cuenta_id = $${vals.length}`, vals);
+    await negocio.run(`UPDATE "Perfil" SET ${sets.join(', ')} WHERE "PerCueId" = $${vals.length}`, vals);
     await auditar(req, 'perfil_actualizado', Object.keys(c).join(', '));
     return responder(req, res);
   });
 
   // La foto llega como bytes crudos (el navegador ya la reduce a 256 px). El servidor valida tipo real y tamaño.
-  r.put('/foto', express.raw({ type: ['image/webp', 'image/jpeg', 'image/png'], limit: MAX_FOTO }), async (req, res) => {
+  // Tamaño y tipos los define el repositorio FOTO_PERFIL (Parámetros → Repositorios de archivos)
+  r.put('/foto', express.raw({ type: ['image/webp', 'image/jpeg', 'image/png'], limit: repos.TECHO }), async (req, res) => {
     const buf = req.body;
     if (!Buffer.isBuffer(buf) || !buf.length) return res.status(415).json({ error: 'Envía una imagen WebP, JPEG o PNG' });
+    if (req.user.rol === 'proveedor') return res.status(403).json({ error: 'La carga de archivos es solo para el personal del vivero.' });
+    const repo = await repos.obtener(negocio, 'FOTO_PERFIL');
+    const mal = repos.comprobar(repo, buf.length, String(req.get('content-type')).split(';')[0]);
+    if (mal) return res.status(mal.status).json({ error: mal.error });
     const tipo = almacen.detectarImagen(buf);
     if (!tipo || tipo.mime !== String(req.get('content-type')).split(';')[0]) return res.status(400).json({ error: 'El archivo no es una imagen válida' });
-    const rel = `${await almacen.carpetaUsuario(negocio, req.user.id)}/${almacen.nombreArchivo('foto', tipo.ext)}`;
-    almacen.guardar(rel, buf);
+    let vieja = null;
+    const rel = `${await almacen.carpetaUsuario(negocio, req.user.id, repo.carpeta)}/${almacen.nombreArchivo('foto', tipo.ext)}`;
+    const raiz = repos.raiz(repo);
+    almacen.guardar(rel, buf, raiz);
     try {
       await negocio.tx(async t => {
-        const antes = await t.get('SELECT foto_id FROM perfil WHERE cuenta_id = $1 FOR UPDATE', [req.user.id]);
-        const a = await t.get(`INSERT INTO archivo(tipo, ruta, nombre_original, mime, bytes, sha256, subido_por, entidad, entidad_id)
-          VALUES ('foto_perfil', $1, 'foto', $2, $3, $4, $5, 'perfil', $6) RETURNING id`, [rel, tipo.mime, buf.length, almacen.sha256(buf), req.user.id, req.user.id]);
-        await t.run('UPDATE perfil SET foto_id = $1 WHERE cuenta_id = $2', [a.id, req.user.id]);
-        if (antes?.foto_id) await t.run('UPDATE archivo SET eliminado_en = now(), eliminado_por = $1 WHERE id = $2', [req.user.id, antes.foto_id]);
+        const antes = await t.get('SELECT "PerFotId" FROM "Perfil" WHERE "PerCueId" = $1 FOR UPDATE', [req.user.id]);
+        const a = await t.get(`INSERT INTO "Archivo"("ArcRepCod", "ArcTip", "ArcRut", "ArcNomOri", "ArcMim", "ArcByt", "ArcSha", "ArcSubPor", "ArcEnt", "ArcEntId")
+          VALUES ('FOTO_PERFIL', 'foto_perfil', $1, 'foto', $2, $3, $4, $5, 'perfil', $6) RETURNING "ArcId"`, [rel, tipo.mime, buf.length, almacen.sha256(buf), req.user.id, req.user.id]);
+        await t.run('UPDATE "Perfil" SET "PerFotId" = $1 WHERE "PerCueId" = $2', [a.id, req.user.id]);
+        if (antes?.foto_id) { await t.run('UPDATE "Archivo" SET "ArcEliEn" = now(), "ArcEliPor" = $1 WHERE "ArcId" = $2', [req.user.id, antes.foto_id]); vieja = antes.foto_id; }
       });
-    } catch (e) { almacen.borrarFisico(rel); throw e; }   // si la base falla no queda un archivo huérfano
+    } catch (e) { almacen.borrarFisico(rel, raiz); throw e; }   // si la base falla no queda un archivo huérfano
+    await repos.purgar(negocio, [vieja]);   // la foto anterior se borra del disco (no quedan copias repetidas)
     await auditar(req, 'foto_actualizada', rel);
     return responder(req, res);
   });
 
   r.delete('/foto', async (req, res) => {
+    let vieja = null;
     await negocio.tx(async t => {
-      const antes = await t.get('SELECT foto_id FROM perfil WHERE cuenta_id = $1 FOR UPDATE', [req.user.id]);
-      await t.run('UPDATE perfil SET foto_id = NULL WHERE cuenta_id = $1', [req.user.id]);
-      if (antes?.foto_id) await t.run('UPDATE archivo SET eliminado_en = now(), eliminado_por = $1 WHERE id = $2', [req.user.id, antes.foto_id]);
+      const antes = await t.get('SELECT "PerFotId" FROM "Perfil" WHERE "PerCueId" = $1 FOR UPDATE', [req.user.id]);
+      await t.run('UPDATE "Perfil" SET "PerFotId" = NULL WHERE "PerCueId" = $1', [req.user.id]);
+      if (antes?.foto_id) { await t.run('UPDATE "Archivo" SET "ArcEliEn" = now(), "ArcEliPor" = $1 WHERE "ArcId" = $2', [req.user.id, antes.foto_id]); vieja = antes.foto_id; }
     });
+    await repos.purgar(negocio, [vieja]);
     await auditar(req, 'foto_eliminada', '');
     return responder(req, res);
   });

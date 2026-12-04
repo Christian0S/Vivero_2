@@ -1,4 +1,5 @@
 // Utilidades de interfaz compartidas: formato, iconos, esqueletos, avisos.
+import { guardadoEnCurso } from './api.js';
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const money = n => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(n || 0);
 export const fechaCorta = s => s ? new Date(s + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
@@ -51,6 +52,7 @@ const P = {
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0112 5c6.5 0 10 7 10 7a17 17 0 01-3.2 4.1M6.6 6.6C3.7 8.4 2 12 2 12s3.5 7 10 7a9.6 9.6 0 005.4-1.6"/><path d="M9.9 9.9a3 3 0 004.2 4.2"/>',
+  unlock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 017.5-1.8"/><path d="M12 15v2"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/>',
   chat: '<path d="M4 20l1.5-4A8 8 0 1112 20a8 8 0 01-4-1z"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 011-1h10"/>',
@@ -58,10 +60,17 @@ const P = {
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   upload: '<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',  tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',  folder: '<path d="M3 6a1 1 0 011-1h5l2 2h9a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1z"/>',
+  tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/>',
+  phone: '<path d="M5 3h4l2 5-2.5 1.5a11 11 0 005 5L15 12l5 2v4a2 2 0 01-2 2A16 16 0 013 5a2 2 0 012-2z"/>',
+  pin: '<path d="M12 21s-7-6.2-7-11.5A7 7 0 0112 2.5a7 7 0 017 7C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  instagram: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><path d="M17.5 6.5v.01"/>',
+  facebook: '<path d="M15 3h-2.5A4.5 4.5 0 008 7.5V10H5.5v4H8v7h4v-7h3l.8-4H12V7.8A.8.8 0 0112.8 7H15z"/>',
+  tiktok: '<path d="M13 3v12.5a3.5 3.5 0 11-3.5-3.5"/><path d="M13 3c.4 2.8 2.4 4.8 5.5 5"/>',
 };
 // Botón de solo ícono con su descripción: se ve al pasar el mouse o al enfocarlo con el teclado (y la lee el lector de pantalla)
 // texto: lo que dice el globo ("Editar"); etiqueta: lo que oye el lector de pantalla ("Editar Helecho")
@@ -89,8 +98,6 @@ export const settleImages = root => root.querySelectorAll('.media img').forEach(
 
 export const skKpis = (n = 4) => `<div class="grid kpis">${'<div class="sk sk-kpi"></div>'.repeat(n)}</div>`;
 export const skBlocks = (n = 2) => `<div class="grid two">${'<div class="sk sk-block"></div>'.repeat(n)}</div>`;
-export const skRows = (n = 6) => `<div class="card">${'<div class="sk sk-row"></div>'.repeat(n)}</div>`;
-export const skCards = (n = 6) => `<div class="grid cards">${'<div class="sk sk-block"></div>'.repeat(n)}</div>`;
 export const skHead = () => '<div class="sk sk-title"></div><div class="sk sk-line w40" style="margin-bottom:1.5rem"></div>';
 
 export function toast(msg, type = '') {
@@ -106,21 +113,111 @@ export const valorCaracteristica = k => k.tipo === 'si_no' ? (k.valor === 'si' ?
 export const listaCaracteristicas = lista => !lista?.length ? ''
   : `<dl class="detalle-datos caracteristicas">${lista.map(k => `<div><dt>${esc(k.nombre)}</dt><dd>${esc(valorCaracteristica(k))}</dd></div>`).join('')}</dl>`;
 
-// Si el diálogo trae un formulario (crear o editar), NO se cierra al hacer clic afuera ni con Escape:
-// solo con «Cancelar» o con la X, para no perder lo escrito por un clic accidental.
+// Ventanas que se editan (traen un formulario o cualquier campo): NO se cierran al hacer clic afuera ni con Escape,
+// solo con «Cancelar» o con la X. Y si se cambió algo, cerrar pregunta antes de descartarlo.
+//   d.marcarCambios()  -> marca cambios hechos fuera de un campo (p. ej. elegir una foto)
+//   d.close(true)      -> cierra sin preguntar (después de guardar)
+//   d.puedeCerrar      -> (opcional) confirmación propia antes de cerrar con la X
+const PREGUNTA_SALIR = 'Tienes cambios sin guardar. Si sales ahora, se pierden.';
+
+// Confirmación del sistema (reemplaza al confirm() del navegador). Se abre encima de cualquier otra ventana.
+// Devuelve una promesa: true si la persona acepta; false si cancela, cierra con la X o pulsa Escape.
+export function confirmar(mensaje, { titulo = '¿Continuar?', aceptar = 'Aceptar', cancelar = 'Cancelar', peligro = false } = {}) {
+  return new Promise(resolve => {
+    const d = document.createElement('dialog');
+    d.className = 'dlg dlg-confirmar';
+    d.setAttribute('role', 'alertdialog');
+    d.innerHTML = `<div class="dlg-in"><h2 id="cf-t">${esc(titulo)}</h2><p class="muted" id="cf-m">${esc(mensaje)}</p>
+      <div class="dlg-actions"><button class="btn" type="button" data-r="no">${esc(cancelar)}</button>
+        <button class="btn ${peligro ? 'danger-solid' : 'primary'}" type="button" data-r="si">${esc(aceptar)}</button></div></div>`;
+    d.setAttribute('aria-labelledby', 'cf-t'); d.setAttribute('aria-describedby', 'cf-m');
+    let respuesta = false;
+    d.addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (b) { respuesta = b.dataset.r === 'si'; d.close(); } });
+    d.addEventListener('close', () => { d.remove(); resolve(respuesta); });   // Escape también cierra: cuenta como «no»
+    document.body.append(d); d.showModal();
+    d.querySelector('[data-r="no"]').focus();   // el foco en la opción segura
+  });
+}
+const confirmarSalida = () => confirmar(PREGUNTA_SALIR, { titulo: '¿Descartar los cambios?', aceptar: 'Salir sin guardar', cancelar: 'Seguir editando', peligro: true });
+
+// Campos de contraseña con el ojo para verla u ocultarla (con su globo de ayuda). Se aplica a los que haya dentro de root.
+export function ojosClave(root) {
+  root.querySelectorAll('input[type=password]:not([data-con-ojo])').forEach(input => {
+    input.dataset.conOjo = '';
+    const caja = document.createElement('div'); caja.className = 'pw';
+    input.replaceWith(caja); caja.append(input);
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'pw-ojo';
+    const pintar = () => {
+      const visible = input.type === 'text', texto = visible ? 'Ocultar contraseña' : 'Mostrar contraseña';
+      b.innerHTML = icon(visible ? 'eyeOff' : 'eye'); b.dataset.tip = texto; b.setAttribute('aria-label', texto); b.setAttribute('aria-pressed', String(visible));
+    };
+    b.addEventListener('click', () => { input.type = input.type === 'password' ? 'text' : 'password'; pintar(); input.focus(); });
+    input.form?.addEventListener('reset', () => { input.type = 'password'; pintar(); });   // tras guardar, vuelve a ocultarse
+    caja.append(b); pintar();
+  });
+}
+
 export function dialogo(html, { cerrable = true, clase = '', protegido: forzar = false } = {}) {
   const d = document.createElement('dialog');
-  const protegido = forzar || !cerrable || /<form[\s>]/i.test(html);
+  const protegido = forzar || !cerrable || /<(form|input|textarea|select)[\s>]/i.test(html);
   d.className = `dlg ${clase}`.trim();
   d.innerHTML = `<div class="dlg-in">${cerrable ? '<button class="dlg-x" type="button" data-dlg-x aria-label="Cerrar" title="Cerrar">×</button>' : ''}${html}</div>`;
-  // d.puedeCerrar (opcional): quien abre el diálogo puede pedir confirmación antes de cerrarlo con la X
-  d.querySelector('[data-dlg-x]')?.addEventListener('click', () => { if (d.puedeCerrar?.() !== false) d.close(); });
+  let cambios = false;
+  d.marcarCambios = () => { cambios = true; };
+  const anotar = e => { if (e.target.closest('form, [data-campo]') && !e.target.closest('[data-sin-aviso]')) cambios = true; };
+  d.addEventListener('input', anotar); d.addEventListener('change', anotar);
+  d.addEventListener('submit', () => { cambios = false; }, true);   // al guardar, lo escrito ya no se pierde
+  const cerrar = d.close.bind(d);
+  // Cerrar con cambios pregunta con la ventana del sistema (asíncrono): d.close() sigue sirviendo igual que antes
+  d.close = async forzar => { if (forzar !== true && cambios && !(await confirmarSalida())) return; cerrar(); };
+  d.querySelector('[data-dlg-x]')?.addEventListener('click', async () => { if ((await d.puedeCerrar?.()) !== false) d.close(); });
   if (protegido) d.addEventListener('cancel', e => e.preventDefault());
-  d.addEventListener('click', e => { if (!protegido && e.target === d) d.close(); });
+  const abiertoEn = Date.now();   // el segundo clic de un doble clic que abrió la ventana no debe cerrarla
+  d.addEventListener('click', e => { if (!protegido && e.target === d && Date.now() - abiertoEn > 500) d.close(); });
   d.addEventListener('close', () => d.remove());
   document.body.append(d); d.showModal();
   return d;
 }
+
+// Nada se ejecuta dos veces: mientras se guarda algo (y un momento después) se ignoran nuevos envíos de formularios y clics
+// en botones de acción. Cubre todas las pantallas sin que cada una lo programe. Cerrar o cancelar siempre se puede.
+if (typeof document !== 'undefined') {
+  const bloquear = e => { e.preventDefault(); e.stopImmediatePropagation(); };
+  document.addEventListener('submit', e => { if (guardadoEnCurso()) bloquear(e); }, true);
+  document.addEventListener('click', e => {
+    const b = e.target.closest('button.btn');   // botones de acción (no menús, temas ni el ojo de la contraseña)
+    if (b && guardadoEnCurso() && !b.matches('[data-dlg-x], [data-cancel], [data-cerrar]')) bloquear(e);
+  }, true);
+}
+
+// Formularios de EDICIÓN: «Guardar» queda deshabilitado mientras no haya nada distinto de lo cargado.
+// extra(): cambios que no son campos (ej. una foto pendiente). Devuelve { revisar, reiniciar }.
+export function guardarSoloConCambios(form, { boton, extra = () => false } = {}) {
+  const btn = boton || form.querySelector('[type="submit"]');
+  const leer = () => JSON.stringify([...form.elements]
+    .filter(el => (el.id || el.name) && !['submit', 'button', 'file', 'reset'].includes(el.type) && el.tagName !== 'FIELDSET' && el.tagName !== 'OUTPUT')
+    .map(el => [el.id || el.name, el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value]));
+  let base = leer();
+  const revisar = () => {
+    if (!btn.isConnected) return;
+    const hay = leer() !== base || !!extra();
+    btn.disabled = !hay; btn.title = hay ? '' : 'No hay cambios para guardar';
+  };
+  form.addEventListener('input', revisar); form.addEventListener('change', revisar);
+  revisar();
+  return { revisar, reiniciar: () => { base = leer(); revisar(); } };
+}
+
+// Formularios de una PÁGINA (Mi perfil, Parámetros…): si quedaron cambios sin guardar, cambiar de sección pregunta antes
+let paginaConCambios = false;
+if (typeof document !== 'undefined') {   // (las pruebas importan este módulo desde Node, sin navegador)
+  document.addEventListener('input', e => { if (e.target.closest('.main form') && !e.target.closest('[data-sin-aviso], dialog')) paginaConCambios = true; });
+  document.addEventListener('submit', e => { if (e.target.closest('.main')) paginaConCambios = false; }, true);
+}
+export const salirDePagina = async () => { if (paginaConCambios && !(await confirmarSalida())) return false; paginaConCambios = false; return true; };
+export const marcarPaginaGuardada = () => { paginaConCambios = false; };
+export const marcarPaginaConCambios = () => { paginaConCambios = true; };
+export const salirDePaginaSilencioso = () => !paginaConCambios;   // para el aviso del navegador al cerrar o recargar
 
 // Copiar al portapapeles con aviso (en el computador no existe "llamar": se copia el número y se pega donde haga falta)
 export async function copiar(texto, mensaje = 'Copiado') {

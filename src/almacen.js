@@ -1,7 +1,10 @@
-// Almacén de archivos en disco. La base guarda los datos (tabla archivo); aquí vive el archivo.
-// Estructura: almacenamiento/usuarios/{id}/foto_20261113-051530_a1b2c3d4.webp  (qué es, fecha-hora UTC, sufijo aleatorio)
+// Almacén de los archivos que suben los usuarios. La base guarda los datos (tabla Archivo); aquí vive el archivo.
+// DÓNDE se guarda lo decide SIEMPRE el repositorio (tabla Repositorio: ubicación + carpeta, ver src/repositorios.js).
+// Aquí no hay ninguna ruta por defecto: cada función exige la raíz del repositorio.
+//
+// INTERFAZ: el resto del sistema solo usa guardar, enviar, borrar y borrarFisico (más rutaAbs para el traslado entre carpetas).
+// Hoy es el disco local; para pasar a la nube (S3 u otro) se reemplazan estas funciones y las rutas y pantallas no cambian.
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const BASE = path.resolve(__dirname, '..', process.env.ALMACEN_DIR || 'almacenamiento');
 
 // Se confía en los BYTES del archivo, no en su nombre ni en lo que diga el navegador
 function detectarImagen(b) {
@@ -57,21 +60,37 @@ function limpiarWebp(b) {
   return { buf: Buffer.concat([cab, cuerpo]), ancho, alto, quitados };
 }
 // Nunca se arma una ruta con texto del usuario; aun así se verifica que quede dentro del almacén
-function rutaAbs(rel) {
-  const abs = path.resolve(BASE, rel);
-  if (!abs.startsWith(BASE + path.sep)) throw new Error('Ruta fuera del almacén');
+// raiz = ubicación del repositorio (obligatoria)
+function rutaAbs(rel, raiz) {
+  if (!raiz) throw new Error('Falta la ubicación del repositorio');
+  const r = path.resolve(raiz), abs = path.resolve(r, rel);
+  if (!abs.startsWith(r + path.sep)) throw new Error('Ruta fuera del almacén');
   return abs;
 }
-function guardar(rel, buf) { const abs = rutaAbs(rel); fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, buf, { flag: 'wx' }); }
-function borrarFisico(rel) { try { fs.unlinkSync(rutaAbs(rel)); } catch { /* ya no estaba */ } }
+// ── Interfaz del almacén ──
+// guardar: nunca sobrescribe (si el nombre ya existe, falla)
+// crea todas las carpetas internas que falten; si el disco no deja escribir, responde «no se pudo guardar» (503)
+function guardar(rel, buf, raiz) {
+  const abs = rutaAbs(rel, raiz);
+  try { fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, buf, { flag: 'wx' }); }
+  catch (e) { throw Object.assign(new Error(`No se pudo guardar el archivo en el repositorio (${e.code || e.message}). Revisa que el disco o volumen esté disponible.`), { servicio: true, status: 503 }); }
+}
+// enviar: entrega el archivo en la respuesta HTTP (las cabeceras de caché y seguridad las pone la ruta)
+function enviar(res, rel, raiz) { res.sendFile(rutaAbs(rel, raiz), { cacheControl: false, etag: false, lastModified: false }); }
+// borrar: true si lo borró, false si ya no estaba; cualquier otro problema se informa
+function borrar(rel, raiz) {
+  try { fs.unlinkSync(rutaAbs(rel, raiz)); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+}
+// borrarFisico: para deshacer un guardado cuando la base falla (sin errores: es limpieza)
+function borrarFisico(rel, raiz) { try { borrar(rel, raiz); } catch { /* se reporta como huérfano en purgar-archivos */ } }
 
 // Carpeta de un usuario: "usuarios/miguel-angel-ray-soto_b2177e8d" (nombre legible + inicio de su id, para que sea única).
 // Se decide UNA vez: si ya tiene archivos se reutiliza su carpeta, aunque después cambie su nombre (nada queda repartido).
-async function carpetaUsuario(db, id) {
-  const previa = await db.get(`SELECT ruta FROM archivo WHERE entidad IN ('perfil', 'usuario_doc') AND entidad_id = $1 AND ruta LIKE 'usuarios/%' ORDER BY creado_en LIMIT 1`, [id]);
-  if (previa) return previa.ruta.split('/').slice(0, 2).join('/');
-  const p = await db.get('SELECT nombre, apellidos FROM perfil WHERE cuenta_id = $1', [id]);
+async function carpetaUsuario(db, id, base = 'usuarios') {   // base = carpeta del repositorio
+  const previa = await db.get(`SELECT "ArcRut" FROM "Archivo" WHERE "ArcEnt" IN ('perfil', 'usuario_doc') AND "ArcEntId" = $1 AND "ArcRut" LIKE $2 ORDER BY "ArcCreEn" LIMIT 1`, [id, `${base}/%`]);
+  if (previa) return previa.ruta.split('/').slice(0, base.split('/').length + 1).join('/');
+  const p = await db.get('SELECT "PerNom", "PerApe" FROM "Perfil" WHERE "PerCueId" = $1', [id]);
   const nombre = slug(`${p?.nombre || ''} ${p?.apellidos || ''}`);
-  return `usuarios/${nombre === 'sin-categoria' ? 'usuario' : nombre}_${String(id).replace(/-/g, '').slice(0, 8)}`;
+  return `${base}/${nombre === 'sin-categoria' ? 'usuario' : nombre}_${String(id).replace(/-/g, '').slice(0, 8)}`;
 }
-module.exports = { BASE, carpetaUsuario, detectarImagen, sha256, nombreBase, nombreArchivo, slug, limpiarWebp, rutaAbs, guardar, borrarFisico };
+module.exports = { carpetaUsuario, detectarImagen, sha256, nombreBase, nombreArchivo, slug, limpiarWebp, rutaAbs, guardar, enviar, borrar, borrarFisico };

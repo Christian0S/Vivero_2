@@ -4,6 +4,7 @@
 const express = require('express');
 const { requireAuth, requirePermiso } = require('../../compartido/auth');
 const V = require('../../compartido/validaciones');
+const { col } = require('../../compartido/columnas');
 
 const TIPOS = ['texto', 'numero', 'opciones', 'si_no'];
 const fallo = (status, message) => Object.assign(new Error(message), { servicio: true, status });
@@ -37,15 +38,15 @@ module.exports = ({ negocio }) => {
   const r = express.Router();
   r.use(requireAuth());
   const admin = requirePermiso('categorias.admin');
-  const auditar = (t, req, accion, id, detalle) => t.run("INSERT INTO auditoria(usuario_id, accion, entidad, entidad_id, detalle) VALUES ($1,$2,'categoria',$3,$4)", [req.user.id, accion, id, JSON.stringify(detalle)]);
+  const auditar = (t, req, accion, id, detalle) => t.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudEntId", "AudDet") VALUES ($1,$2,'categoria',$3,$4)`, [req.user.id, accion, id, JSON.stringify(detalle)]);
   const listar = async todas => {
-    const cats = await negocio.all(`SELECT c.id, c.nombre, c.descripcion, c.imagen_url, c.activo,
-        (SELECT count(*)::int FROM producto p WHERE p.categoria_id = c.id AND p.activo) AS productos,
-        (SELECT count(*)::int FROM proveedor v WHERE v.categoria_id = c.id AND v.activo) AS proveedores
-      FROM categoria c ${todas ? '' : 'WHERE c.activo'} ORDER BY c.nombre`);
-    const cars = await negocio.all(`SELECT id, categoria_id, nombre, tipo, unidad, opciones, orden, publico, activo,
-        (SELECT count(*)::int FROM producto_caracteristica pc WHERE pc.caracteristica_id = k.id) AS usos
-      FROM caracteristica k ${todas ? '' : 'WHERE k.activo'} ORDER BY orden, nombre`);
+    const cats = await negocio.all(`SELECT c."CatId", c."CatNom", c."CatDes", c."CatImaUrl", c."CatAct",
+        (SELECT count(*)::int FROM "Producto" p WHERE p."ProCatId" = c."CatId" AND p."ProAct") AS productos,
+        (SELECT count(*)::int FROM "ProveedorCategoria" pc JOIN "Proveedor" v ON v."PrvId" = pc."PrvCatPrvId" WHERE pc."PrvCatCatId" = c."CatId" AND v."PrvAct") AS proveedores
+      FROM "Categoria" c ${todas ? '' : 'WHERE c."CatAct"'} ORDER BY c."CatNom"`);
+    const cars = await negocio.all(`SELECT "CarId", "CarCatId", "CarNom", "CarTip", "CarUni", "CarOpc", "CarOrd", "CarPub", "CarAct",
+        (SELECT count(*)::int FROM "ProductoCaracteristica" pc WHERE pc."ProCarCarId" = k."CarId") AS usos
+      FROM "Caracteristica" k ${todas ? '' : 'WHERE k."CarAct"'} ORDER BY "CarOrd", "CarNom"`);
     return cats.map(c => ({ ...c, caracteristicas: cars.filter(k => k.categoria_id === c.id) }));
   };
 
@@ -62,14 +63,14 @@ module.exports = ({ negocio }) => {
     if ('activo' in b) { if (typeof b.activo !== 'boolean') return { error: 'Indica si la categoría queda activa' }; d.activo = b.activo; }
     return { datos: d };
   };
-  const nombreLibre = async (nombre, salvo) => !(await negocio.get('SELECT 1 FROM categoria WHERE lower(nombre) = lower($1) AND id IS DISTINCT FROM $2', [nombre, salvo]));
+  const nombreLibre = async (nombre, salvo) => !(await negocio.get('SELECT 1 FROM "Categoria" WHERE lower("CatNom") = lower($1) AND "CatId" IS DISTINCT FROM $2', [nombre, salvo]));
 
   r.post('/', admin, async (req, res) => {
     const { error, datos } = validarCategoria(req.body || {}, true);
     if (error) return res.status(400).json({ error });
     if (!(await nombreLibre(datos.nombre, null))) return res.status(409).json({ error: 'Ya existe una categoría con ese nombre' });
     const id = await negocio.tx(async t => {
-      const c = await t.get('INSERT INTO categoria(nombre, descripcion, actualizado_por) VALUES ($1, $2, $3) RETURNING id', [datos.nombre, datos.descripcion ?? null, req.user.id]);
+      const c = await t.get('INSERT INTO "Categoria"("CatNom", "CatDes", "CatActPor") VALUES ($1, $2, $3) RETURNING "CatId"', [datos.nombre, datos.descripcion ?? null, req.user.id]);
       await auditar(t, req, 'categoria_creada', c.id, datos);
       return c.id;
     });
@@ -78,13 +79,13 @@ module.exports = ({ negocio }) => {
 
   r.put('/:id', admin, async (req, res) => {
     const id = idValido(req.params.id);
-    const antes = id && await negocio.get('SELECT * FROM categoria WHERE id = $1', [id]);
+    const antes = id && await negocio.get('SELECT * FROM "Categoria" WHERE "CatId" = $1', [id]);
     if (!antes) return res.status(404).json({ error: 'La categoría no existe' });
     const { error, datos } = validarCategoria(req.body || {}, false);
     if (error) return res.status(400).json({ error });
     if (datos.nombre && !(await nombreLibre(datos.nombre, id))) return res.status(409).json({ error: 'Ya existe una categoría con ese nombre' });
     if (datos.activo === false && antes.activo) {   // desactivar dejaría productos o proveedores en una categoría que no se puede elegir
-      const { p, v } = await negocio.get('SELECT (SELECT count(*)::int FROM producto WHERE categoria_id = $1 AND activo) p, (SELECT count(*)::int FROM proveedor WHERE categoria_id = $1 AND activo) v', [id]);
+      const { p, v } = await negocio.get('SELECT (SELECT count(*)::int FROM "Producto" WHERE "ProCatId" = $1 AND "ProAct") p, (SELECT count(*)::int FROM "ProveedorCategoria" pc JOIN "Proveedor" v ON v."PrvId" = pc."PrvCatPrvId" WHERE pc."PrvCatCatId" = $1 AND v."PrvAct") v', [id]);
       if (p || v) return res.status(409).json({ error: `No se puede desactivar: tiene ${p} producto(s) y ${v} proveedor(es) activos. Desactívalos o cámbialos de categoría primero.` });
     }
     const cambios = {};
@@ -92,7 +93,7 @@ module.exports = ({ negocio }) => {
     if (Object.keys(cambios).length) {
       await negocio.tx(async t => {
         const pares = Object.keys(cambios);   // columnas de la lista fija de validarCategoria
-        await t.run(`UPDATE categoria SET ${pares.map((c, i) => `${c} = $${i + 1}`).join(', ')}, actualizado_en = now(), actualizado_por = $${pares.length + 1} WHERE id = $${pares.length + 2}`,
+        await t.run(`UPDATE "Categoria" SET ${pares.map((c, i) => `${col('negocio', 'categoria', c)} = $${i + 1}`).join(', ')}, "CatActEn" = now(), "CatActPor" = $${pares.length + 1} WHERE "CatId" = $${pares.length + 2}`,
           [...pares.map(c => datos[c]), req.user.id, id]);
         await auditar(t, req, 'categoria_modificada', id, cambios);
       });
@@ -102,14 +103,14 @@ module.exports = ({ negocio }) => {
 
   r.post('/:id/caracteristicas', admin, async (req, res) => {
     const id = idValido(req.params.id);
-    if (!id || !(await negocio.get('SELECT 1 FROM categoria WHERE id = $1', [id]))) return res.status(404).json({ error: 'La categoría no existe' });
+    if (!id || !(await negocio.get('SELECT 1 FROM "Categoria" WHERE "CatId" = $1', [id]))) return res.status(404).json({ error: 'La categoría no existe' });
     const { error, datos } = validarCaracteristica(req.body || {}, null);
     if (error) return res.status(400).json({ error });
-    if (await negocio.get('SELECT 1 FROM caracteristica WHERE categoria_id = $1 AND lower(nombre) = lower($2)', [id, datos.nombre]))
+    if (await negocio.get('SELECT 1 FROM "Caracteristica" WHERE "CarCatId" = $1 AND lower("CarNom") = lower($2)', [id, datos.nombre]))
       return res.status(409).json({ error: 'Esta categoría ya tiene una característica con ese nombre' });
     await negocio.tx(async t => {
-      const orden = datos.orden ?? (await t.get('SELECT coalesce(max(orden), 0) + 1 AS o FROM caracteristica WHERE categoria_id = $1', [id])).o;
-      const k = await t.get(`INSERT INTO caracteristica(categoria_id, nombre, tipo, unidad, opciones, orden, publico) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+      const orden = datos.orden ?? (await t.get('SELECT coalesce(max("CarOrd"), 0) + 1 AS o FROM "Caracteristica" WHERE "CarCatId" = $1', [id])).o;
+      const k = await t.get(`INSERT INTO "Caracteristica"("CarCatId", "CarNom", "CarTip", "CarUni", "CarOpc", "CarOrd", "CarPub") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "CarId"`,
         [id, datos.nombre, datos.tipo, datos.unidad ?? null, datos.opciones ?? null, orden, datos.publico ?? true]);
       await auditar(t, req, 'caracteristica_creada', id, { caracteristica: k.id, ...datos });
     });
@@ -118,23 +119,23 @@ module.exports = ({ negocio }) => {
 
   r.put('/caracteristicas/:cid', admin, async (req, res) => {
     const cid = idValido(req.params.cid);
-    const antes = cid && await negocio.get('SELECT * FROM caracteristica WHERE id = $1', [cid]);
+    const antes = cid && await negocio.get('SELECT * FROM "Caracteristica" WHERE "CarId" = $1', [cid]);
     if (!antes) return res.status(404).json({ error: 'La característica no existe' });
     const { error, datos } = validarCaracteristica(req.body || {}, antes);
     if (error) return res.status(400).json({ error });
-    const usos = (await negocio.get('SELECT count(*)::int n FROM producto_caracteristica WHERE caracteristica_id = $1', [cid])).n;
+    const usos = (await negocio.get('SELECT count(*)::int n FROM "ProductoCaracteristica" WHERE "ProCarCarId" = $1', [cid])).n;
     if (datos.tipo && datos.tipo !== antes.tipo && usos) return res.status(409).json({ error: `No se puede cambiar el tipo: ${usos} producto(s) ya tienen un valor. Crea otra característica.` });
     if (datos.opciones && antes.tipo === 'opciones' && usos) {   // no se puede quitar una opción que algún producto está usando
-      const usadas = (await negocio.all('SELECT DISTINCT valor FROM producto_caracteristica WHERE caracteristica_id = $1', [cid])).map(x => x.valor);
+      const usadas = (await negocio.all('SELECT DISTINCT "ProCarVal" FROM "ProductoCaracteristica" WHERE "ProCarCarId" = $1', [cid])).map(x => x.valor);
       const faltan = usadas.filter(u => !datos.opciones.includes(u));
       if (faltan.length) return res.status(409).json({ error: `Hay productos con la opción «${faltan.join('», «')}»: cámbialos antes de quitarla` });
     }
-    if (datos.nombre && await negocio.get('SELECT 1 FROM caracteristica WHERE categoria_id = $1 AND lower(nombre) = lower($2) AND id <> $3', [antes.categoria_id, datos.nombre, cid]))
+    if (datos.nombre && await negocio.get('SELECT 1 FROM "Caracteristica" WHERE "CarCatId" = $1 AND lower("CarNom") = lower($2) AND "CarId" <> $3', [antes.categoria_id, datos.nombre, cid]))
       return res.status(409).json({ error: 'Esta categoría ya tiene una característica con ese nombre' });
     const pares = Object.keys(datos);   // columnas de la lista fija de validarCaracteristica
     if (pares.length) {
       await negocio.tx(async t => {
-        await t.run(`UPDATE caracteristica SET ${pares.map((c, i) => `${c} = $${i + 1}`).join(', ')} WHERE id = $${pares.length + 1}`, [...pares.map(c => datos[c]), cid]);
+        await t.run(`UPDATE "Caracteristica" SET ${pares.map((c, i) => `${col('negocio', 'caracteristica', c)} = $${i + 1}`).join(', ')} WHERE "CarId" = $${pares.length + 1}`, [...pares.map(c => datos[c]), cid]);
         await auditar(t, req, 'caracteristica_modificada', antes.categoria_id, { caracteristica: cid, ...datos });
       });
     }

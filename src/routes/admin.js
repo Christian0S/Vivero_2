@@ -4,11 +4,13 @@ const express = require('express');
 const { requireAuth, requirePermiso } = require('../../compartido/auth');
 const V = require('../../compartido/validaciones');
 const { perfil } = require('../nombres');
+const { col } = require('../../compartido/columnas');
+const P = c => col('negocio', 'perfil', c);
 
 class ErrorServicio extends Error { constructor(msg, status) { super(msg); this.status = status; this.servicio = true; } }
 const CAMPOS_PERFIL = ['nombre', 'apellidos', 'telefono', 'tipo_doc', 'numero_doc', 'cargo', 'ciudad', 'direccion'];
 const CAMPOS_CUENTA = ['email', 'rol', 'activo'];
-const COLUMNAS = 'cuenta_id, nombre, apellidos, telefono, foto_id, tipo_doc, numero_doc, cargo, ciudad, direccion';
+const COLUMNAS = ['cuenta_id', 'nombre', 'apellidos', 'telefono', 'foto_id', 'tipo_doc', 'numero_doc', 'cargo', 'ciudad', 'direccion'].map(P).join(', ');
 
 // Valida los datos personales que vengan en el cuerpo. Devuelve { error } o { datos } con SOLO lo recibido ('' = dejar vacío).
 function validarPerfil(b, { creando = false } = {}) {
@@ -26,12 +28,12 @@ function validarPerfil(b, { creando = false } = {}) {
 }
 
 // Llama al servicio de identidad reenviando el token del administrador: allí se verifica de nuevo
-async function identidad(req, method, ruta, body) {
+async function identidad(req, method, ruta, body, ms = 10000) {
   let r;
   try {
     r = await fetch((process.env.IDENTIDAD_URL || 'http://127.0.0.1:3001') + '/interno' + ruta, {
       method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${req.cookies.access}` },
-      body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(10000) });
+      body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(ms) });
   } catch { throw new ErrorServicio('El servicio de identidad no está disponible', 502); }
   const data = await r.json().catch(() => null);
   if (!r.ok) throw new ErrorServicio(data?.error || 'Error en el servicio de identidad', r.status);
@@ -41,14 +43,14 @@ async function identidad(req, method, ruta, body) {
 module.exports = ({ negocio }) => {
   const r = express.Router();
   r.use(requireAuth());
-  const auditar = (req, accion, detalle) => negocio.run("INSERT INTO auditoria(usuario_id, accion, entidad, detalle) VALUES ($1,$2,'usuario',$3)", [req.user.id, accion, detalle]);
+  const auditar = (req, accion, detalle) => negocio.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudDet") VALUES ($1,$2,'usuario',$3)`, [req.user.id, accion, detalle]);
   const columnasVacias = datos => Object.entries(datos).map(([c, v]) => [c, v === '' ? null : v]);
 
   r.get('/usuarios', requirePermiso('usuarios.admin'), async (req, res) => {
-    const [cuentas, perfiles] = await Promise.all([identidad(req, 'GET', '/cuentas'), negocio.all(`SELECT ${COLUMNAS} FROM perfil`)]);
+    const [cuentas, perfiles] = await Promise.all([identidad(req, 'GET', '/cuentas'), negocio.all(`SELECT ${COLUMNAS} FROM "Perfil"`)]);
     const p = new Map(perfiles.map(x => [x.cuenta_id, x]));
     res.json(cuentas.map(c => ({ ...perfil({ ...(p.get(c.id) || {}), id: c.id, email: c.email, rol: c.rol, nombre: p.get(c.id)?.nombre || '', apellidos: p.get(c.id)?.apellidos || '' }),
-      activo: c.activo, debeCambiarClave: c.debe_cambiar_clave, ultimoAcceso: c.ultimo_acceso, creadaEn: c.creada_en })));
+      activo: c.activo, debeCambiarClave: c.debe_cambiar_clave, ultimoAcceso: c.ultimo_acceso, creadaEn: c.creada_en, bloqueadaHasta: c.bloqueado_hasta })));
   });
 
   r.post('/usuarios', requirePermiso('usuarios.admin'), async (req, res) => {
@@ -60,13 +62,13 @@ module.exports = ({ negocio }) => {
     const c = await identidad(req, 'POST', '/cuentas', { email: b.email, rol: b.rol });
     try {
       const cols = ['cuenta_id', ...Object.keys(datos)], vals = [c.id, ...columnasVacias(datos).map(x => x[1])];
-      await negocio.run(`INSERT INTO perfil(${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')})`, vals);   // columnas de la lista fija
+      await negocio.run(`INSERT INTO "Perfil"(${cols.map(P).join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')})`, vals);   // columnas de la lista fija
     } catch (e) {                                   // si falla el perfil no dejamos una cuenta huérfana con acceso
       await identidad(req, 'PATCH', `/cuentas/${c.id}`, { activo: false }).catch(() => {});
       throw e;
     }
     await auditar(req, 'usuario_creado', `${c.email} (${c.rol})`);
-    res.status(201).json({ id: c.id, email: c.email, rol: c.rol, claveTemporal: c.claveTemporal });
+    res.status(201).json({ id: c.id, email: c.email, rol: c.rol, claveTemporal: c.claveTemporal, correo: c.correo });
   });
 
   r.patch('/usuarios/:id', requirePermiso('usuarios.admin'), async (req, res) => {
@@ -81,7 +83,7 @@ module.exports = ({ negocio }) => {
     if (Object.keys(datos).length) {
       const pares = columnasVacias(datos);
       const vals = [...pares.map(x => x[1]), req.params.id];
-      await negocio.run(`UPDATE perfil SET ${pares.map(([c], i) => `${c} = $${i + 1}`).join(', ')} WHERE cuenta_id = $${vals.length}`, vals);
+      await negocio.run(`UPDATE "Perfil" SET ${pares.map(([c], i) => `${P(c)} = $${i + 1}`).join(', ')} WHERE "PerCueId" = $${vals.length}`, vals);
     }
     await auditar(req, 'usuario_modificado', `${req.params.id}: ${Object.keys(b).join(', ')}`);
     res.json({ ok: true });
@@ -92,6 +94,17 @@ module.exports = ({ negocio }) => {
     await auditar(req, 'clave_restablecida', req.params.id);
     res.json(out);
   });
+
+  r.post('/usuarios/:id/desbloquear', requirePermiso('usuarios.admin'), async (req, res) => {
+    const out = await identidad(req, 'POST', `/cuentas/${encodeURIComponent(req.params.id)}/desbloquear`);
+    await auditar(req, 'cuenta_desbloqueada', out.email);
+    res.json(out);
+  });
+
+  // Correo de avisos: lo envía identidad (la única que tiene la clave); aquí solo se consulta y se prueba
+  r.get('/correo', requirePermiso('parametros.admin'), async (req, res) => res.json(await identidad(req, 'GET', '/correo')));
+  r.post('/correo/prueba', requirePermiso('parametros.admin'), async (req, res) =>
+    res.json(await identidad(req, 'POST', '/correo/prueba', { para: req.body?.para }, 40000)));   // el envío puede tardar hasta 15 s
 
   r.get('/permisos', requirePermiso('usuarios.admin', 'permisos.admin'), async (req, res) => res.json(await identidad(req, 'GET', '/permisos')));
   r.put('/permisos', requirePermiso('permisos.admin'), async (req, res) => {

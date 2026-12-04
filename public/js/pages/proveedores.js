@@ -5,10 +5,12 @@ export const title = 'Proveedores';
 
 export async function render(root, { user, alive }) {
   const editor = user.permisos.includes('proveedores.editar');
-  const [data, info] = await Promise.all([api('/proveedores'), api('/catalogo/info').catch(() => ({}))]);
+  const [data, info, categorias] = await Promise.all([api('/proveedores'), api('/catalogo/info').catch(() => ({})), api('/categorias').catch(() => [])]);
   if (!alive()) return;
   const vivero = info.nombre || 'el vivero';
-  const cats = [...new Set(data.map(p => p.categoria).filter(Boolean))].sort();
+  const nombresCat = p => (p.categorias || []).map(c => c.nombre);   // un proveedor puede tener varias categorías
+  // filtros desde las categorías activas (también las que aún no tienen proveedores, como una categoría nueva)
+  const cats = [...new Set([...categorias.map(c => c.nombre), ...data.flatMap(nombresCat)])].sort((a, b) => a.localeCompare(b, 'es'));
   const st = { q: '', cat: '' };
   root.innerHTML = `<div class="page-head"><div><h1>Proveedores</h1><p id="count"></p></div>${editor ? '<button class="btn primary" id="nuevo" type="button">Nuevo proveedor</button>' : ''}</div>
     <div class="toolbar"><input class="input" id="q" type="search" placeholder="Buscar por nombre o ciudad…" aria-label="Buscar"></div>
@@ -31,14 +33,15 @@ export async function render(root, { user, alive }) {
     return b.length ? `<div class="acts prov-acts">${b.join('')}</div>` : '';
   };  function draw() {
     const q = norm(st.q);
-    const rows = data.filter(p => (!st.cat || p.categoria === st.cat) && (!q || norm(p.nombre + ' ' + (p.ciudad || '')).includes(q)));
+    const rows = data.filter(p => (!st.cat || nombresCat(p).includes(st.cat)) && (!q || norm(p.nombre + ' ' + (p.ciudad || '')).includes(q)));
     count.textContent = `${rows.length} de ${data.length} proveedores`;
     list.innerHTML = rows.map(p => `<article class="card prov-card">
-      <header><span class="avatar">${esc(initials(p.nombre))}</span><div><h3>${esc(p.nombre)}</h3><span class="badge">${esc(p.categoria || 'Sin categoría')}</span></div></header>
+      <header><span class="avatar">${esc(initials(p.nombre))}</span><div><h3>${esc(p.nombre)}</h3><div class="prov-cats">${nombresCat(p).length ? nombresCat(p).map(n => `<span class="badge">${esc(n)}</span>`).join('') : '<span class="badge">Sin categoría</span>'}</div></div></header>
       <div>${stars(p.promedio, p.calificaciones)}</div>
       <dl><div>${esc(p.ciudad || '—')}</div><div>${numero(p)}</div>${p.correo ? `<div>${esc(p.correo)}</div>` : ''}</dl>
       ${acciones(p)}</article>`).join('')
-      || '<div class="card empty" style="grid-column:1/-1"><h2>Sin resultados</h2><p>Prueba con otra búsqueda o categoría.</p></div>';
+      || (st.cat && !st.q ? `<div class="card empty" style="grid-column:1/-1"><h2>Aún no hay proveedores de ${esc(st.cat)}</h2><p>${editor ? 'Créalo con «Nuevo proveedor» o marca esta categoría en uno existente.' : 'El vivero aún no los ha registrado.'}</p></div>`
+        : '<div class="card empty" style="grid-column:1/-1"><h2>Sin resultados</h2><p>Prueba con otra búsqueda o categoría.</p></div>');
   }
   list.addEventListener('click', async e => {
     const c = e.target.closest('[data-copiar]');
@@ -58,7 +61,7 @@ export async function render(root, { user, alive }) {
     try { items = await api(`/proveedores/${p.id}/productos`); } catch (ex) { toast(ex.message, 'error'); return; }
     const costos = items.some(i => 'precio_base' in i), activos = items.filter(i => i.activo);
     const d = dialogo(`<div class="dlg-prod"><span class="avatar xl">${esc(initials(p.nombre))}</span><div><h2>${esc(p.nombre)}</h2>
-        <p class="muted">${esc(p.categoria || 'Sin categoría')}${p.ciudad ? ` · ${esc(p.ciudad)}` : ''}</p>${stars(p.promedio, p.calificaciones)}</div></div>
+        <p class="muted">${esc(nombresCat(p).join(' · ') || 'Sin categoría')}${p.ciudad ? ` · ${esc(p.ciudad)}` : ''}</p>${stars(p.promedio, p.calificaciones)}</div></div>
       <dl class="detalle-datos" style="margin:1rem 0">${p.telefono ? `<div><dt>Teléfono</dt><dd>${esc(fmtTel(p.telefono))}</dd></div>` : ''}${p.correo ? `<div><dt>Correo</dt><dd>${esc(p.correo)}</dd></div>` : ''}
         ${p.direccion ? `<div><dt>Dirección</dt><dd>${esc(p.direccion)}</dd></div>` : ''}${p.numero_doc ? `<div><dt>Documento</dt><dd>${esc(`${p.tipo_doc || ''} ${p.numero_doc}`.trim())}</dd></div>` : ''}</dl>
       <h3 style="margin-bottom:.5rem">Artículos que suministra <span class="muted">(${activos.length} activos${items.length > activos.length ? `, ${items.length - activos.length} inactivos` : ''})</span></h3>
@@ -66,7 +69,7 @@ export async function render(root, { user, alive }) {
         ${items.map(i => { const [n, t] = NIVEL(i); return `<tr class="${i.activo ? '' : 'row-off'}"><td><div class="prod">${img(i.foto_mini_url || i.imagen_url, '')}<strong>${esc(i.nombre)}</strong>${i.activo ? '' : ' <span class="badge">Inactivo</span>'}</div></td>
           <td class="num precio-col">${money(i.precio_venta)}</td>${costos ? `<td class="num">${money(i.precio_base)}</td>` : ''}
           <td class="num"><span class="uds ${n}">${i.stock.toLocaleString('es-CO')} <small>${t}</small></span></td></tr>`; }).join('')}</tbody></table></div>`
-        : '<p class="muted">Este proveedor aún no tiene artículos. Se asignan desde Inventario, al crear o editar un producto de su categoría.</p>'}
+        : '<p class="muted">Este proveedor aún no tiene artículos. Se asignan desde Inventario, al crear o editar un producto de alguna de sus categorías.</p>'}
       <div class="dlg-actions"><button class="btn primary" type="button" data-cerrar>Cerrar</button></div>`, { clase: 'wide' });
     settleImages(d);
     d.querySelector('[data-cerrar]').onclick = () => d.close();

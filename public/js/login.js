@@ -1,5 +1,5 @@
 import { api } from './api.js';
-import { watchImages } from './ui.js';
+import { watchImages, ojosClave } from './ui.js';
 
 watchImages();
 const form = document.getElementById('form'), err = document.getElementById('err'), btn = document.getElementById('submit');
@@ -7,11 +7,7 @@ const email = document.getElementById('email'), pass = document.getElementById('
 
 api('/me').then(() => location.replace('/app.html')).catch(() => {});   // si ya hay sesión, entra directo
 
-document.getElementById('toggle').onclick = e => {
-  const show = pass.type === 'password';
-  pass.type = show ? 'text' : 'password';
-  e.currentTarget.textContent = show ? 'Ocultar' : 'Mostrar';
-};
+ojosClave(form);   // el ojo para ver u ocultar la contraseña, con su globo de ayuda
 
 form.addEventListener('submit', async e => {
   e.preventDefault();

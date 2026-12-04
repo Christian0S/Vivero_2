@@ -50,7 +50,7 @@ export function seccionFotos(cont, productoId, { onCambio, onVista, inicial } = 
     const quedan = fotos.filter(f => !pend.quitar.has(f.id)).map(f => ({ ...f, principal: pend.principal ? f.id === pend.principal : f.principal }));
     if (!quedan.some(f => f.principal) && quedan.length) quedan[0] = { ...quedan[0], principal: true };   // como hace el servidor
     const lista = [...quedan.filter(f => f.principal), ...quedan.filter(f => !f.principal), ...pend.nuevas.map((n, i) => ({ ...n, principal: !quedan.length && i === 0 }))];
-    return lista.map(f => ({ grande: f.grandeUrl, mini: f.miniUrl, credito: f.credito, credito_url: f.credito_url, principal: f.principal }));
+    return lista.map(f => ({ grande: f.grandeUrl, mini: f.miniUrl, principal: f.principal }));
   };
 
   const pintar = () => {

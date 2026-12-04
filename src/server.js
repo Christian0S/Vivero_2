@@ -40,6 +40,7 @@ const { verificarOrigen } = require('../compartido/auth');
   app.use('/api/me', require('./routes/me')(db));
   app.use('/api/archivos', require('./routes/archivos')(db));
   app.use('/api/documentos', require('./routes/documentos')(db));
+  app.use('/api/repositorios', require('./routes/repositorios')(db));
   app.use('/api/parametros', require('./routes/parametros')(db));
   app.use('/api/notificaciones', require('./routes/notificaciones')(db));
   app.use('/api/admin', require('./routes/admin')(db));

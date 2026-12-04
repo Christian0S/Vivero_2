@@ -1,5 +1,7 @@
 // El servicio de identidad SOLO conoce la base de identidad.
 const { Pool, types } = require('pg');
+const { traductor } = require('../compartido/columnas');
+const api = traductor('identidad');   // "CueEma" -> email: la API conserva sus nombres
 types.setTypeParser(20, v => Number(v));       // bigint -> número
 
 const pool = new Pool({
@@ -8,9 +10,9 @@ const pool = new Pool({
   max: 10, idleTimeoutMillis: 30000, connectionTimeoutMillis: 5000,
 });
 const sobre = q => ({
-  all: async (sql, p = []) => (await q.query(sql, p)).rows,
-  get: async (sql, p = []) => (await q.query(sql, p)).rows[0],
-  run: (sql, p = []) => q.query(sql, p),
+  all: async (sql, p = []) => (await q.query(sql, p)).rows.map(api),
+  get: async (sql, p = []) => api((await q.query(sql, p)).rows[0]),
+  run: async (sql, p = []) => { const r = await q.query(sql, p); r.rows = r.rows.map(api); return r; },
 });
 const db = {
   ...sobre(pool),

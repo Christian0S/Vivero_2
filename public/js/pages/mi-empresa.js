@@ -19,7 +19,7 @@ export async function render(root, { alive }) {
       <button class="btn primary" id="editar" type="button">Actualizar mis datos</button></div>
       <section class="card card-pad"><h2 style="margin-bottom:1rem">${esc(p.nombre)}</h2>
         <dl class="datos-lista">
-          ${fila('Categoría', esc(p.categoria || ''))}${fila('Documento', p.numero_doc ? esc(`${p.tipo_doc || ''} ${p.numero_doc}`.trim()) : '')}
+          ${fila('Categorías', esc((p.categorias || []).map(c => c.nombre).join(', ') || p.categoria || ''))}${fila('Documento', p.numero_doc ? esc(`${p.tipo_doc || ''} ${p.numero_doc}`.trim()) : '')}
           ${fila('Ciudad', esc([p.ciudad, p.pais].filter(Boolean).join(', ')))}${fila('Dirección', esc(p.direccion || ''))}
           ${fila('Teléfono', p.telefono ? `<button class="copiable" type="button" data-copiar="${esc(p.telefono)}" title="Copiar teléfono">${esc(fmtTel(p.telefono))}</button>` : '')}
           ${fila('WhatsApp', p.whatsapp ? `<a href="${esc(urlWhatsapp(p.whatsapp))}" target="_blank" rel="noopener noreferrer">${esc(fmtTel(p.whatsapp))}</a>` : '')}

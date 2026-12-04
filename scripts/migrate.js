@@ -5,15 +5,16 @@ const cfg = require('../src/config');
 cfg.exigir(['PG_ADMIN_PASSWORD', 'IDENTIDAD_DB', 'IDENTIDAD_USER', 'NEGOCIO_DB', 'NEGOCIO_USER']);
 
 const BASES = [
-  { nombre: 'identidad', c: cfg.identidad, dir: 'migrations/identidad', soloInsercion: ['evento_seguridad'] },
-  // archivo: la app puede insertar y leer, y solo marcar como eliminado (nunca borrar ni cambiar la huella)
-  // producto_foto: igual, y además puede cambiar cuál es la foto principal
-  { nombre: 'negocio', c: cfg.negocio, dir: 'migrations/negocio', soloInsercion: ['auditoria'],
-    soloColumnas: { archivo: ['eliminado_en', 'eliminado_por'], producto_foto: ['principal', 'eliminado_en', 'eliminado_por'], usuario_documento: ['eliminado_en', 'eliminado_por'] },
+  { nombre: 'identidad', c: cfg.identidad, dir: 'migrations/identidad', soloInsercion: ['BitacoraSeguridad'] },
+  // Archivo: la app puede insertar y leer, y solo marcar como eliminado (nunca borrar ni cambiar la huella)
+  // ProductoFoto: igual, y además puede cambiar cuál es la foto principal
+  { nombre: 'negocio', c: cfg.negocio, dir: 'migrations/negocio', soloInsercion: ['Auditoria'],
+    // Archivo.ArcRut solo cambia al mover un repositorio (queda en la auditoría)
+    soloColumnas: { Archivo: ['ArcEliEn', 'ArcEliPor', 'ArcBorEn', 'ArcRut'], ProductoFoto: ['ProFotPri', 'ProFotEliEn', 'ProFotEliPor'], UsuarioDocumento: ['UsuDocEliEn', 'UsuDocEliPor'] },
     avisos: [{ titulo: 'Productos cuyo proveedor no es de su categoría (edítalos desde Inventario)',
-      sql: 'SELECT p.nombre, v.nombre FROM producto p JOIN proveedor v ON v.id = p.proveedor_id WHERE p.categoria_id IS DISTINCT FROM v.categoria_id ORDER BY p.nombre' },
+      sql: 'SELECT p."ProNom", v."PrvNom" FROM "Producto" p JOIN "Proveedor" v ON v."PrvId" = p."ProPrvId" WHERE NOT EXISTS (SELECT 1 FROM "ProveedorCategoria" x WHERE x."PrvCatPrvId" = v."PrvId" AND x."PrvCatCatId" = p."ProCatId") ORDER BY p."ProNom"' },
       { titulo: 'Proveedores con teléfono sin formato internacional (corrígelos desde Proveedores)',
-      sql: "SELECT nombre, telefono FROM proveedor WHERE telefono IS NOT NULL AND telefono !~ '^\\+[1-9][0-9]{7,14}$' ORDER BY nombre" }] },
+      sql: `SELECT "PrvNom", "PrvTel" FROM "Proveedor" WHERE "PrvTel" IS NOT NULL AND "PrvTel" !~ '^\\+[1-9][0-9]{7,14}$' ORDER BY "PrvNom"` }] },
 ];
 const normalizar = s => s.replace(/\r\n/g, '\n');   // que Windows (CRLF) no cambie la huella
 const huella = s => crypto.createHash('sha256').update(normalizar(s)).digest('hex');
@@ -24,9 +25,9 @@ const huella = s => crypto.createHash('sha256').update(normalizar(s)).digest('he
     try { await cl.connect(); }
     catch (e) { console.error(`No se pudo conectar a ${b.c.database}: ${e.message}\n¿Corriste npm run db:setup?`); process.exit(1); }
 
-    await cl.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
-      nombre text PRIMARY KEY, huella text NOT NULL, aplicada_en timestamptz NOT NULL DEFAULT now())`);
-    const hechas = new Map((await cl.query('SELECT nombre, huella FROM schema_migrations')).rows.map(r => [r.nombre, r.huella]));
+    await cl.query(`CREATE TABLE IF NOT EXISTS "Migracion" (
+      "MigNom" text PRIMARY KEY, "MigHue" text NOT NULL, "MigAplEn" timestamptz NOT NULL DEFAULT now())`);
+    const hechas = new Map((await cl.query('SELECT "MigNom", "MigHue" FROM "Migracion"')).rows.map(r => [r.MigNom, r.MigHue]));
     const dir = path.join(__dirname, '..', b.dir);
     let nuevas = 0;
     for (const f of fs.readdirSync(dir).filter(x => x.endsWith('.sql')).sort()) {
@@ -36,7 +37,7 @@ const huella = s => crypto.createHash('sha256').update(normalizar(s)).digest('he
         continue;
       }
       await cl.query('BEGIN');
-      try { await cl.query(normalizar(sql)); await cl.query('INSERT INTO schema_migrations(nombre, huella) VALUES ($1, $2)', [f, h]); await cl.query('COMMIT'); }
+      try { await cl.query(normalizar(sql)); await cl.query('INSERT INTO "Migracion"("MigNom", "MigHue") VALUES ($1, $2)', [f, h]); await cl.query('COMMIT'); }
       catch (e) { await cl.query('ROLLBACK'); throw new Error(`Falló ${b.nombre}/${f}: ${e.message}`); }
       nuevas++; console.log(`  aplicada ${b.nombre}/${f}`);
     }
@@ -47,7 +48,7 @@ const huella = s => crypto.createHash('sha256').update(normalizar(s)).digest('he
     await cl.query(`GRANT USAGE ON SCHEMA public TO ${rol}`);
     await cl.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${rol}`);
     await cl.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${rol}`);
-    await cl.query(`REVOKE ALL ON TABLE schema_migrations FROM ${rol}`);
+    await cl.query(`REVOKE ALL ON TABLE "Migracion" FROM ${rol}`);
     for (const t of b.soloInsercion) await cl.query(`REVOKE UPDATE, DELETE, TRUNCATE ON TABLE ${cl.escapeIdentifier(t)} FROM ${rol}`); // registros inalterables
     for (const [t, cols] of Object.entries(b.soloColumnas || {})) {
       await cl.query(`REVOKE UPDATE, DELETE, TRUNCATE ON TABLE ${cl.escapeIdentifier(t)} FROM ${rol}`);

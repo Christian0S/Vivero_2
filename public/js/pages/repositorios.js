@@ -1,0 +1,121 @@
+// Repositorios de archivos: dónde vive cada clase de archivo, cuánto puede pesar y qué tipos acepta. Solo el administrador.
+// La ubicación es obligatoria (no hay almacén por defecto): un repositorio sin ubicación disponible no guarda nada.
+// El código se escribe al crearlo y después no se cambia. Si cambia la ubicación o la carpeta, el servidor mueve los archivos.
+import { api } from '../api.js';
+import { esc, dialogo, toast, botonIcono, guardarSoloConCambios } from '../ui.js';
+export const title = 'Repositorios';
+
+const tam = n => (n >= 1048576 ? `${(n / 1048576).toLocaleString('es-CO', { maximumFractionDigits: 1 })} MB` : `${Math.max(0, Math.round(n / 1024)).toLocaleString('es-CO')} KB`);
+const ESTADO = {
+  ok: '',
+  sin_ubicacion: '<span class="badge danger">Sin ubicación</span>',
+  no_disponible: '<span class="badge warn" title="La carpeta no se puede crear: revisa que el disco o volumen esté conectado">No disponible</span>',
+  otro_sistema: '<span class="badge warn" title="La ruta es de otro sistema operativo: no se guardarán archivos hasta que el servidor sea de ese sistema">Otro sistema</span>',
+};
+
+export async function render(root, { alive }) {
+  const info = await api('/repositorios');
+  if (!alive()) return;
+  const srv = info.servidor || { so: 'desconocido', ejemplo: '/srv/vivero/archivos' };   // la página abre aunque falte el dato
+  // Prueba real: el servidor crea una carpeta, escribe, lee y borra en esa ubicación (puede estar en otro equipo o volumen)
+  const probar = ubicacion => api('/repositorios/probar', { method: 'POST', body: { ubicacion } });
+  const resultado = p => `<div class="notice ${p.ok ? 'ok' : 'warn'} prueba-ubi" role="status"><strong>${esc(p.mensaje)}</strong>
+    ${p.pasos.length ? `<ul>${p.pasos.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<small>Servidor ${esc(p.servidor)} · ${p.ms.toLocaleString('es-CO')} ms</small></div>`;
+  root.innerHTML = `<div class="page-head"><div><h1>Repositorios de archivos</h1>
+      <p>Dónde se guarda cada clase de archivo, cuánto puede pesar y qué tipos acepta.</p></div>
+      <button class="btn primary" id="nuevo" type="button">Nuevo repositorio</button></div>
+    <div id="aviso"></div>
+    <div class="card"><div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th>
+      <th>Sec.</th><th>Código</th><th>Nombre</th><th>Ubicación</th><th>Carpeta</th><th>Máximo</th><th>Tipos</th><th>Uso</th></tr></thead><tbody id="rows"></tbody></table></div></div>
+    <p class="hint" style="margin-top:.8rem">Cada repositorio necesita su ubicación: si no la tiene o no está disponible, no se guarda ningún archivo en él.
+      Conviene que los archivos vivan fuera de la carpeta del programa, en otro disco o volumen. El sistema crea las carpetas que falten.
+      Servidor del programa: <strong>${esc(srv.so)}</strong>. Con el botón de prueba de cada fila se verifica que la ubicación responda de verdad.</p>`;
+  const rows = root.querySelector('#rows');
+  const draw = () => {
+    const malos = info.repositorios.filter(r => r.estado !== 'ok');
+    root.querySelector('#aviso').innerHTML = malos.length ? `<div class="notice warn" style="margin-bottom:1rem">No se pueden guardar archivos en: ${malos.map(r => `<strong>${esc(r.nombre)}</strong>`).join(', ')}. Revisa su ubicación.</div>` : '';
+    rows.innerHTML = info.repositorios.map(r => `<tr data-codigo="${esc(r.codigo)}">
+      <td class="acts-col"><div class="acts">${botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar el repositorio ${r.nombre}`)}
+        ${r.ubicacion ? botonIcono('shield', 'Probar ubicación', 'data-acc="probar"', `Probar la ubicación del repositorio ${r.nombre}`) : ''}</div></td>
+      <td>${r.secuencia}</td><td><code>${esc(r.codigo)}</code></td><td><strong>${esc(r.nombre)}</strong>${r.descripcion ? `<small class="muted" style="display:block">${esc(r.descripcion)}</small>` : ''}</td>
+      <td>${r.ubicacion ? `<code>${esc(r.ubicacion)}</code> ` : ''}${ESTADO[r.estado] || ''}</td>
+      <td><code>${esc(r.carpeta)}</code></td><td>${tam(r.max_bytes)}</td><td>${esc(r.tipos.join(', '))}</td>
+      <td>${r.archivos.toLocaleString('es-CO')} archivo(s) · ${tam(r.bytes_usados)}</td></tr>`).join('');
+  };
+
+  // r = null -> nuevo repositorio
+  function formulario(r) {
+    const nuevo = !r, posibles = nuevo ? info.formatos : r.tipos_posibles;
+    const d = dialogo(`<h2>${nuevo ? 'Nuevo repositorio' : 'Editar repositorio'}</h2>
+      ${nuevo ? '' : `<p class="muted" style="margin-top:.2rem">Código <code>${esc(r.codigo)}</code> · lo usa el sistema para encontrarlo; no se cambia.</p>`}
+      <form class="form-grid" novalidate style="margin-top:1rem"><div class="form-error" role="alert" hidden></div>
+        ${nuevo ? `<div class="field"><label for="r-cod">Código</label><input class="input" id="r-cod" maxlength="30" autocapitalize="characters" placeholder="FACTURAS_PROVEEDOR">
+          <span class="hint">Mayúsculas, números y guion bajo. <strong>No se puede cambiar después.</strong></span></div>` : ''}
+        <div class="field"><label for="r-nom">Nombre</label><input class="input" id="r-nom" maxlength="60" value="${esc(r?.nombre || '')}"></div>
+        <div class="field"><label for="r-ubi">Ubicación (carpeta raíz donde se guardan los archivos)</label>
+          <div class="con-boton"><input class="input" id="r-ubi" maxlength="260" value="${esc(r?.ubicacion || '')}" placeholder="${esc(srv.ejemplo)}">
+            <button class="btn" type="button" id="r-probar">Probar</button></div>
+          <span class="hint">Obligatoria. Ruta completa de una carpeta propia, fuera del programa: por ejemplo <code>/srv/vivero/archivos</code> o una carpeta de red <code>\\\\servidor\\vivero\\archivos</code>.
+            El separador se ajusta al servidor (${esc(srv.so)}) y las carpetas que falten se crean solas. Usa <strong>Probar</strong> para verificar que responde.</span>
+          <div id="r-prueba"></div></div>
+        <div class="field"><label for="r-car">Carpeta</label><input class="input" id="r-car" maxlength="80" value="${esc(r?.carpeta || '')}">
+          <span class="hint">Dentro de la ubicación. Minúsculas, números, - y _; subcarpetas con / (ej. <code>vivero/documentos</code>).</span></div>
+        <div class="form-2">
+          <div class="field"><label for="r-max">Tamaño máximo por archivo (KB)</label><input class="input" id="r-max" inputmode="numeric" value="${r ? Math.round(r.max_bytes / 1024) : ''}">
+            <span class="hint">Entre 10 y 20.480 KB (20 MB).</span></div>
+          <div class="field"><label for="r-tip">Tipos permitidos</label><input class="input" id="r-tip" value="${esc(r?.tipos.join(', ') || '')}">
+            <span class="hint">Separados por coma. Aquí se admiten: ${esc(posibles.join(', '))}.</span></div>
+        </div>
+        <div class="field"><label for="r-des">Descripción <span class="muted">(opcional)</span></label><input class="input" id="r-des" maxlength="200" value="${esc(r?.descripcion || '')}"></div>
+        <p class="foto-nota" id="r-aviso" hidden></p>
+        <div class="dlg-actions"><button class="btn" type="button" data-cancel>Cancelar</button><button class="btn primary" type="submit">${nuevo ? 'Crear repositorio' : 'Guardar cambios'}</button></div>
+      </form>`, { clase: 'wide' });
+    const $ = s => d.querySelector(s), err = $('.form-error');
+    if (!nuevo) {   // avisa que se moverán archivos si cambia la ubicación o la carpeta
+      const avisar = () => {
+        const mueve = $('#r-ubi').value.trim() !== (r.ubicacion || '') || $('#r-car').value.trim() !== r.carpeta;
+        $('#r-aviso').hidden = !mueve || !r.archivos;
+        $('#r-aviso').textContent = `Al guardar se moverán los ${r.archivos} archivo(s) de este repositorio al nuevo lugar. Si algo falla, quedan donde estaban.`;
+      };
+      $('#r-ubi').addEventListener('input', avisar); $('#r-car').addEventListener('input', avisar);
+    } else $('#r-cod').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/\s+/g, '_'); });
+    $('form').addEventListener('input', e => { err.hidden = true; if (e.target.id === 'r-ubi') $('#r-prueba').innerHTML = ''; });
+    $('#r-probar').onclick = async () => {
+      const b = $('#r-probar'), u = $('#r-ubi').value.trim();
+      if (!u) { $('#r-prueba').innerHTML = resultado({ ok: false, mensaje: 'Escribe primero la ubicación.', pasos: [], servidor: srv.so, ms: 0 }); return; }
+      b.disabled = true; b.textContent = 'Probando…';
+      try { $('#r-prueba').innerHTML = resultado(await probar(u)); }
+      catch (ex) { $('#r-prueba').innerHTML = resultado({ ok: false, mensaje: ex.message, pasos: [], servidor: srv.so, ms: 0 }); }
+      finally { b.disabled = false; b.textContent = 'Probar'; }
+    };
+    if (!nuevo) guardarSoloConCambios($('form'));   // «Guardar cambios» deshabilitado mientras no cambie nada
+    $('[data-cancel]').onclick = () => d.close();
+    $('form').addEventListener('submit', async e => {
+      e.preventDefault(); const btn = e.submitter, txt = btn.textContent; btn.disabled = true; btn.textContent = 'Guardando…';
+      const body = { nombre: $('#r-nom').value, ubicacion: $('#r-ubi').value, carpeta: $('#r-car').value,
+        max_kb: Number($('#r-max').value.replace(/\D/g, '')) || 0, tipos: $('#r-tip').value, descripcion: $('#r-des').value };
+      if (nuevo) body.codigo = $('#r-cod').value;
+      try {
+        const res = await api(nuevo ? '/repositorios' : `/repositorios/${encodeURIComponent(r.codigo)}`, { method: nuevo ? 'POST' : 'PUT', body });
+        info.repositorios = nuevo ? [...info.repositorios, res] : info.repositorios.map(x => (x.codigo === r.codigo ? res : x));
+        draw(); d.close();
+        toast(nuevo ? 'Repositorio creado' : res.trasladados ? `Repositorio guardado; ${res.trasladados} archivo(s) trasladados` : 'Repositorio guardado');
+      } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; btn.textContent = txt; }
+    });
+    $(nuevo ? '#r-cod' : '#r-nom').focus();
+  }
+  root.querySelector('#nuevo').onclick = () => formulario(null);
+  rows.addEventListener('click', async e => {
+    const b = e.target.closest('[data-acc]'); if (!b) return;
+    const r = info.repositorios.find(x => x.codigo === b.closest('tr').dataset.codigo);
+    if (b.dataset.acc === 'editar') return formulario(r);
+    b.disabled = true;
+    try {
+      const p = await probar(r.ubicacion);
+      const d = dialogo(`<h2>Prueba de ubicación</h2><p class="muted" style="margin-top:.2rem">${esc(r.nombre)} · <code>${esc(r.ubicacion)}</code></p>
+        ${resultado(p)}<div class="dlg-actions"><button class="btn primary" type="button" data-cancel>Cerrar</button></div>`);
+      d.querySelector('[data-cancel]').onclick = () => d.close();
+    } catch (ex) { toast(ex.message, 'error'); } finally { b.disabled = false; }
+  });
+  draw();
+}

@@ -54,5 +54,5 @@ export async function render(root, { user, alive }) {
     <section class="card" style="margin-top:1rem"><div class="card-head"><h2>Productos por reponer</h2><a href="#/inventario?bajo=1">Ver todos</a></div>
       <div class="table-wrap"><table><thead><tr><th>Producto</th><th>Proveedor habitual</th><th class="num">Disponibles</th><th class="num">Mínimo</th></tr></thead><tbody>${d.bajoStock.map(p =>
         `<tr><td><div class="prod">${img(p.foto_mini_url || p.imagen_url, '')}<strong>${esc(p.nombre)}</strong></div></td><td>${esc(p.proveedor || '—')}</td>
-        <td class="num"><span class="badge warn">${p.stock}</span></td><td class="num">${p.stock_minimo}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Nada por reponer.</td></tr>'}</tbody></table></div></section>`;
+        <td class="num"><span class="badge warn">${p.stock.toLocaleString('es-CO')} und.</span></td><td class="num">${p.stock_minimo.toLocaleString('es-CO')} und.</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Nada por reponer.</td></tr>'}</tbody></table></div></section>`;
 }

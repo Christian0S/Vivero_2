@@ -1,7 +1,7 @@
 // Categorías y sus características (Fase 4C). Gerente y administrador (permiso categorias.admin).
 // Nada se borra: categorías y características se desactivan.
 import { api } from '../api.js';
-import { esc, img, dialogo, toast, settleImages, botonIcono } from '../ui.js';
+import { esc, img, dialogo, toast, settleImages, botonIcono, guardarSoloConCambios } from '../ui.js';
 export const title = 'Categorías';
 
 const TIPOS = { texto: 'Texto libre', numero: 'Número', opciones: 'Lista de opciones', si_no: 'Sí / No' };
@@ -43,6 +43,7 @@ export async function render(root, { alive }) {
     const $ = s => d.querySelector(s), err = $('.form-error');
     $('[data-cancel]').onclick = () => d.close();
     $('form').addEventListener('input', () => { err.hidden = true; });
+    if (c) guardarSoloConCambios($('form'));   // «Guardar cambios» deshabilitado mientras no cambie nada
     $('form').addEventListener('submit', async e => {
       e.preventDefault(); const btn = e.submitter; btn.disabled = true;
       try {
@@ -72,6 +73,7 @@ export async function render(root, { alive }) {
     const $ = s => d.querySelector(s), err = $('.form-error');
     const alternar = () => { const t = $('#k-tipo').value; $('#k-ops-campo').hidden = t !== 'opciones'; $('#k-uni-campo').hidden = t !== 'numero'; };
     $('#k-tipo').addEventListener('change', alternar); alternar();
+    if (k) guardarSoloConCambios($('form'));
     $('[data-cancel]').onclick = () => d.close();
     $('form').addEventListener('input', () => { err.hidden = true; });
     $('form').addEventListener('submit', async e => {

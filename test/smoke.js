@@ -15,7 +15,7 @@ if (![cfg.identidad.database, cfg.negocio.database].every(d => d?.endsWith('_tes
   console.error('Las pruebas solo corren en las bases de prueba (_test). Usa: npm test');
   process.exit(1);
 }
-const ALMACEN = process.env.ALMACEN_DIR || 'almacenamiento';
+const ALMACEN = process.env.ARCHIVOS_PRUEBAS_DIR;   // ubicación de los repositorios de prueba (la define npm test y la asigna el seed)
 const ID_PORT = 3098, NG_PORT = 3099, NG = `http://localhost:${NG_PORT}`, CLAVE = 'Vivero2026!';
 const envId = envPara('identidad', { PORT: ID_PORT, APP_PORT: NG_PORT });
 const envNg = envPara('negocio', { PORT: NG_PORT, IDENTIDAD_URL: `http://127.0.0.1:${ID_PORT}` });
@@ -52,11 +52,19 @@ async function pedir(jar, ruta, { method = 'GET', body, raw, tipo, cookie, heade
 }
 const entrar = async (email, password = CLAVE) => { const jar = new Jar(); const r = await pedir(jar, '/api/auth/login', { method: 'POST', body: { email, password } }); return { jar, ...r }; };
 
-const admin = async db => { const c = new Client({ ...cfg.pg, user: cfg.admin.user, password: cfg.admin.password, database: db }); await c.connect(); return c; };
+// Las filas se devuelven con los nombres de la API (como en src/db.js): "ProPreBas" -> precio_base
+const { traductor } = require('../compartido/columnas');
+const baseDe = db => (db === cfg.identidad.database ? 'identidad' : 'negocio');
+const conNombresApi = (c, db) => { const q = c.query.bind(c), api = traductor(baseDe(db)); c.query = async (...a) => { const r = await q(...a); if (r.rows) r.rows = r.rows.map(api); return r; }; return c; };
+const admin = async db => { const c = new Client({ ...cfg.pg, user: cfg.admin.user, password: cfg.admin.password, database: db }); await c.connect(); return conNombresApi(c, db); };
 async function comoApp(c, db, sql) {
   const cl = new Client({ ...cfg.pg, user: c.user, password: c.password, database: db });
-  try { await cl.connect(); return { ok: true, rows: (await cl.query(sql)).rows }; }
-  catch (e) { return { ok: false, msg: e.message }; }
+  try { await cl.connect(); return { ok: true, rows: (await conNombresApi(cl, db).query(sql)).rows }; }
+  catch (e) {
+    // Una prueba que espera un rechazo no debe "pasar" porque la tabla o la columna no existe: eso es un error de la prueba
+    if (e.code === '42P01' || e.code === '42703') throw new Error(`La prueba usa un nombre que no existe: ${e.message}\n${sql}`);
+    return { ok: false, msg: e.message };
+  }
   finally { await cl.end().catch(() => {}); }
 }
 
@@ -114,11 +122,11 @@ async function comoApp(c, db, sql) {
     const gracia = await pedir(null, '/api/auth/refresh', { method: 'POST', cookie: `refresh=${refViejo}` });
     check('repetir el refresh de inmediato (dos pestañas) -> 409, no es un ataque', gracia.status === 409 && gracia.json?.codigo === 'REFRESH_EN_CURSO');
     const huella = crypto.createHash('sha256').update(refViejo).digest('hex');
-    await idDb.query("UPDATE sesion SET rotada_en = now() - interval '1 minute' WHERE refresh_huella = $1", [huella]);   // simula que pasó la gracia
+    await idDb.query(`UPDATE "Sesion" SET "SesRotEn" = now() - interval '1 minute' WHERE "SesRefHue" = $1`, [huella]);   // simula que pasó la gracia
     const robo = await pedir(null, '/api/auth/refresh', { method: 'POST', cookie: `refresh=${refViejo}` });
     check('reutilizar un refresh ya usado (robo) -> 401', robo.status === 401);
     check('...y se revoca TODA la cadena: el refresh legítimo también cae', (await pedir(G.jar, '/api/auth/refresh', { method: 'POST' })).status === 401);
-    check('...y queda registrado como evento de seguridad', (await idDb.query("SELECT 1 FROM evento_seguridad WHERE tipo = 'refresh_reutilizado' AND creado_en >= $1", [inicio])).rowCount >= 1);
+    check('...y queda registrado como evento de seguridad', (await idDb.query(`SELECT 1 FROM "BitacoraSeguridad" WHERE "BitSegTip" = 'refresh_reutilizado' AND "BitSegCreEn" >= $1`, [inicio])).rowCount >= 1);
     const L = await entrar('gerente@vivero.com'), refL = L.jar.c.get('refresh');
     await pedir(L.jar, '/api/auth/logout', { method: 'POST' });
     check('después de cerrar sesión el refresh ya no sirve', (await pedir(null, '/api/auth/refresh', { method: 'POST', cookie: `refresh=${refL}` })).status === 401);
@@ -153,6 +161,7 @@ async function comoApp(c, db, sql) {
     check('cambiar clave: contraseña débil (corta) -> 400', (await pedir(U.jar, '/api/auth/cambiar-clave', { method: 'POST', body: { actual: nuevo.json.claveTemporal, nueva: 'corta1' } })).status === 400);
     check('cambiar clave: contiene el correo -> 400', (await pedir(U.jar, '/api/auth/cambiar-clave', { method: 'POST', body: { actual: nuevo.json.claveTemporal, nueva: `${emailPrueba.split('@')[0]}123456` } })).status === 400);
     const cc = await pedir(U.jar, '/api/auth/cambiar-clave', { method: 'POST', body: { actual: nuevo.json.claveTemporal, nueva } });
+    check('cambiar clave: la respuesta informa el aviso por correo (sin configurar en pruebas)', cc.json?.correo === 'no_configurado');
     check('cambiar clave válida -> 200 y ya no debe cambiarla', cc.status === 200 && (await pedir(U.jar, '/api/me')).json?.debeCambiarClave === false);
     check('la clave temporal ya no sirve; la nueva sí', (await entrar(emailPrueba, nuevo.json.claveTemporal)).status === 401 && (await entrar(emailPrueba, nueva)).status === 200);
 
@@ -164,6 +173,7 @@ async function comoApp(c, db, sql) {
     const U3 = await entrar(emailPrueba, nueva);
     check('con el rol nuevo obtiene los permisos nuevos (empleado ve inventario)', (await pedir(U3.jar, '/api/productos')).status === 200);
     const reset = await pedir(A.jar, `/api/admin/usuarios/${nuevo.json.id}/reset-clave`, { method: 'POST' });
+    check('restablecer: el administrador ve la clave y el estado del aviso por correo (sin configurar en pruebas)', reset.status === 200 && reset.json.claveTemporal?.length === 14 && reset.json.correo === 'no_configurado' && reset.json.email === emailPrueba, JSON.stringify({ ...reset.json, claveTemporal: '…' }));
     const U4 = await entrar(emailPrueba, reset.json?.claveTemporal || 'x');
     check('restablecer clave: entra con la temporal y debe cambiarla', reset.status === 200 && U4.status === 200 && (await pedir(U4.jar, '/api/me')).json?.debeCambiarClave === true);
     check('...y las sesiones anteriores quedaron cerradas', (await pedir(U3.jar, '/api/auth/refresh', { method: 'POST' })).status === 401);
@@ -188,7 +198,7 @@ async function comoApp(c, db, sql) {
     check('empleado NO ve las opciones del formulario (403)', (await P_(E.jar, 'GET', '/opciones')).status === 403);
     check('proveedor NO toca el inventario (403)', (await P_(P.jar, 'POST', '', {})).status === 403);
     const op = (await P_(G2.jar, 'GET', '/opciones')).json;
-    check('el gerente recibe categorías, proveedores activos y los valores por defecto de Parámetros', op.categorias.length === 5 && op.proveedores.length === 20 && op.defaults.iva === 19 && op.defaults.stock_minimo === 5, JSON.stringify(op.defaults));
+    check('el gerente recibe categorías, proveedores activos y los valores por defecto de Parámetros', op.categorias.length === 6 && op.proveedores.length === 20 && op.defaults.iva === 19 && op.defaults.stock_minimo === 5, JSON.stringify(op.defaults));
     const vistaE = (await P_(E.jar, 'GET', '')).json[0], vistaG = (await P_(G2.jar, 'GET', '')).json[0];
     check('quien solo consulta NO ve costos ni márgenes; quien edita sí', !('precio_base' in vistaE) && !('pct_ganancia' in vistaE) && 'precio_base' in vistaG && 'activo' in vistaG);
 
@@ -208,9 +218,9 @@ async function comoApp(c, db, sql) {
     const faltante = { ...prodBase }; delete faltante.stock;
     check('validación: faltar un campo obligatorio -> 400', (await P_(G2.jar, 'POST', '', faltante)).status === 400);
     const provId = prov0.id;
-    await ngDb.query('UPDATE proveedor SET activo = false WHERE id = $1', [provId]);
+    await ngDb.query('UPDATE "Proveedor" SET "PrvAct" = false WHERE "PrvId" = $1', [provId]);
     const conInactivo = await P_(G2.jar, 'POST', '', prodBase);
-    await ngDb.query('UPDATE proveedor SET activo = true WHERE id = $1', [provId]);
+    await ngDb.query('UPDATE "Proveedor" SET "PrvAct" = true WHERE "PrvId" = $1', [provId]);
     check('validación: no se crea un producto con un proveedor inactivo', conInactivo.status === 400 && /inactivo/.test(conInactivo.json?.error || ''));
 
     const bajosAntes = (await pedir(G2.jar, '/api/dashboard')).json.kpis.bajoStock;
@@ -220,14 +230,21 @@ async function comoApp(c, db, sql) {
     check('un producto nuevo recibe la imagen genérica de su categoría (para el catálogo, mientras no tenga foto)', /^\/img\/cat-[a-z]+\.webp$/.test(nuevoP.json?.imagen_url || ''), nuevoP.json?.imagen_url);
     check('el producto nuevo aparece en el inventario y en el catálogo público como "pocas unidades"', (await P_(G2.jar, 'GET', '')).json.some(p => p.id === pid) && (await pedir(null, '/api/catalogo')).json.some(p => p.nombre === 'Prueba Helecho' && p.disponibilidad === 'pocas'));
     check('la alerta de stock bajo lo cuenta (+1)', (await pedir(G2.jar, '/api/dashboard')).json.kpis.bajoStock === bajosAntes + 1);
-    check('queda registrado quién lo creó y la auditoría', (await ngDb.query("SELECT 1 FROM auditoria WHERE accion = 'producto_creado' AND entidad_id = $1", [pid])).rowCount === 1);
+    check('queda registrado quién lo creó y la auditoría', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'producto_creado' AND "AudEntId" = $1`, [pid])).rowCount === 1);
 
+    // Alias y transporte: el precio sugerido se calcula sobre el costo total (unitario + transporte)
+    const conTransp = await P_(G2.jar, 'POST', '', { ...prodBase, nombre: 'Prueba Transporte', alias: 'Prueba 1A', precio_base: 9000, costo_transporte: 1000 });
+    check('alias y transporte: (9.000 + 1.000) × 1,30 × 1,19 = 15.470 -> sugerido 15.000', conTransp.status === 201 && conTransp.json.precio_venta === 15000 && conTransp.json.costo_transporte === 1000 && conTransp.json.alias === 'Prueba 1A', JSON.stringify(conTransp.json?.precio_venta));
+    check('precio a mano: la ganancia se calcula sobre el costo total (18.000 / (10.000 × 1,19) = 51,26 %)', (await P_(G2.jar, 'PUT', `/${conTransp.json.id}`, { ...prodBase, nombre: 'Prueba Transporte', alias: 'Prueba 1A', precio_base: 9000, costo_transporte: 1000, precio_venta: 18000 })).json?.pct_ganancia === 51.26);
+    check('transporte negativo -> 400; alias de 1 letra -> 400', (await P_(G2.jar, 'POST', '', { ...prodBase, costo_transporte: -5 })).status === 400 && (await P_(G2.jar, 'POST', '', { ...prodBase, alias: 'X' })).status === 400);
+    await P_(G2.jar, 'PATCH', `/${conTransp.json.id}/activo`, { activo: false });
+    check('nueva categoría Soportes con sus características (material, forma, medida, color)', (await pedir(E.jar, '/api/categorias')).json.some(c => c.nombre === 'Soportes' && c.caracteristicas.length === 4 && c.imagen_url));
     const edit = await P_(G2.jar, 'PUT', `/${pid}`, { ...prodBase, precio_base: 20000, stock: 50 });
     check('editar: el sugerido se recalcula (20.000 × 1,30 × 1,19 = 30.940 -> 31.000)', edit.status === 200 && edit.json.precio_venta === 31000 && edit.json.stock === 50);
-    const aud = (await ngDb.query("SELECT detalle FROM auditoria WHERE accion = 'producto_modificado' AND entidad_id = $1", [pid])).rows;
+    const aud = (await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'producto_modificado' AND "AudEntId" = $1`, [pid])).rows;
     check('la auditoría guarda cada campo cambiado como [antes, después]', aud.length === 1 && JSON.parse(aud[0].detalle).precio_base[0] === 10000 && JSON.parse(aud[0].detalle).precio_base[1] === 20000 && JSON.parse(aud[0].detalle).stock[1] === 50);
     await P_(G2.jar, 'PUT', `/${pid}`, { ...prodBase, precio_base: 20000, stock: 50 });
-    check('guardar sin cambios NO ensucia la auditoría', (await ngDb.query("SELECT 1 FROM auditoria WHERE accion = 'producto_modificado' AND entidad_id = $1", [pid])).rowCount === 1);
+    check('guardar sin cambios NO ensucia la auditoría', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'producto_modificado' AND "AudEntId" = $1`, [pid])).rowCount === 1);
     check('la alerta baja cuando se repone el stock (stock 50 > mínimo 5)', (await pedir(G2.jar, '/api/dashboard')).json.kpis.bajoStock === bajosAntes);
     const aMano = await P_(G2.jar, 'PUT', `/${pid}`, { ...prodBase, precio_base: 20000, stock: 50, precio_venta: 36000 });
     check('precio elegido a mano: se respeta y la ganancia se recalcula (36.000 / (20.000 × 1,19) = 51,26 %)', aMano.status === 200 && aMano.json.precio_venta === 36000 && aMano.json.pct_ganancia === 51.26, `${aMano.json?.precio_venta} ${aMano.json?.pct_ganancia}`);
@@ -244,8 +261,8 @@ async function comoApp(c, db, sql) {
     await P_(G2.jar, 'PATCH', `/${pid}/activo`, { activo: false });   // el producto de prueba no debe contar en lo que sigue
     check('activar sin indicar el estado -> 400', (await P_(G2.jar, 'PATCH', `/${pid}/activo`, {})).status === 400);
     check('la base rechaza un IVA o una ganancia fuera de rango aunque se salte la API',
-      !(await comoApp(cfg.negocio, cfg.negocio.database, "INSERT INTO producto(nombre, precio_base, precio_venta, pct_iva) VALUES ('x', 1, 1, 150)")).ok
-      && !(await comoApp(cfg.negocio, cfg.negocio.database, "INSERT INTO producto(nombre, precio_base, precio_venta, pct_ganancia) VALUES ('x', 1, 1, 5000)")).ok);
+      !(await comoApp(cfg.negocio, cfg.negocio.database, `INSERT INTO "Producto"("ProNom", "ProPreBas", "ProPreVen", "ProPctIva") VALUES ('x', 1, 1, 150)`)).ok
+      && !(await comoApp(cfg.negocio, cfg.negocio.database, `INSERT INTO "Producto"("ProNom", "ProPreBas", "ProPreVen", "ProPctGan") VALUES ('x', 1, 1, 5000)`)).ok);
     const pf = await import(pathToFileURL(path.join(RAIZ, 'public/js/precios.js')).href), pb = require('../compartido/precios');
     let iguales = true; for (let i = 0; i < 500; i++) { const a = Math.floor(Math.random() * 5e6), g = Math.round(Math.random() * 100000) / 100, v = Math.round(Math.random() * 10000) / 100, pv = 1 + Math.floor(Math.random() * 5e7);
       if (pf.calcularPrecioVenta(a, g, v) !== pb.calcularPrecioVenta(a, g, v) || pf.precioSugerido(a, g, v) !== pb.precioSugerido(a, g, v) || pf.gananciaDesdePrecio(pv, a, v) !== pb.gananciaDesdePrecio(pv, a, v)) iguales = false; }
@@ -258,14 +275,14 @@ async function comoApp(c, db, sql) {
     const catsE = await C_(E.jar, 'GET', '');
     const catPub = await pedir(null, '/api/catalogo/categorias');
     check('el catálogo público lista las categorías activas, incluida Canastas aunque aún no tenga productos', catPub.status === 200 && catPub.json.some(c => c.nombre === 'Canastas' && c.productos === 0 && c.imagen_url) && !catPub.json.some(c => 'id' in c));
-    check('quien ve el inventario lista las categorías, incluida Canastas aunque no tenga productos', catsE.status === 200 && catsE.json.some(c => c.nombre === 'Canastas' && c.productos === 0 && c.caracteristicas.length === 3));
+    check('quien ve el inventario lista las categorías, incluida Canastas aunque no tenga productos', catsE.status === 200 && catsE.json.some(c => c.nombre === 'Canastas' && c.productos === 0 && c.caracteristicas.length === 6));
     check('empleado y proveedor NO crean categorías (403)', (await C_(E.jar, 'POST', '', { nombre: 'Prueba X' })).status === 403 && (await C_(P.jar, 'GET', '')).status === 403);
     const nc = await C_(G2.jar, 'POST', '', { nombre: 'Prueba Semillas', descripcion: 'Sobres de semillas' });
-    check('el gerente crea una categoría -> 201 y queda en la auditoría', nc.status === 201 && nc.json.activo && (await ngDb.query("SELECT 1 FROM auditoria WHERE accion = 'categoria_creada' AND entidad_id = $1", [nc.json.id])).rowCount === 1);
+    check('el gerente crea una categoría -> 201 y queda en la auditoría', nc.status === 201 && nc.json.activo && (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'categoria_creada' AND "AudEntId" = $1`, [nc.json.id])).rowCount === 1);
     check('no se repite el nombre de una categoría (409, sin importar mayúsculas)', (await C_(G2.jar, 'POST', '', { nombre: 'PRUEBA semillas' })).status === 409);
     check('característica de lista con una sola opción -> 400; tipo inválido -> 400', (await C_(G2.jar, 'POST', `/${nc.json.id}/caracteristicas`, { nombre: 'Prueba Color', tipo: 'opciones', opciones: ['Rojo'] })).status === 400
       && (await C_(G2.jar, 'POST', `/${nc.json.id}/caracteristicas`, { nombre: 'Prueba Raro', tipo: 'fecha' })).status === 400);
-    const catProd = (await ngDb.query('SELECT categoria_id FROM producto WHERE id = $1', [pid])).rows[0].categoria_id;
+    const catProd = (await ngDb.query('SELECT "ProCatId" FROM "Producto" WHERE "ProId" = $1', [pid])).rows[0].categoria_id;
     const ka = await C_(G2.jar, 'POST', `/${catProd}/caracteristicas`, { nombre: 'Prueba Altura', tipo: 'numero', unidad: 'cm' });
     const kb = await C_(G2.jar, 'POST', `/${catProd}/caracteristicas`, { nombre: 'Prueba Luz', tipo: 'opciones', opciones: ['Sol', 'Sombra'], publico: false });
     const kAlt = ka.json?.caracteristicas.find(k => k.nombre === 'Prueba Altura'), kLuz = kb.json?.caracteristicas.find(k => k.nombre === 'Prueba Luz');
@@ -277,7 +294,7 @@ async function comoApp(c, db, sql) {
     const gc = await conCar({ caracteristicas: { [kAlt.id]: 45.5, [kLuz.id]: 'Sombra' } });
     const leidas = (await P_(E.jar, 'GET', `/${pid}/caracteristicas`)).json;
     check('guardar el producto con sus características -> 200; se leen con su valor', gc.status === 200 && leidas.find(k => k.id === kAlt.id)?.valor === '45.5' && leidas.find(k => k.id === kLuz.id)?.valor === 'Sombra', JSON.stringify(leidas));
-    check('la auditoría del producto registra las características [antes, después]', (await ngDb.query("SELECT detalle FROM auditoria WHERE accion = 'producto_modificado' AND entidad_id = $1 ORDER BY id DESC LIMIT 1", [pid])).rows[0]?.detalle.includes('"Prueba Altura":[null,"45.5"]'));
+    check('la auditoría del producto registra las características [antes, después]', (await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'producto_modificado' AND "AudEntId" = $1 ORDER BY "AudId" DESC LIMIT 1`, [pid])).rows[0]?.detalle.includes('"Prueba Altura":[null,"45.5"]'));
     check('no se cambia el tipo de una característica con valores (409) ni se quita una opción en uso (409)',
       (await C_(G2.jar, 'PUT', `/caracteristicas/${kAlt.id}`, { tipo: 'texto' })).status === 409 && (await C_(G2.jar, 'PUT', `/caracteristicas/${kLuz.id}`, { opciones: ['Sol', 'Media sombra'] })).status === 409);
     await P_(G2.jar, 'PATCH', `/${pid}/activo`, { activo: true });
@@ -290,11 +307,86 @@ async function comoApp(c, db, sql) {
     check('desactivar una categoría vacía -> 200; ya no sale en la lista normal', (await C_(G2.jar, 'PUT', `/${nc.json.id}`, { activo: false })).json?.activo === false
       && !(await C_(G2.jar, 'GET', '')).json.some(c => c.id === nc.json.id) && (await C_(G2.jar, 'GET', '?todas=1')).json.some(c => c.id === nc.json.id));
     check('no se crea un producto en una categoría inactiva (400)', (await P_(G2.jar, 'POST', '', { ...prodBase, nombre: 'Prueba Inactiva', categoria_id: nc.json.id })).status === 400 && !!catCanastas);
+    console.log('\n── Código del navegador ──');
+    // Revisa la sintaxis de cada archivo de public/js COMO MÓDULO (así lo carga el navegador). node --check a secas no lo detecta.
+    const os = require('os'), { spawnSync } = require('child_process');
+    const tmpMod = fs.mkdtempSync(path.join(os.tmpdir(), 'srm-mod-')), conError = [];
+    const archivosJs = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? archivosJs(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []);
+    for (const a of archivosJs(path.join(RAIZ, 'public', 'js'))) {
+      const copia = path.join(tmpMod, path.basename(a, '.js') + '.mjs');
+      fs.copyFileSync(a, copia);
+      const r = spawnSync(process.execPath, ['--check', copia], { encoding: 'utf8' });
+      if (r.status !== 0) conError.push(`${path.relative(RAIZ, a)}: ${(r.stderr.split('\n').find(l => /Error/.test(l)) || '').trim()}`);
+    }
+    fs.rmSync(tmpMod, { recursive: true, force: true });
+    check('todos los archivos del navegador tienen sintaxis válida como módulo', !conError.length, conError.join(' | '));
+    const scriptsMal = archivosJs(path.join(RAIZ, 'scripts')).map(s => [s, spawnSync(process.execPath, ['--check', s], { encoding: 'utf8' })]).filter(([, r]) => r.status !== 0).map(([s]) => path.relative(RAIZ, s));
+    check('todos los scripts de mantenimiento tienen sintaxis válida', !scriptsMal.length, scriptsMal.join(' | '));
+    // Las revisiones de arriba bloquean el proceso varios segundos: el servidor alcanza a cerrar las conexiones inactivas.
+    // Una pausa corta deja que se registren como cerradas, para no reutilizar una ya cortada (ECONNRESET en equipos lentos).
+    await sleep(200);
     console.log('\n── Fuerza bruta (límite guardado en la base de datos) ──');
     await pedir(A.jar, '/api/admin/usuarios', { method: 'POST', body: { email: emailBloqueo, rol: 'proveedor', nombre: 'Bloqueo', apellidos: 'Prueba' } });
     const codigos = []; for (let i = 0; i < 6; i++) codigos.push((await entrar(emailBloqueo, 'mala-clave')).status);
     check('el 6.º intento fallido queda bloqueado (429)', codigos.join() === '401,401,401,401,401,429', codigos.join());
-    check('el bloqueo queda registrado en la base de datos', (await idDb.query("SELECT 1 FROM evento_seguridad WHERE tipo = 'bloqueo' AND lower(email_intentado) = $1", [emailBloqueo])).rowCount >= 1);
+    check('el bloqueo queda registrado en la base de datos', (await idDb.query(`SELECT 1 FROM "BitacoraSeguridad" WHERE "BitSegTip" = 'bloqueo' AND lower("BitSegEmaInt") = $1`, [emailBloqueo])).rowCount >= 1);
+    {   // 5A.6: desbloqueo por el administrador (sin esperar los 15 minutos y sin borrar el historial)
+      const cuentaB = async () => (await pedir(A.jar, '/api/admin/usuarios')).json.find(u => u.email === emailBloqueo);
+      const ub = await cuentaB(), hasta = ub && new Date(ub.bloqueadaHasta).getTime();
+      check('la lista de usuarios muestra la cuenta bloqueada y hasta cuándo (~15 min)', hasta > Date.now() + 14 * 60e3 && hasta <= Date.now() + 15 * 60e3 + 5e3, ub?.bloqueadaHasta);
+      check('las cuentas sin fallos no aparecen bloqueadas', (await pedir(A.jar, '/api/admin/usuarios')).json.filter(u => u.bloqueadaHasta).length === 1);
+      check('el gerente NO desbloquea (403)', (await pedir(G2.jar, `/api/admin/usuarios/${ub.id}/desbloquear`, { method: 'POST' })).status === 403);
+      const fallosAntes = (await idDb.query(`SELECT count(*)::int n FROM "BitacoraSeguridad" WHERE "BitSegTip" = 'login_fallido' AND lower("BitSegEmaInt") = $1`, [emailBloqueo])).rows[0].n;
+      const des = await pedir(A.jar, `/api/admin/usuarios/${ub.id}/desbloquear`, { method: 'POST' });
+      check('el administrador desbloquea -> 200 y la cuenta ya no figura bloqueada', des.status === 200 && !(await cuentaB()).bloqueadaHasta, JSON.stringify(des.json));
+      check('desbloquear una cuenta que no está bloqueada -> 409', (await pedir(A.jar, `/api/admin/usuarios/${ub.id}/desbloquear`, { method: 'POST' })).status === 409);
+      check('...después del desbloqueo vuelve a poder intentar (401, no 429)', (await entrar(emailBloqueo, 'mala-clave')).status === 401);
+      check('el desbloqueo no borra los fallos y queda en la bitácora con quién lo hizo',
+        (await idDb.query(`SELECT count(*)::int n FROM "BitacoraSeguridad" WHERE "BitSegTip" = 'login_fallido' AND lower("BitSegEmaInt") = $1`, [emailBloqueo])).rows[0].n === fallosAntes + 1
+        && (await idDb.query(`SELECT 1 FROM "BitacoraSeguridad" WHERE "BitSegTip" = 'desbloqueo' AND lower("BitSegEmaInt") = $1 AND "BitSegActCueId" IS NOT NULL`, [emailBloqueo])).rowCount === 1);
+      check('...y en la auditoría del negocio', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'cuenta_desbloqueada' AND "AudDet" = $1`, [emailBloqueo])).rowCount === 1);
+      for (let i = 0; i < 4; i++) await entrar(emailBloqueo, 'mala-clave');
+      check('tras el desbloqueo, 5 fallos nuevos lo bloquean otra vez', (await entrar(emailBloqueo, 'mala-clave')).status === 429);
+      check('desbloquear un id inválido -> 400 / inexistente -> 404',
+        (await pedir(A.jar, '/api/admin/usuarios/no-es-id/desbloquear', { method: 'POST' })).status === 400
+        && (await pedir(A.jar, '/api/admin/usuarios/00000000-0000-4000-8000-000000000000/desbloquear', { method: 'POST' })).status === 404);
+    }
+    {   // 5A.6: correo de avisos desde Parámetros (en pruebas nunca está configurado: no se envía nada real)
+      const c = await pedir(A.jar, '/api/admin/correo');
+      check('el administrador ve el estado del correo, nunca la clave', c.status === 200 && c.json.configurado === false && !('clave' in c.json) && !JSON.stringify(c.json).includes('SMTP_CLAVE'), JSON.stringify(c.json));
+      check('el gerente NO ve ni prueba el correo (403)', (await pedir(G2.jar, '/api/admin/correo')).status === 403 && (await pedir(G2.jar, '/api/admin/correo/prueba', { method: 'POST', body: {} })).status === 403);
+      check('prueba con destino inválido -> 400', (await pedir(A.jar, '/api/admin/correo/prueba', { method: 'POST', body: { para: 'no-es-correo' } })).status === 400);
+      const p = await pedir(A.jar, '/api/admin/correo/prueba', { method: 'POST', body: {} });
+      check('prueba sin configurar: explica qué falta en el .env', p.status === 200 && p.json.estado === 'no_configurado' && /SMTP_HOST/.test(p.json.mensaje) && p.json.para === 'admin@vivero.com', JSON.stringify(p.json));
+      check('una segunda prueba enseguida -> 429 (evita envíos repetidos)', (await pedir(A.jar, '/api/admin/correo/prueba', { method: 'POST', body: {} })).status === 429);
+      check('la prueba queda en la bitácora de seguridad', (await idDb.query(`SELECT 1 FROM "BitacoraSeguridad" WHERE "BitSegTip" = 'correo_prueba' AND "BitSegDet" = 'no_configurado'`)).rowCount >= 1);
+      {   // 5A.6: diseño de los correos (HTML con logo + texto plano), sin enviar nada
+        const modCorreo = require('../compartido/correo'), original = modCorreo.enviarCorreo, enviados = [];
+        modCorreo.enviarCorreo = async m => { enviados.push(m); return { estado: 'enviado' }; };
+        delete require.cache[require.resolve('../identidad/lib/avisos')];
+        const av = require('../identidad/lib/avisos');
+        try {
+          await av.claveTemporal('a<b>@x.co', 'Clave"<i>', true); await av.claveCambiada('persona@x.co'); await av.prueba('persona@x.co');
+        } finally { modCorreo.enviarCorreo = original; delete require.cache[require.resolve('../identidad/lib/avisos')]; }
+        check('los 3 avisos salen en HTML y en texto plano, con el logo dentro del correo', enviados.length === 3
+          && enviados.every(m => m.html.includes('cid:logo@vivero') && m.enLinea?.[0]?.contenido?.length > 1000 && m.texto.length > 100));
+        check('todos dicen que es automático y que no se responda (en HTML y en texto)', enviados.every(m => /no lo respondas/.test(m.html) && /no lo respondas/.test(m.texto)));
+        check('los avisos no nombran un tipo de negocio fijo («del vivero»): solo «el administrador»',
+          enviados.every(m => !/del vivero|el vivero/i.test(m.texto + m.html)) && !/el vivero/i.test(fs.readFileSync(path.join(RAIZ, 'public/js/pages/usuarios.js'), 'utf8')));
+        check('el enlace «Si el botón no funciona» solo va en los correos que tienen botón',
+          enviados[0].html.includes('Si el botón no funciona') && !enviados[2].html.includes('Si el botón no funciona'));
+        check('los datos variables se escapan en el HTML (sin etiquetas inyectadas)', !enviados[0].html.includes('<b>@x.co') && !enviados[0].html.includes('<i>') && enviados[0].html.includes('Clave&quot;&lt;i&gt;'));
+        const mime = modCorreo.armarMensaje({ remitente: 'V <v@x.co>', deCorreo: 'v@x.co', para: 'a@x.co', asunto: 'Prueba ñ', texto: enviados[1].texto, html: enviados[1].html, enLinea: enviados[1].enLinea });
+        check('el mensaje MIME: related > alternative (texto + HTML) + logo, marcado como automático',
+          /multipart\/related[\s\S]*multipart\/alternative[\s\S]*text\/plain[\s\S]*text\/html[\s\S]*image\/png/.test(mime) && /Content-ID: <logo@vivero>/.test(mime)
+          && /^Auto-Submitted: auto-generated$/m.test(mime) && !/^\./m.test(mime) && mime.split('\r\n').every(l => l.length <= 998));
+      }
+      const { explicar } = require('../compartido/correo');
+      check('los errores del servidor de correo se explican en palabras sencillas',
+        /contraseña de aplicación/.test(explicar({ estado: 'fallo', detalle: 'SMTP respondió 535-5.7.8 Username and Password not accepted' }))
+        && /smtp\.gmail\.com/.test(explicar({ estado: 'fallo', detalle: 'getaddrinfo ENOTFOUND smtp.gmal.com' }))
+        && /no respondió/.test(explicar({ estado: 'fallo', detalle: 'tiempo de espera agotado' })));
+    }
     check('Origin ajeno en un POST -> 403 (anti-CSRF)', (await pedir(null, '/api/auth/login', { method: 'POST', body: { email: 'x@y.co', password: 'z' }, headers: { Origin: 'http://sitio-malo.example' } })).status === 403);
     check('Origin propio -> permitido', (await pedir(null, '/api/auth/login', { method: 'POST', body: { email: 'x@y.co', password: 'z' }, headers: { Origin: NG } })).status === 401);
 
@@ -322,8 +414,8 @@ async function comoApp(c, db, sql) {
     check('los 20 proveedores quedan con teléfono internacional', provs.length === 20 && provs.every(p => /^\+57[36][0-9]{9}$/.test(p.telefono)), provs.find(p => !/^\+57/.test(p.telefono))?.telefono);
     check('...y todos tienen WhatsApp (son celulares), igual al teléfono', provs.every(p => p.whatsapp === p.telefono));
     const insApp = sql => comoApp(cfg.negocio, cfg.negocio.database, sql);
-    check('la base rechaza un teléfono sin indicativo en un registro nuevo', !(await insApp("INSERT INTO proveedor(nombre, telefono) VALUES ('Prueba', '3101234567')")).ok);
-    check('la base rechaza un WhatsApp sin formato internacional', !(await insApp("INSERT INTO proveedor(nombre, whatsapp) VALUES ('Prueba', '3101234567')")).ok);
+    check('la base rechaza un teléfono sin indicativo en un registro nuevo', !(await insApp(`INSERT INTO "Proveedor"("PrvNom", "PrvTel") VALUES ('Prueba', '3101234567')`)).ok);
+    check('la base rechaza un WhatsApp sin formato internacional', !(await insApp(`INSERT INTO "Proveedor"("PrvNom", "PrvWha") VALUES ('Prueba', '3101234567')`)).ok);
     const ui = await import(pathToFileURL(path.join(RAIZ, 'public/js/ui.js')).href);
     check('el enlace de WhatsApp usa solo dígitos (wa.me no admite el "+")', ui.urlWhatsapp('+573101234567', 'Hola mundo') === 'https://wa.me/573101234567?text=Hola%20mundo');
     check('el teléfono se muestra legible (+57 310 123 4567)', ui.fmtTel('+573101234567') === '+57 310 123 4567' && ui.fmtTel('+15551234567') === '+15551234567');
@@ -354,13 +446,14 @@ async function comoApp(c, db, sql) {
     check('quien administra usuarios sí la ve (200)', (await bajar(A.jar, up.json.fotoUrl)).status === 200);
     check('sin sesión no se descarga (401)', (await bajar(null, up.json.fotoUrl)).status === 401);
     check('un id que no es UUID -> 404 (no hay rutas por nombre de archivo)', (await bajar(G2.jar, '/api/archivos/..%2F..%2F.env')).status === 404);
-    const reg = (await ngDb.query('SELECT * FROM archivo WHERE id = $1', [up.json.fotoUrl.split('/').pop()])).rows[0];
-    const enDisco = path.join(RAIZ, ALMACEN, reg.ruta);
+    const reg = (await ngDb.query('SELECT * FROM "Archivo" WHERE "ArcId" = $1', [up.json.fotoUrl.split('/').pop()])).rows[0];
+    const enDisco = path.join(ALMACEN, reg.ruta);
     check('queda registrada con huella SHA-256, en la carpeta del usuario y con nombre ordenado', reg.sha256.length === 64 && new RegExp(`^usuarios/miguel-angel-ray-soto_${gId.replace(/-/g, '').slice(0, 8)}/foto_`).test(reg.ruta) && /foto_\d{8}-\d{6}_[0-9a-f]{8}\.png$/.test(reg.ruta), reg.ruta);
     check('el archivo existe en disco y su huella coincide con la registrada', fs.existsSync(enDisco) && crypto.createHash('sha256').update(fs.readFileSync(enDisco)).digest('hex') === reg.sha256);
     const up2 = await pedir(G2.jar, '/api/me/foto', { method: 'PUT', raw: PNG, tipo: 'image/png' });
     check('subir otra foto reemplaza a la anterior (la vieja deja de servirse)', up2.status === 200 && up2.json.fotoUrl !== up.json.fotoUrl && (await bajar(G2.jar, up.json.fotoUrl)).status === 404 && (await bajar(G2.jar, up2.json.fotoUrl)).status === 200);
-    check('...pero la foto anterior NO se borra: queda marcada como eliminada (evidencia)', (await ngDb.query('SELECT eliminado_en FROM archivo WHERE id = $1', [reg.id])).rows[0].eliminado_en !== null && fs.existsSync(enDisco));
+    const regViejo = (await ngDb.query('SELECT "ArcEliEn", "ArcBorEn" FROM "Archivo" WHERE "ArcId" = $1', [reg.id])).rows[0];
+    check('...y la foto anterior se BORRA del disco (no quedan copias); su registro queda como historial', !!regViejo.eliminado_en && !!regViejo.borrado_en && !fs.existsSync(enDisco));
     check('foto con bytes que no son imagen -> 400', (await pedir(G2.jar, '/api/me/foto', { method: 'PUT', raw: Buffer.from('<html><script>alert(1)</script></html>'), tipo: 'image/png' })).status === 400);
     check('PNG declarado como JPEG -> 400 (no se confía en lo que diga el navegador)', (await pedir(G2.jar, '/api/me/foto', { method: 'PUT', raw: PNG, tipo: 'image/jpeg' })).status === 400);
     check('SVG (puede llevar código) -> 415', (await pedir(G2.jar, '/api/me/foto', { method: 'PUT', raw: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), tipo: 'image/svg+xml' })).status === 415);
@@ -397,20 +490,20 @@ async function comoApp(c, db, sql) {
     check('miniatura de más de 400 px -> 400', (await subir(G2.jar, riff(vp8x(0, 500, 500), VP8L), WEBP)).status === 400);
     check('miniatura de más de 80 KB -> 413', (await subir(G2.jar, Buffer.alloc(81 * 1024), WEBP)).status === 413);
     check('envío de más de 480 KB -> 413', (await subir(G2.jar, WEBP, Buffer.alloc(500 * 1024))).status === 413);
-    check('ningún intento fallido dejó registros', (await ngDb.query('SELECT count(*)::int n FROM producto_foto WHERE producto_id = $1', [pid])).rows[0].n === 0);
+    check('ningún intento fallido dejó registros', (await ngDb.query('SELECT count(*)::int n FROM "ProductoFoto" WHERE "ProFotProId" = $1', [pid])).rows[0].n === 0);
 
     const s1 = await subir(G2.jar, CON_GPS, CON_GPS);
     check('subir una foto válida -> 201; la primera queda como principal', s1.status === 201 && s1.json.length === 1 && s1.json[0].principal === true && s1.json[0].ancho === 1, JSON.stringify(s1.json));
     const fA = s1.json[0], idsF1 = { grande: fA.grandeUrl.split('/').pop(), mini: fA.miniUrl.split('/').pop() };
-    const regs = (await ngDb.query('SELECT * FROM archivo WHERE id IN ($1, $2)', [idsF1.grande, idsF1.mini])).rows;
-    const catSlug = almacen.slug((await ngDb.query('SELECT c.nombre FROM producto p JOIN categoria c ON c.id = p.categoria_id WHERE p.id = $1', [pid])).rows[0].nombre);
+    const regs = (await ngDb.query('SELECT * FROM "Archivo" WHERE "ArcId" IN ($1, $2)', [idsF1.grande, idsF1.mini])).rows;
+    const catSlug = almacen.slug((await ngDb.query('SELECT c."CatNom" FROM "Producto" p JOIN "Categoria" c ON c."CatId" = p."ProCatId" WHERE p."ProId" = $1', [pid])).rows[0].nombre);
     const reGrande = new RegExp(`^imagenes/${catSlug}/${pid}/producto_\\d{8}-\\d{6}_[0-9a-f]{8}_grande\\.webp$`);
     const rg = regs.find(a => a.id === idsF1.grande), rm = regs.find(a => a.id === idsF1.mini);
     check('se guarda en imagenes/{categoría}/{producto}/ con nombre ordenado; grande y miniatura comparten nombre', reGrande.test(rg.ruta) && rm.ruta === rg.ruta.replace('_grande', '_mini'), rg.ruta);
-    const enDiscoF = fs.readFileSync(almacen.rutaAbs(rg.ruta));
+    const enDiscoF = fs.readFileSync(almacen.rutaAbs(rg.ruta, ALMACEN));
     check('el archivo guardado NO lleva EXIF ni XMP (ubicación GPS, teléfono)', !enDiscoF.includes('GPS') && !enDiscoF.includes('xmpmeta') && (enDiscoF[20] & 0x0c) === 0 && enDiscoF.length < CON_GPS.length);
     check('...y sigue siendo un WebP válido, con huella SHA-256 de lo guardado', !!almacen.limpiarWebp(enDiscoF) && rg.sha256 === almacen.sha256(enDiscoF) && rg.tipo === 'foto_producto');
-    const audF = (await ngDb.query("SELECT detalle FROM auditoria WHERE accion = 'foto_producto_agregada' AND entidad_id = $1", [String(pid)])).rows;
+    const audF = (await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'foto_producto_agregada' AND "AudEntId" = $1`, [String(pid)])).rows;
     check('la auditoría registra la foto y los metadatos quitados', audF.length === 1 && JSON.stringify(JSON.parse(audF[0].detalle).metadatos_quitados) === '["EXIF","XMP"]', audF[0]?.detalle);
 
     const s2 = await subir(G2.jar, WEBP, WEBP);
@@ -426,10 +519,9 @@ async function comoApp(c, db, sql) {
     check('producto activo: la foto sale pública como WebP, con caché y cabeceras de seguridad', rp.status === 200 && rp.headers.get('content-type') === 'image/webp' && /public/.test(rp.headers.get('cache-control')) && /sandbox/.test(rp.headers.get('content-security-policy') || ''));
     const enCat = () => pedir(null, '/api/catalogo').then(r => r.json.find(p => p.id === pid));
     check('el catálogo trae la foto principal (miniatura y grande)', (await enCat())?.foto_mini === `/api/catalogo/imagenes/${idsF1.mini}` && (await enCat()).foto_grande === `/api/catalogo/imagenes/${idsF1.grande}`);
-    await ngDb.query("UPDATE producto_foto SET credito = 'Autora · CC BY 4.0 · Wikimedia Commons', credito_url = 'https://commons.wikimedia.org/wiki/File:X.jpg' WHERE id = $1", [fA.id]);
-    check('la base rechaza un enlace de crédito que no sea https', !(await comoApp(cfg.negocio, cfg.negocio.database, `INSERT INTO producto_foto(producto_id, grande_id, mini_id, ancho, alto, creado_por, credito_url) SELECT producto_id, mini_id, grande_id, 1, 1, creado_por, 'javascript:alert(1)' FROM producto_foto WHERE id = '${fA.id}'`)).ok);
     const det = await pedir(null, `/api/catalogo/${pid}`);
-    check('detalle público: la foto de referencia trae su crédito (autor, licencia y fuente)', det.json?.fotos?.[0]?.credito === 'Autora · CC BY 4.0 · Wikimedia Commons' && det.json.fotos[0].credito_url.startsWith('https://'));
+    check('detalle público: las fotos ya no traen créditos (5A.3)', det.json?.fotos?.length > 0 && det.json.fotos.every(f => !('credito' in f) && !('credito_url' in f)));
+    check('la base ya no guarda créditos de fotos', (await ngDb.query(`SELECT 1 FROM information_schema.columns WHERE table_name = 'ProductoFoto' AND column_name IN ('ProFotCre', 'ProFotCreUrl')`)).rowCount === 0);
     check('detalle público: trae descripción y galería (la principal primero)', det.status === 200 && det.json.descripcion === 'Planta de sombra' && det.json.fotos.length === 2
       && det.json.fotos[0].grande === `/api/catalogo/imagenes/${idsF1.grande}` && (await bajar(null, det.json.fotos[1].mini)).status === 200, JSON.stringify(det.json?.fotos));
     check('detalle público: NO expone costo, margen, proveedor ni unidades exactas', !['precio_base', 'pct_ganancia', 'proveedor', 'proveedor_id', 'stock', 'stock_minimo'].some(k => k in (det.json || {})));
@@ -446,23 +538,23 @@ async function comoApp(c, db, sql) {
     check('foto que no es de ese producto o id inválido -> 404', (await pedir(G2.jar, `/api/productos/1/fotos/${fB.id}/principal`, { method: 'PATCH' })).status === 404 && (await F_(G2.jar, 'PATCH', '/abc/principal')).status === 404);
     const pr = await F_(G2.jar, 'PATCH', `/${fB.id}/principal`);
     check('elegir otra principal: queda una sola y el catálogo la usa', pr.status === 200 && pr.json[0].id === fB.id && pr.json.filter(f => f.principal).length === 1 && (await enCat()).foto_mini === fB.miniUrl.replace('/api/archivos/', '/api/catalogo/imagenes/'));
-    check('la base no permite dos fotos principales aunque se salte la API', !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE producto_foto SET principal = true WHERE producto_id = ${pid}`)).ok);
-    check('la app no puede borrar fotos ni cambiar a qué archivo apuntan', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM producto_foto')).ok && !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE producto_foto SET grande_id = mini_id WHERE producto_id = ${pid}`)).ok);
+    check('la base no permite dos fotos principales aunque se salte la API', !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE "ProductoFoto" SET "ProFotPri" = true WHERE "ProFotProId" = ${pid}`)).ok);
+    check('la app no puede borrar fotos ni cambiar a qué archivo apuntan', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "ProductoFoto"')).ok && !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE "ProductoFoto" SET "ProFotGraId" = "ProFotMinId" WHERE "ProFotProId" = ${pid}`)).ok);
 
     for (let i = 0; i < 4; i++) await subir(G2.jar, WEBP, WEBP);
-    const carpeta = path.dirname(almacen.rutaAbs(rg.ruta)), nArchivos = fs.readdirSync(carpeta).length;
+    const carpeta = path.dirname(almacen.rutaAbs(rg.ruta, ALMACEN)), nArchivos = fs.readdirSync(carpeta).length;
     const septima = await subir(G2.jar, WEBP, WEBP);
     check('máximo 6 fotos por producto: la séptima -> 409 sin dejar archivos sueltos', septima.status === 409 && (await F_(G2.jar, 'GET')).json.length === 6 && fs.readdirSync(carpeta).length === nArchivos, `${septima.status} ${nArchivos}`);
     const q = await F_(G2.jar, 'DELETE', `/${fB.id}`);
     check('quitar la principal: la más antigua de las que quedan pasa a ser la principal', q.status === 200 && q.json.length === 5 && q.json[0].id === fA.id && q.json[0].principal);
     check('la foto quitada deja de servirse (pública e interna)...', (await pub(fB.miniUrl.split('/').pop())).status === 404 && (await bajar(G2.jar, fB.grandeUrl)).status === 404);
-    const marcados = (await ngDb.query('SELECT a.ruta, a.eliminado_en FROM archivo a JOIN producto_foto f ON a.id IN (f.grande_id, f.mini_id) WHERE f.id = $1', [fB.id])).rows;
-    check('...pero NO se borra: queda marcada como eliminada y sigue en disco (evidencia)', marcados.length === 2 && marcados.every(a => a.eliminado_en && fs.existsSync(almacen.rutaAbs(a.ruta))));
+    const marcados = (await ngDb.query('SELECT a."ArcRut", a."ArcEliEn", a."ArcBorEn" FROM "Archivo" a JOIN "ProductoFoto" f ON a."ArcId" IN (f."ProFotGraId", f."ProFotMinId") WHERE f."ProFotId" = $1', [fB.id])).rows;
+    check('...sus dos archivos se BORRAN del disco y el registro queda como historial', marcados.length === 2 && marcados.every(a => a.eliminado_en && a.borrado_en && !fs.existsSync(almacen.rutaAbs(a.ruta, ALMACEN))));
     check('quitar una foto ya quitada -> 404', (await F_(G2.jar, 'DELETE', `/${fB.id}`)).status === 404);
     const reem = await pedir(G2.jar, `${urlFotos}?reemplazar=1`, { method: 'POST', raw: Buffer.concat([WEBP, WEBP]), tipo: 'image/webp', headers: { 'X-Mini-Bytes': String(WEBP.length) } });
-    const viejaA = (await ngDb.query('SELECT eliminado_en FROM producto_foto WHERE id = $1', [fA.id])).rows[0];
-    check('cambiar la foto principal: la nueva queda principal y la anterior se quita (guardada como evidencia)',
-      reem.status === 201 && reem.json.length === 5 && reem.json[0].principal && reem.json[0].id !== fA.id && !reem.json.some(f => f.id === fA.id) && !!viejaA.eliminado_en, `${reem.status} ${reem.json?.length}`);
+    const viejaA = (await ngDb.query('SELECT f."ProFotEliEn", a."ArcBorEn", a."ArcRut" FROM "ProductoFoto" f JOIN "Archivo" a ON a."ArcId" = f."ProFotGraId" WHERE f."ProFotId" = $1', [fA.id])).rows[0];
+    check('cambiar la foto principal: la nueva queda principal y la anterior se quita y se borra del disco',
+      reem.status === 201 && reem.json.length === 5 && reem.json[0].principal && reem.json[0].id !== fA.id && !reem.json.some(f => f.id === fA.id) && !!viejaA.eliminado_en && !!viejaA.borrado_en && !fs.existsSync(almacen.rutaAbs(viejaA.ruta, ALMACEN)), `${reem.status} ${reem.json?.length}`);
     // Sesión bien firmada pero de una cuenta que ya no existe (pasa tras npm run db:reset con el navegador abierto)
     const huerfano = await new jose.SignJWT({ ...carga }).setProtectedHeader({ alg: 'EdDSA' }).setSubject(crypto.randomUUID())
       .setIssuer('srm-identidad').setAudience('srm-vivero').setExpirationTime('5m').sign(privReal);
@@ -486,7 +578,7 @@ async function comoApp(c, db, sql) {
     const sd = await subirDoc(E.jar, idE, PDF, 'application/pdf');
     const doc1 = sd.json?.[0];
     check('el empleado sube su hoja de vida (PDF) -> 201', sd.status === 201 && doc1?.titulo === 'Hoja de vida' && doc1.tipoTexto === 'Hoja de vida' && doc1.mime === 'application/pdf');
-    const regDoc = (await ngDb.query('SELECT a.ruta, a.sha256 FROM archivo a WHERE a.id = $1', [doc1.archivo_id])).rows[0];
+    const regDoc = (await ngDb.query('SELECT a."ArcRut", a."ArcSha" FROM "Archivo" a WHERE a."ArcId" = $1', [doc1.archivo_id])).rows[0];
     check('se guarda en la carpeta privada del usuario (nombre legible + id), con huella SHA-256', regDoc.ruta.startsWith(`usuarios/juan-vargas_${idE.replace(/-/g, '').slice(0, 8)}/documentos/hoja_vida_`) && regDoc.sha256 === crypto.createHash('sha256').update(PDF).digest('hex'), regDoc.ruta);
     const bajadaPdf = await bajar(E.jar, doc1.url);
     check('el dueño descarga su PDF: se DESCARGA (attachment), con nosniff y sandbox', bajadaPdf.status === 200 && /^attachment; filename="Hoja de vida\.pdf"$/.test(bajadaPdf.headers.get('content-disposition') || '')
@@ -495,18 +587,133 @@ async function comoApp(c, db, sql) {
     check('el administrador ve la lista de documentos del empleado', (await pedir(A.jar, `/api/documentos/usuario/${idE}`)).json?.length === 1);
     const sdA = await subirDoc(A.jar, idE, PNG, 'image/png', 'tipo=identidad&titulo=C%C3%A9dula');
     check('el administrador sube un documento a un empleado (imagen) y queda marcado', sdA.status === 201 && sdA.json.find(d => d.tipo === 'identidad')?.subido_por_admin === true);
-    check('la auditoría registra la subida', (await ngDb.query("SELECT count(*)::int n FROM auditoria WHERE accion = 'documento_subido' AND detalle LIKE $1", [`%${idE}%`])).rows[0].n === 2);
+    check('la auditoría registra la subida', (await ngDb.query(`SELECT count(*)::int n FROM "Auditoria" WHERE "AudAcc" = 'documento_subido' AND "AudDet" LIKE $1`, [`%${idE}%`])).rows[0].n === 2);
     check('el gerente NO quita documentos de otro (403)', (await pedir(G2.jar, `/api/documentos/${doc1.id}`, { method: 'DELETE' })).status === 403);
     const qd = await pedir(E.jar, `/api/documentos/${doc1.id}`, { method: 'DELETE' });
-    check('quitar: deja de listarse y de descargarse, pero el archivo sigue en disco (evidencia)', qd.status === 200 && !qd.json.some(d => d.id === doc1.id)
-      && (await bajar(E.jar, doc1.url)).status === 404 && fs.existsSync(path.join(RAIZ, ALMACEN, regDoc.ruta)));
+    check('quitar: deja de listarse y de descargarse, y el archivo se BORRA del disco', qd.status === 200 && !qd.json.some(d => d.id === doc1.id)
+      && (await bajar(E.jar, doc1.url)).status === 404 && !fs.existsSync(path.join(ALMACEN, regDoc.ruta)));
+    check('...el registro queda como historial (quién lo subió, su huella y cuándo se borró)', !!(await ngDb.query('SELECT "ArcBorEn" FROM "Archivo" WHERE "ArcId" = $1 AND "ArcSha" IS NOT NULL', [doc1.archivo_id])).rows[0]?.borrado_en);
     const cspApp = (await fetch(NG + '/app.html')).headers.get('content-security-policy') || '';
     check('la vista previa (blob:) se permite solo para imágenes y el visor de PDF; los scripts siguen siendo solo propios', /img-src 'self' data: blob:/.test(cspApp) && /frame-src blob:/.test(cspApp) && /object-src 'none'/.test(cspApp) && /script-src 'self';/.test(cspApp) && !/script-src[^;]*blob:/.test(cspApp), cspApp);
-    check('la app no puede borrar documentos de la base (solo marcarlos)', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM usuario_documento')).ok);
+    check('la app no puede borrar documentos de la base (solo marcarlos)', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "UsuarioDocumento"')).ok);
+    console.log('\n── Subida de archivos solo para el personal ──');
+    const idP = (await pedir(P.jar, '/api/me')).json.id;
+    check('el proveedor NO sube documentos (403) ni foto de perfil (403)', (await subirDoc(P.jar, idP, PDF, 'application/pdf')).status === 403
+      && (await pedir(P.jar, '/api/me/foto', { method: 'PUT', raw: PNG, tipo: 'image/png' })).status === 403);
+    check('el administrador tampoco sube documentos a la cuenta de un proveedor (403)', (await subirDoc(A.jar, idP, PDF, 'application/pdf')).status === 403);
+
+    console.log('\n── Repositorios de archivos ──');
+    const R_ = (jar, metodo, ruta = '', body) => pedir(jar, `/api/repositorios${ruta}`, { method: metodo, body });
+    const repLista = await R_(A.jar, 'GET');
+    const repDoc = repLista.json?.repositorios.find(r => r.codigo === 'DOC_USUARIO');
+    check('el administrador ve la grilla de repositorios (secuencia, código, carpeta, máximo, tipos)', repLista.status === 200 && repLista.json.repositorios.length === 3 && repDoc.carpeta === 'usuarios' && repDoc.tipos.includes('pdf'));
+    check('el gerente y el empleado NO administran repositorios (403)', (await R_(G2.jar, 'PUT', '/DOC_USUARIO', { nombre: 'X' })).status === 403 && (await R_(E.jar, 'GET')).status === 403);
+    check('tipos «xls» o «doc» se rechazan (pueden traer macros)', /macros/.test((await R_(A.jar, 'PUT', '/DOC_USUARIO', { tipos: 'pdf, xls' })).json?.error || ''));
+    check('un tipo que el sistema no sabe verificar se rechaza', (await R_(A.jar, 'PUT', '/DOC_USUARIO', { tipos: 'pdf, mp3' })).status === 400);
+    check('un tipo que no aplica al repositorio se rechaza (fotos de producto solo WebP)', (await R_(A.jar, 'PUT', '/FOTO_PRODUCTO', { tipos: 'webp, pdf' })).status === 400);
+    const conOffice = await R_(A.jar, 'PUT', '/DOC_USUARIO', { tipos: 'pdf, jpg, png, webp, docx, xlsx' });
+    check('los tipos se escriben separados por coma (pdf, jpg, docx, xlsx…)', conOffice.status === 200 && conOffice.json.tipos.join() === 'pdf,jpg,png,webp,docx,xlsx', JSON.stringify(conOffice.json?.tipos));
+    const MIME_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    const zipCon = txt => Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from(txt.padEnd(200, ' '), 'latin1')]);
+    check('se sube un Word (docx) sin macros', (await subirDoc(E.jar, idE, zipCon('[Content_Types].xml word/document.xml'), MIME_DOCX, 'tipo=certificado_laboral&titulo=Certificado')).status === 201);
+    check('un Excel con macros (vbaProject.bin) se rechaza', (await subirDoc(E.jar, idE, zipCon('[Content_Types].xml xl/workbook.xml xl/vbaProject.bin'), MIME_XLSX, 'tipo=otro&titulo=Planilla')).status === 400);
+    check('un archivo que dice ser Excel pero no lo es se rechaza', (await subirDoc(E.jar, idE, PDF, MIME_XLSX, 'tipo=otro&titulo=Planilla')).status === 400);
+    check('quitar un tipo del repositorio lo deja de aceptar (415)', (await R_(A.jar, 'PUT', '/DOC_USUARIO', { tipos: 'pdf' })).status === 200
+      && (await subirDoc(E.jar, idE, PNG, 'image/png', 'tipo=otro&titulo=Foto')).status === 415);
+    check('el tamaño máximo del repositorio se aplica (413)', (await R_(A.jar, 'PUT', '/DOC_USUARIO', { max_kb: 10 })).status === 200
+      && (await subirDoc(E.jar, idE, Buffer.concat([PDF, Buffer.alloc(20 * 1024)]), 'application/pdf')).status === 413);
+    await R_(A.jar, 'PUT', '/DOC_USUARIO', { max_kb: 5120, tipos: 'pdf, jpg, png, webp' });
+    check('ubicación relativa o dentro del programa -> 400', (await R_(A.jar, 'PUT', '/DOC_USUARIO', { ubicacion: 'archivos' })).status === 400
+      && (await R_(A.jar, 'PUT', '/DOC_USUARIO', { ubicacion: path.join(RAIZ, 'src') })).status === 400);
+    check('carpeta con caracteres no permitidos -> 400', (await R_(A.jar, 'PUT', '/DOC_USUARIO', { carpeta: '../fuera' })).status === 400);
+    // Mover el repositorio a otra ubicación y carpeta: los archivos viajan y se siguen descargando
+    const docsAntes = (await pedir(A.jar, `/api/documentos/usuario/${idE}`)).json;
+    const otraUbic = fs.mkdtempSync(path.join(require('os').tmpdir(), 'srm-repo-'));
+    // el separador se escribe al revés a propósito: el servidor lo adapta a su sistema operativo
+    const alReves = process.platform === 'win32' ? otraUbic.replace(/\\/g, '/') : otraUbic;
+    const mov = await R_(A.jar, 'PUT', '/DOC_USUARIO', { ubicacion: alReves, carpeta: 'vivero/documentos' });
+    check('la ubicación se guarda con el separador del servidor', mov.json?.ubicacion === path.resolve(otraUbic), mov.json?.ubicacion);
+    const rutaMovida = (await ngDb.query('SELECT "ArcRut" FROM "Archivo" WHERE "ArcId" = $1', [docsAntes[0].archivo_id])).rows[0].ruta;
+    check('cambiar ubicación y carpeta mueve los archivos y actualiza sus rutas', mov.status === 200 && mov.json.trasladados === docsAntes.length && rutaMovida.startsWith('vivero/documentos/')
+      && fs.existsSync(path.join(otraUbic, rutaMovida)), `${mov.status} ${mov.json?.trasladados} ${rutaMovida}`);
+    check('...el documento se sigue descargando desde el nuevo lugar', (await bajar(E.jar, docsAntes[0].url)).status === 200);
+    check('...y los nuevos se guardan allí', (await subirDoc(E.jar, idE, PDF, 'application/pdf', 'tipo=otro&titulo=Nuevo')).status === 201
+      && (await ngDb.query(`SELECT "ArcRut" FROM "Archivo" WHERE "ArcRepCod" = 'DOC_USUARIO' ORDER BY "ArcCreEn" DESC LIMIT 1`)).rows[0].ruta.startsWith('vivero/documentos/'));
+    check('el traslado queda en la auditoría', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'repositorio_modificado' AND "AudDet" LIKE '%archivos_trasladados%'`)).rowCount >= 1);
+    // Sin un repositorio disponible NO se guarda nada (no hay almacén por defecto ni escape)
+    const cuentaArc = async () => (await ngDb.query('SELECT count(*)::int AS n FROM "Archivo"')).rows[0].n;
+    const apartada = otraUbic + '-apartada';
+    fs.renameSync(otraUbic, apartada);
+    // 1) la carpeta no existe: el sistema la crea con todas sus carpetas internas y guarda
+    const creaSola = await subirDoc(E.jar, idE, PDF, 'application/pdf', 'tipo=otro&titulo=Carpeta nueva');
+    const rutaNueva = (await ngDb.query(`SELECT "ArcRut" FROM "Archivo" WHERE "ArcRepCod" = 'DOC_USUARIO' ORDER BY "ArcCreEn" DESC LIMIT 1`)).rows[0].ruta;
+    check('si la ubicación no existe, el sistema la crea con sus carpetas internas y guarda', creaSola.status === 201 && fs.existsSync(path.join(otraUbic, rutaNueva)), `${creaSola.status} ${creaSola.json?.error}`);
+    fs.mkdirSync(path.dirname(path.join(apartada, rutaNueva)), { recursive: true });
+    fs.renameSync(path.join(otraUbic, rutaNueva), path.join(apartada, rutaNueva));
+    fs.rmSync(otraUbic, { recursive: true, force: true });
+    // 2) no se puede crear (en su lugar hay un archivo, como un disco que no responde): no se guarda nada
+    fs.writeFileSync(otraUbic, 'no soy una carpeta');
+    const arcAntes2 = await cuentaArc();
+    const sinDisco = await subirDoc(E.jar, idE, PDF, 'application/pdf', 'tipo=otro&titulo=Sin disco');
+    check('si no se puede guardar en la ubicación, la subida falla (503) y no se guarda nada', sinDisco.status === 503 && /No se pudo guardar/.test(sinDisco.json?.error || '') && await cuentaArc() === arcAntes2, `${sinDisco.status} ${sinDisco.json?.error}`);
+    check('...y la grilla lo marca como «no disponible»', (await R_(A.jar, 'GET')).json.repositorios.find(r => r.codigo === 'DOC_USUARIO').estado === 'no_disponible');
+    fs.rmSync(otraUbic, { force: true });
+    fs.renameSync(apartada, otraUbic);
+    const RUTA_OTRO_SO = process.platform === 'win32' ? '/srv/vivero/archivos' : 'D:\\ArchivosVivero';
+    const aOtroSo = await R_(A.jar, 'PUT', '/DOC_USUARIO', { ubicacion: RUTA_OTRO_SO });
+    check('con archivos, no se cambia a una ruta de otro sistema operativo (no se podrían mover) -> 409', aOtroSo.status === 409 && /servidor es/.test(aOtroSo.json?.error || ''), JSON.stringify(aOtroSo.json));
+    check('la grilla informa el sistema del servidor y su ejemplo de ruta', ['Windows', 'Linux'].includes((await R_(A.jar, 'GET')).json.servidor?.so));
+    check('la ubicación es obligatoria: vaciarla -> 400', (await R_(A.jar, 'PUT', '/DOC_USUARIO', { ubicacion: '' })).status === 400);
+    check('la raíz de un disco no se acepta como ubicación -> 400', (await R_(A.jar, 'PUT', '/DOC_USUARIO', { ubicacion: path.parse(otraUbic).root })).status === 400);
+    const vuelta = await R_(A.jar, 'PUT', '/DOC_USUARIO', { ubicacion: ALMACEN, carpeta: 'usuarios' });
+    check('volver a la ubicación anterior trae los archivos de regreso', vuelta.status === 200 && path.resolve(vuelta.json.ubicacion) === path.resolve(ALMACEN) && vuelta.json.estado === 'ok'
+      && vuelta.json.trasladados >= docsAntes.length && (await bajar(E.jar, docsAntes[0].url)).status === 200, JSON.stringify(vuelta.json));
+    fs.rmSync(otraUbic, { recursive: true, force: true });
+    // Crear repositorios nuevos (otra tarea u otra ubicación) sin tocar los existentes; el código queda fijo
+    const ubiNueva = fs.mkdtempSync(path.join(require('os').tmpdir(), 'srm-repo-nuevo-'));
+    const nuevoRep = { codigo: 'prueba_nueva', nombre: 'Repositorio de prueba', ubicacion: ubiNueva, carpeta: 'prueba', max_kb: 100, tipos: 'pdf', descripcion: 'Para una tarea futura' };
+    const creado = await R_(A.jar, 'POST', '', nuevoRep);
+    check('el administrador crea un repositorio nuevo con su código (201, en mayúsculas, ubicación lista)', creado.status === 201 && creado.json.codigo === 'PRUEBA_NUEVA' && creado.json.estado === 'ok'
+      && (await R_(A.jar, 'GET')).json.repositorios.length === 4, JSON.stringify(creado.json));
+    check('...los repositorios existentes no cambian', (await R_(A.jar, 'GET')).json.repositorios.find(r => r.codigo === 'DOC_USUARIO').carpeta === 'usuarios');
+    check('...queda en la auditoría', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'repositorio_creado' AND "AudDet" LIKE '%PRUEBA_NUEVA%'`)).rowCount === 1);
+    check('código repetido -> 409', (await R_(A.jar, 'POST', '', nuevoRep)).status === 409);
+    check('código inválido o sin ubicación -> 400', (await R_(A.jar, 'POST', '', { ...nuevoRep, codigo: '1 malo' })).status === 400
+      && (await R_(A.jar, 'POST', '', { ...nuevoRep, codigo: 'OTRO_MAS', ubicacion: '' })).status === 400);
+    check('el código no se puede cambiar después de crearlo -> 400', /código no se cambia/.test((await R_(A.jar, 'PUT', '/PRUEBA_NUEVA', { codigo: 'OTRO' })).json?.error || ''));
+    check('el gerente no crea repositorios (403)', (await R_(G2.jar, 'POST', '', { ...nuevoRep, codigo: 'DEL_GERENTE' })).status === 403);
+    // Prueba real de disponibilidad de una ubicación (puede estar en otro servidor o volumen)
+    const dirProbar = path.join(fs.mkdtempSync(path.join(require('os').tmpdir(), 'srm-probar-')), 'nueva', 'interna');
+    const prob = await R_(A.jar, 'POST', '/probar', { ubicacion: dirProbar });
+    check('probar una ubicación crea, escribe, lee y borra; el disco queda como estaba', prob.status === 200 && prob.json.ok === true && prob.json.pasos.length >= 4
+      && !fs.existsSync(path.dirname(dirProbar)), JSON.stringify(prob.json));
+    fs.rmSync(path.dirname(path.dirname(dirProbar)), { recursive: true, force: true });
+    const probOtro = await R_(A.jar, 'POST', '/probar', { ubicacion: RUTA_OTRO_SO });
+    check('probar una ruta de otro sistema operativo informa que no se puede usar aquí', probOtro.status === 200 && probOtro.json.ok === false && /servidor es/.test(probOtro.json.mensaje));
+    check('probar sin ubicación -> 400; el gerente no prueba ubicaciones (403)', (await R_(A.jar, 'POST', '/probar', {})).status === 400
+      && (await R_(G2.jar, 'POST', '/probar', { ubicacion: dirProbar })).status === 403);
+    // El sistema del servidor no limita el registro: sin archivos, se guarda una ruta de otro sistema y la grilla lo advierte
+    const otroSo = await R_(A.jar, 'PUT', '/PRUEBA_NUEVA', { ubicacion: RUTA_OTRO_SO });
+    check('sin archivos, una ruta de otro sistema operativo se guarda (con su propio separador) y queda como «otro sistema»', otroSo.status === 200 && otroSo.json.estado === 'otro_sistema'
+      && otroSo.json.ubicacion === (process.platform === 'win32' ? '/srv/vivero/archivos' : 'D:\\ArchivosVivero'), JSON.stringify(otroSo.json));
+    await ngDb.query(`UPDATE "Repositorio" SET "RepUbi" = NULL WHERE "RepCod" = 'PRUEBA_NUEVA'`);
+    check('un repositorio sin ubicación aparece como «sin ubicación»', (await R_(A.jar, 'GET')).json.repositorios.find(r => r.codigo === 'PRUEBA_NUEVA').estado === 'sin_ubicacion');
+    const avisoRep = (await pedir(A.jar, '/api/notificaciones')).json.items.find(i => i.tipo === 'repositorios');
+    check('...y el administrador recibe el aviso para revisarlo', avisoRep && /Repositorio de prueba/.test(avisoRep.detalle) && avisoRep.enlace === '#/repositorios', JSON.stringify(avisoRep));
+    check('el gerente no recibe el aviso de repositorios', !(await pedir(G2.jar, '/api/notificaciones')).json.items.some(i => i.tipo === 'repositorios'));
+    check('las descripciones no muestran la estructura interna de carpetas', (await R_(A.jar, 'GET')).json.repositorios.every(r => !/[{}/]/.test(r.descripcion || '')));
+    fs.rmSync(ubiNueva, { recursive: true, force: true });
     console.log('\n── Parámetros del sistema ──');
     check('gerente NO ve parámetros (403)', (await pedir(G2.jar, '/api/parametros')).status === 403);
     const par = await pedir(A.jar, '/api/parametros');
-    check('el administrador ve los parámetros por grupo', par.status === 200 && par.json.length === 11 && par.json.some(p => p.clave === 'empresa.nombre'));
+    check('el administrador ve los parámetros por grupo', par.status === 200 && par.json.length === 17 && par.json.some(p => p.clave === 'empresa.nombre'));
+    {   // 5A.5B: la pantalla arma las pestañas con el orden y las ayudas que da la base
+      const ords = par.json.map(p => p.orden), grupos = [...new Set(par.json.map(p => p.grupo))];
+      check('los parámetros llegan ordenados por su orden', ords.every((o, i) => i === 0 || ords[i - 1] <= o), ords.join(','));
+      check('los grupos quedan en el orden previsto', grupos.join('|') === 'Datos del vivero|Contacto|Catálogo|Redes sociales|Inventario|Pedidos|Alertas', grupos.join('|'));
+      check('cada parámetro trae su ayuda (o null) y una etiqueta corta', par.json.every(p => 'ayuda' in p && p.descripcion.length <= 45), par.json.filter(p => p.descripcion.length > 45).map(p => p.clave).join(','));
+      check('los grupos de un parámetro quedan juntos (sin saltos)', grupos.length === par.json.filter((p, i, a) => i === 0 || a[i - 1].grupo !== p.grupo).length);
+    }
     const put = (clave, valor, jar = A.jar) => pedir(jar, `/api/parametros/${clave}`, { method: 'PUT', body: { valor } });
     check('cambiar un parámetro válido -> 200', (await put('alertas.meses_proveedor_inactivo', '4')).status === 200);
     check('valor no numérico -> 400', (await put('alertas.meses_proveedor_inactivo', 'abc')).status === 400);
@@ -517,8 +724,31 @@ async function comoApp(c, db, sql) {
     check('WhatsApp sin indicativo -> 400', (await put('empresa.whatsapp', '3001234567')).status === 400);
     const wa = await put('empresa.whatsapp', '+57 300 123 4567');
     check('WhatsApp con indicativo se guarda compacto', wa.status === 200 && wa.json.valor === '+573001234567');
+    const ig = await put('redes.instagram', 'instagram.com/viveromagnolias');
+    check('red social sin https se completa y se guarda (instagram.com/… -> https://instagram.com/…)', ig.status === 200 && ig.json.valor === 'https://instagram.com/viveromagnolias', ig.json?.valor);
+    check('una red social solo acepta enlaces de su propia red (otro sitio -> 400)', (await put('redes.instagram', 'https://sitio-malo.example/vivero')).status === 400);
+    check('enlace peligroso en una red social -> 400', (await put('redes.facebook', 'javascript:alert(1)')).status === 400 && (await put('redes.facebook', 'http://facebook.com/vivero')).status === 400);
+    check('Facebook con www y TikTok válidos -> 200', (await put('redes.facebook', 'https://www.facebook.com/vivero')).status === 200 && (await put('redes.tiktok', 'https://www.tiktok.com/@vivero')).status === 200);
     const info = await pedir(null, '/api/catalogo/info');
-    check('el catálogo público muestra solo datos marcados como públicos', info.status === 200 && info.json.nombre === 'Vivero Las Magnolias' && info.json.whatsapp === '+573001234567' && !('nit' in info.json) && !('correo' in info.json), JSON.stringify(info.json));
+    check('el catálogo público trae las redes sociales (sin el prefijo)', info.json?.instagram === 'https://instagram.com/viveromagnolias' && info.json.tiktok === 'https://www.tiktok.com/@vivero');
+    for (const k of ['redes.instagram', 'redes.facebook', 'redes.tiktok']) await put(k, '');
+    check('el catálogo público muestra solo datos marcados como públicos', info.status === 200 && info.json.nombre === 'Vivero Las Magnolias' && info.json.whatsapp === '+573001234567' && !('nit' in info.json) && 'correo' in info.json, JSON.stringify(info.json));
+    check('el catálogo público incluye horario y ciudad para la sección de contacto (5A.3)', 'horario' in info.json && 'ciudad' in info.json);
+    // 5A.5: ninguna categoría escrita en el código; la presentación del catálogo es un parámetro
+    check('la presentación del catálogo es un parámetro público (5A.5)', /^Empresa familiar/.test(info.json.presentacion || ''), info.json.presentacion);
+    check('presentación: más de 300 caracteres o con < > -> 400', (await put('empresa.presentacion', 'x'.repeat(301))).status === 400 && (await put('empresa.presentacion', 'Hola <b>vivero</b>')).status === 400);
+    const pres = await put('empresa.presentacion', 'Vivero familiar. Consulta lo que tenemos disponible hoy.');
+    check('presentación válida -> 200 y el catálogo la muestra', pres.status === 200 && (await pedir(null, '/api/catalogo/info')).json.presentacion === 'Vivero familiar. Consulta lo que tenemos disponible hoy.');
+    const htmlCat = fs.readFileSync(path.join(RAIZ, 'public', 'index.html'), 'utf8') + fs.readFileSync(path.join(RAIZ, 'public', 'js', 'catalogo.js'), 'utf8');
+    const nombresCat = (await ngDb.query('SELECT "CatNom" FROM "Categoria"')).rows.map(x => x.nombre ?? x.CatNom);
+    check('el catálogo público no tiene categorías escritas en el código', nombresCat.length > 0 && !nombresCat.some(n => new RegExp(n.split('-')[0], 'i').test(htmlCat)), nombresCat.join(', '));
+    const avisoContacto = async () => (await pedir(A.jar, '/api/notificaciones')).json.items.find(i => i.tipo === 'contacto_catalogo');
+    const av1 = await avisoContacto();
+    check('con datos de contacto vacíos, el administrador recibe el aviso con lo que falta', !!av1 && /teléfono/.test(av1.detalle) && /horario/.test(av1.detalle) && /correo/.test(av1.detalle) && !/WhatsApp/.test(av1.detalle) && av1.enlace === '#/parametros', av1?.detalle);
+    for (const [k, v] of [['empresa.telefono', '607 123 4567'], ['empresa.direccion', 'Km 2 vía principal'], ['empresa.ciudad', 'Bucaramanga'], ['empresa.horario', 'Lunes a sábado, 7 a. m. a 5 p. m.'], ['empresa.correo', 'contacto@vivero.test']]) await put(k, v);
+    check('con todo el contacto lleno, el aviso desaparece', !(await avisoContacto()));
+    check('el gerente (sin permiso de parámetros) no recibe ese aviso', !(await pedir(G2.jar, '/api/notificaciones')).json.items.some(i => i.tipo === 'contacto_catalogo'));
+    for (const k of ['empresa.telefono', 'empresa.direccion', 'empresa.ciudad', 'empresa.horario', 'empresa.correo']) await put(k, '');
     await put('alertas.meses_proveedor_inactivo', '3'); await put('empresa.whatsapp', '');
 
     console.log('\n── Notificaciones ──');
@@ -554,40 +784,54 @@ async function comoApp(c, db, sql) {
       const lis = id => (jar) => H(jar, 'GET', '/api/proveedores').then(r => r.json.find(p => p.id === id));
       const provs2 = (await H(G2.jar, 'GET', '/api/proveedores')).json;
       const pA = provs2[0], pB = provs2[1];
-      const orig = (await ngDb.query('SELECT id, telefono, whatsapp, correo, ciudad, direccion FROM proveedor WHERE id = ANY($1)', [[pA.id, pB.id]])).rows;
+      const orig = (await ngDb.query('SELECT "PrvId", "PrvTel", "PrvWha", "PrvCor", "PrvCiu", "PrvDir" FROM "Proveedor" WHERE "PrvId" = ANY($1)', [[pA.id, pB.id]])).rows;
       // Crear proveedor y ver sus artículos
-      const nuevoProv = { nombre: 'Prueba Canastas Ltda', categoria_id: pA.categoria_id, ciudad: 'Tunja', telefono: '3104445566', whatsapp: '3104445566' };
+      const nuevoProv = { nombre: 'Prueba Canastas Ltda', categorias: [pA.categoria_id], ciudad: 'Tunja', telefono: '3104445566', whatsapp: '3104445566' };
       check('empleado NO crea proveedores (403); sin sesión (401)', (await H(E.jar, 'POST', '/api/proveedores', nuevoProv)).status === 403 && (await H(null, 'POST', '/api/proveedores', nuevoProv)).status === 401);
       check('crear proveedor sin categoría -> 400', (await H(G2.jar, 'POST', '/api/proveedores', { nombre: 'Prueba Sin Cat' })).status === 400);
       const cp = await H(G2.jar, 'POST', '/api/proveedores', nuevoProv);
       check('crear proveedor -> 201, teléfono en formato internacional y auditoría', cp.status === 201 && cp.json.telefono === '+573104445566' && cp.json.activo === true
-        && (await ngDb.query("SELECT 1 FROM auditoria WHERE accion = 'proveedor_creado' AND entidad_id = $1", [cp.json.id])).rowCount === 1, JSON.stringify(cp.json));
+        && (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'proveedor_creado' AND "AudEntId" = $1`, [cp.json.id])).rowCount === 1, JSON.stringify(cp.json));
       check('no se repite un proveedor con el mismo nombre (409, sin importar mayúsculas)', (await H(G2.jar, 'POST', '/api/proveedores', { ...nuevoProv, nombre: 'PRUEBA canastas ltda' })).status === 409);
       check('el proveedor nuevo sale en la lista con 0 artículos', (await lis(cp.json.id)(G2.jar))?.productos === 0);
       const artA = await H(G2.jar, 'GET', `/api/proveedores/${pA.id}/productos`), artE = await H(E.jar, 'GET', `/api/proveedores/${pA.id}/productos`);
       check('artículos de un proveedor: quien edita el inventario ve el costo; quien consulta, no', artA.status === 200 && artA.json.filter(a => a.activo).length === (await lis(pA.id)(G2.jar)).productos
         && artA.json.length > 0 && 'precio_base' in artA.json[0] && artE.status === 200 && !('precio_base' in artE.json[0]), `${artA.json?.length}`);
       check('artículos de un proveedor que no existe -> 404; el proveedor (rol) no consulta esto (403)', (await H(G2.jar, 'GET', '/api/proveedores/999999/productos')).status === 404 && (await H(P.jar, 'GET', `/api/proveedores/${pA.id}/productos`)).status === 403);
-      await ngDb.query('DELETE FROM proveedor WHERE id = $1', [cp.json.id]);
+      await ngDb.query('DELETE FROM "ProveedorCategoria" WHERE "PrvCatPrvId" = $1', [cp.json.id]);
+      await ngDb.query('DELETE FROM "Proveedor" WHERE "PrvId" = $1', [cp.json.id]);
       check('quien solo consulta NO ve documento ni dirección del proveedor; quien edita sí', !('numero_doc' in (await H(E.jar, 'GET', '/api/proveedores')).json[0]) && 'numero_doc' in provs2[0] && 'direccion' in provs2[0]);
-      check('las opciones del formulario (categorías y tipos de documento) son solo para quien edita', (await H(E.jar, 'GET', '/api/proveedores/opciones')).status === 403 && (await H(G2.jar, 'GET', '/api/proveedores/opciones')).json.categorias.length === 5);
+      check('las opciones del formulario (categorías y tipos de documento) son solo para quien edita', (await H(E.jar, 'GET', '/api/proveedores/opciones')).status === 403 && (await H(G2.jar, 'GET', '/api/proveedores/opciones')).json.categorias.length === 6);
       check('sin sesión no se edita un proveedor (401)', (await H(null, 'PUT', `/api/proveedores/${pA.id}`, { ciudad: 'X' })).status === 401);
       check('empleado y proveedor NO editan proveedores (403)', (await H(E.jar, 'PUT', `/api/proveedores/${pA.id}`, { ciudad: 'X' })).status === 403 && (await H(P.jar, 'PUT', `/api/proveedores/${pA.id}`, { ciudad: 'X' })).status === 403);
       const nuevosDatos = { telefono: '310 555 0101', whatsapp: '3105550101', correo: 'Contacto@Prueba.CO', ciudad: 'Medellín', direccion: 'Calle 1 # 2-3' };
       const ed = await H(G2.jar, 'PUT', `/api/proveedores/${pA.id}`, nuevosDatos);
       check('el gerente actualiza teléfono, WhatsApp, correo y dirección (todo se normaliza)', ed.status === 200 && ed.json.telefono === '+573105550101' && ed.json.whatsapp === '+573105550101' && ed.json.correo === 'contacto@prueba.co' && ed.json.ciudad === 'Medellín', JSON.stringify([ed.json?.telefono, ed.json?.correo]));
-      const audP = (await ngDb.query("SELECT detalle FROM auditoria WHERE accion = 'proveedor_modificado' AND entidad_id = $1 ORDER BY id DESC LIMIT 1", [pA.id])).rows[0];
+      const audP = (await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'proveedor_modificado' AND "AudEntId" = $1 ORDER BY "AudId" DESC LIMIT 1`, [pA.id])).rows[0];
       check('la auditoría guarda cada campo como [antes, después]', audP && JSON.parse(audP.detalle).telefono[1] === '+573105550101' && JSON.parse(audP.detalle).correo[1] === 'contacto@prueba.co');
-      const cuenta = (await ngDb.query("SELECT count(*)::int n FROM auditoria WHERE accion = 'proveedor_modificado' AND entidad_id = $1", [pA.id])).rows[0].n;
+      const cuenta = (await ngDb.query(`SELECT count(*)::int n FROM "Auditoria" WHERE "AudAcc" = 'proveedor_modificado' AND "AudEntId" = $1`, [pA.id])).rows[0].n;
       await H(G2.jar, 'PUT', `/api/proveedores/${pA.id}`, nuevosDatos);
-      check('guardar sin cambios no ensucia la auditoría', (await ngDb.query("SELECT count(*)::int n FROM auditoria WHERE accion = 'proveedor_modificado' AND entidad_id = $1", [pA.id])).rows[0].n === cuenta);
+      check('guardar sin cambios no ensucia la auditoría', (await ngDb.query(`SELECT count(*)::int n FROM "Auditoria" WHERE "AudAcc" = 'proveedor_modificado' AND "AudEntId" = $1`, [pA.id])).rows[0].n === cuenta);
       const malP = async (cambios, etiqueta) => check(`proveedor, validación: ${etiqueta} -> 400`, (await H(G2.jar, 'PUT', `/api/proveedores/${pA.id}`, cambios)).status === 400);
       await malP({ telefono: '123' }, 'teléfono corto'); await malP({ telefono: 'abc' }, 'teléfono con letras'); await malP({ whatsapp: '601 123 4567' }, 'WhatsApp que es un fijo');
-      await malP({ correo: 'no-es-correo' }, 'correo inválido'); await malP({ nombre: 'A' }, 'nombre de 1 letra'); await malP({ categoria_id: 9999 }, 'categoría inexistente');
+      await malP({ correo: 'no-es-correo' }, 'correo inválido'); await malP({ nombre: 'A' }, 'nombre de 1 letra'); await malP({ categorias: [9999] }, 'categoría inexistente'); await malP({ categorias: [] }, 'sin categorías'); await malP({ categoria_id: 1 }, 'campo viejo categoria_id');
       await malP({ tipo_doc: 'Licencia' }, 'tipo de documento inválido'); await malP({ activo: false }, 'campo no permitido'); await malP({}, 'sin cambios');
       const otraCat = (await H(G2.jar, 'GET', '/api/proveedores/opciones')).json.categorias.find(c => c.id !== pA.categoria_id).id;
-      const cambioCat = await H(G2.jar, 'PUT', `/api/proveedores/${pA.id}`, { categoria_id: otraCat });
-      check('no se cambia la categoría de un proveedor con productos asociados', cambioCat.status === 400 && /producto/.test(cambioCat.json?.error), cambioCat.json?.error);
+      const cambioCat = await H(G2.jar, 'PUT', `/api/proveedores/${pA.id}`, { categorias: [otraCat] });
+      check('no se quita una categoría de la que el proveedor tiene productos', cambioCat.status === 400 && /producto/.test(cambioCat.json?.error), cambioCat.json?.error);
+      // 5A: varias categorías por proveedor
+      const dosCat = await H(G2.jar, 'PUT', `/api/proveedores/${pA.id}`, { categorias: [pA.categoria_id, otraCat] });
+      check('5A: un proveedor suministra varias categorías; la principal se conserva', dosCat.status === 200 && dosCat.json.categorias.length === 2 && dosCat.json.categoria_id === pA.categoria_id && dosCat.json.categorias[0].id === pA.categoria_id, JSON.stringify(dosCat.json?.categorias ?? dosCat.json));
+      check('5A: el cambio de categorías queda en la auditoría', (await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'proveedor_modificado' AND "AudEntId" = $1 ORDER BY "AudId" DESC LIMIT 1`, [pA.id])).rows[0].detalle.includes('"categorias"'));
+      const prodOtra = await H(G2.jar, 'POST', '/api/productos', { nombre: 'Prueba Multi', categoria_id: otraCat, proveedor_id: pA.id, precio_base: 1000, pct_ganancia: 20, pct_iva: 19, stock: 10, stock_minimo: 1 });
+      check('5A: se crea un producto de la segunda categoría con ese proveedor', prodOtra.status === 201, prodOtra.json?.error);
+      const sinCat = (await ngDb.query('SELECT v."PrvId" FROM "Proveedor" v WHERE v."PrvAct" AND NOT EXISTS (SELECT 1 FROM "ProveedorCategoria" pc WHERE pc."PrvCatPrvId" = v."PrvId" AND pc."PrvCatCatId" = $1) LIMIT 1', [otraCat])).rows[0].id;
+      check('5A: un proveedor que NO suministra la categoría sigue rechazado', (await H(G2.jar, 'POST', '/api/productos', { nombre: 'Prueba Ajena', categoria_id: otraCat, proveedor_id: sinCat, precio_base: 1000, pct_ganancia: 20, pct_iva: 19, stock: 1, stock_minimo: 1 })).status === 400);
+      check('5A: la segunda categoría no se puede quitar mientras tenga productos', (await H(G2.jar, 'PUT', `/api/proveedores/${pA.id}`, { categorias: [pA.categoria_id] })).status === 400);
+      check('5A: el formulario de productos sabe todas las categorías de cada proveedor', (await H(G2.jar, 'GET', '/api/productos/opciones')).json.proveedores.find(v => v.id === pA.id)?.categorias.includes(otraCat));
+      await ngDb.query('DELETE FROM "Producto" WHERE "ProId" = $1', [prodOtra.json?.id ?? 0]);
+      const unaCat = await H(G2.jar, 'PUT', `/api/proveedores/${pA.id}`, { categorias: [pA.categoria_id] });
+      check('5A: sin productos de esa categoría, ya se puede quitar', unaCat.status === 200 && unaCat.json.categorias.length === 1);
       check('el administrador también edita proveedores', (await H(A.jar, 'PUT', `/api/proveedores/${pB.id}`, { ciudad: 'Cali' })).status === 200);
       check('proveedor inexistente -> 404', (await H(G2.jar, 'PUT', '/api/proveedores/999999', { ciudad: 'X' })).status === 404);
 
@@ -596,19 +840,19 @@ async function comoApp(c, db, sql) {
       check('el proveedor ve los datos de SU empresa, sin calificaciones', mio.status === 200 && !!mio.json.nombre && !/promedio|calificacion|puntaje/i.test(JSON.stringify(mio.json)), mio.json?.nombre);
       const miosDatos = { telefono: '3201112233', whatsapp: '3201112233', correo: 'Nuevo@Plantas.co', ciudad: 'Cali', direccion: 'Carrera 5 # 6-7' };
       // la empresa del proveedor no siempre está entre las que guardó la sección anterior: se guarda aquí para restaurarla
-      if (!orig.some(o => o.id === mio.json.id)) orig.push(...(await ngDb.query('SELECT id, telefono, whatsapp, correo, ciudad, direccion FROM proveedor WHERE id = $1', [mio.json.id])).rows);
+      if (!orig.some(o => o.id === mio.json.id)) orig.push(...(await ngDb.query('SELECT "PrvId", "PrvTel", "PrvWha", "PrvCor", "PrvCiu", "PrvDir" FROM "Proveedor" WHERE "PrvId" = $1', [mio.json.id])).rows);
       const mput = await H(P.jar, 'PUT', '/api/mi-proveedor', miosDatos);
       check('el proveedor actualiza su teléfono, WhatsApp, correo y dirección sin el administrador', mput.status === 200 && mput.json.telefono === '+573201112233' && mput.json.correo === 'nuevo@plantas.co' && mput.json.direccion === 'Carrera 5 # 6-7');
       const misId = mio.json.id;
       check('el vivero ve el cambio en la ficha del proveedor', (await lis(misId)(G2.jar)).telefono === '+573201112233');
-      check('la auditoría registra que lo hizo el propio proveedor', (await ngDb.query("SELECT 1 FROM auditoria a JOIN perfil p ON p.cuenta_id = a.usuario_id WHERE a.accion = 'proveedor_modificado' AND a.entidad_id = $1 AND p.nombre = 'Gustavo'", [misId])).rowCount >= 1);
-      for (const [campo, valor] of [['nombre', 'Otro nombre'], ['categoria_id', 1], ['numero_doc', '999999'], ['tipo_doc', 'NIT'], ['pais', 'Chile']])
+      check('la auditoría registra que lo hizo el propio proveedor', (await ngDb.query(`SELECT 1 FROM "Auditoria" a JOIN "Perfil" p ON p."PerCueId" = a."AudCueId" WHERE a."AudAcc" = 'proveedor_modificado' AND a."AudEntId" = $1 AND p."PerNom" = 'Gustavo'`, [misId])).rowCount >= 1);
+      for (const [campo, valor] of [['nombre', 'Otro nombre'], ['categorias', [1]], ['numero_doc', '999999'], ['tipo_doc', 'NIT'], ['pais', 'Chile']])
         check(`el proveedor NO puede cambiar "${campo}" (lo define el vivero)`, (await H(P.jar, 'PUT', '/api/mi-proveedor', { [campo]: valor })).status === 400);
       check('el proveedor tampoco puede editar OTRA empresa (403)', (await H(P.jar, 'PUT', `/api/proveedores/${pA.id}`, { ciudad: 'X' })).status === 403);
       check('gerente y empleado no usan Mi empresa (403); sin sesión (401)', (await H(G2.jar, 'GET', '/api/mi-proveedor')).status === 403 && (await H(E.jar, 'GET', '/api/mi-proveedor')).status === 403 && (await H(null, 'GET', '/api/mi-proveedor')).status === 401);
       check('una cuenta de proveedor sin empresa vinculada recibe un aviso claro (404)', (await H(A.jar, 'GET', '/api/mi-proveedor')).status === 404);
-      for (const o of orig) await ngDb.query('UPDATE proveedor SET telefono = $2, whatsapp = $3, correo = $4, ciudad = $5, direccion = $6 WHERE id = $1', [o.id, o.telefono, o.whatsapp, o.correo, o.ciudad, o.direccion]);
-      await ngDb.query("DELETE FROM auditoria WHERE accion = 'proveedor_modificado' AND creado_en >= $1", [inicio]);
+      for (const o of orig) await ngDb.query('UPDATE "Proveedor" SET "PrvTel" = $2, "PrvWha" = $3, "PrvCor" = $4, "PrvCiu" = $5, "PrvDir" = $6 WHERE "PrvId" = $1', [o.id, o.telefono, o.whatsapp, o.correo, o.ciudad, o.direccion]);
+      await ngDb.query(`DELETE FROM "Auditoria" WHERE "AudAcc" = 'proveedor_modificado' AND "AudCreEn" >= $1`, [inicio]);
 
       console.log('\n── Panel de usuarios del administrador: todos los campos ──');
       const emailU = `test-full-${sufijo}@vivero.test`, emailU2 = `test-nuevo-${sufijo}@vivero.test`;
@@ -642,31 +886,33 @@ async function comoApp(c, db, sql) {
       check('el gerente NO edita usuarios (403)', (await H(G2.jar, 'PATCH', `/api/admin/usuarios/${idU}`, { cargo: 'x' })).status === 403);
 
       console.log('\n── Coherencia de datos y formato en la base ──');
-      check('ningún producto tiene un proveedor de otra categoría', (await ngDb.query('SELECT count(*)::int n FROM producto p JOIN proveedor v ON v.id = p.proveedor_id WHERE p.categoria_id <> v.categoria_id')).rows[0].n === 0);
+      check('ningún producto tiene un proveedor de otra categoría', (await ngDb.query('SELECT count(*)::int n FROM "Producto" p JOIN "Proveedor" v ON v."PrvId" = p."ProPrvId" WHERE p."ProCatId" <> v."PrvCatId"')).rows[0].n === 0);
       const cat2 = (await H(G2.jar, 'GET', '/api/productos/opciones')).json;
       const ajeno = cat2.proveedores.find(x => x.categoria_id !== prov0.categoria_id);
       const mism = await H(G2.jar, 'POST', '/api/productos', { ...prodBase, nombre: 'Prueba Ajeno', proveedor_id: ajeno.id });
       check('un producto NO se crea con un proveedor de otra categoría', mism.status === 400 && /categor/.test(mism.json?.error), mism.json?.error);
       check('las opciones del formulario traen la categoría de cada proveedor (para filtrar)', cat2.proveedores.every(x => Number.isInteger(x.categoria_id)));
-      check('la base rechaza un teléfono de persona sin formato internacional', !(await comoApp(cfg.negocio, cfg.negocio.database, "INSERT INTO perfil(cuenta_id, telefono) VALUES (gen_random_uuid(), '3101234567')")).ok);
+      check('la base rechaza un teléfono de persona sin formato internacional', !(await comoApp(cfg.negocio, cfg.negocio.database, `INSERT INTO "Perfil"("PerCueId", "PerTel") VALUES (gen_random_uuid(), '3101234567')`)).ok);
     }
 
     console.log('\n── Separación de servicios y bases ──');
     check('la API del negocio NO recibe credenciales de identidad ni la llave privada', !Object.keys(envNg).some(k => /IDENTIDAD_(DB|USER|PASSWORD)|PRIVATE|PG_ADMIN/.test(k)));
     check('el servicio de identidad NO recibe credenciales del negocio', !Object.keys(envId).some(k => /NEGOCIO_|PG_ADMIN/.test(k)));
+    check('el correo: identidad recibe su configuración (con npm start) y el negocio nunca la clave',
+      ['SMTP_HOST', 'SMTP_PUERTO', 'SMTP_USUARIO', 'SMTP_CLAVE', 'SMTP_REMITENTE'].every(k => k in envId) && !Object.keys(envNg).some(k => /SMTP/.test(k)));
     check('usuario de identidad NO puede entrar a la base del negocio', !(await comoApp(cfg.identidad, cfg.negocio.database, 'SELECT 1')).ok);
     check('usuario del negocio NO puede entrar a la base de identidad', !(await comoApp(cfg.negocio, cfg.identidad.database, 'SELECT 1')).ok);
-    check('la app NO puede crear ni borrar tablas', !(await comoApp(cfg.negocio, cfg.negocio.database, 'CREATE TABLE intruso(x int)')).ok && !(await comoApp(cfg.negocio, cfg.negocio.database, 'DROP TABLE producto')).ok);
-    const ins = await comoApp(cfg.negocio, cfg.negocio.database, "INSERT INTO auditoria(accion, detalle) VALUES ('prueba', 'smoke')");
+    check('la app NO puede crear ni borrar tablas', !(await comoApp(cfg.negocio, cfg.negocio.database, 'CREATE TABLE intruso(x int)')).ok && !(await comoApp(cfg.negocio, cfg.negocio.database, 'DROP TABLE "Producto"')).ok);
+    const ins = await comoApp(cfg.negocio, cfg.negocio.database, `INSERT INTO "Auditoria"("AudAcc", "AudDet") VALUES ('prueba', 'smoke')`);
     check('la auditoría admite INSERT...', ins.ok, ins.msg);
-    check('...pero NO UPDATE, DELETE ni TRUNCATE (inalterable)', !(await comoApp(cfg.negocio, cfg.negocio.database, "UPDATE auditoria SET detalle = 'x'")).ok
-      && !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM auditoria')).ok && !(await comoApp(cfg.negocio, cfg.negocio.database, 'TRUNCATE auditoria')).ok);
-    check('los eventos de seguridad también son inalterables', !(await comoApp(cfg.identidad, cfg.identidad.database, "UPDATE evento_seguridad SET tipo = 'login_ok'")).ok
-      && !(await comoApp(cfg.identidad, cfg.identidad.database, 'DELETE FROM evento_seguridad')).ok);
-    check('los archivos nunca se borran desde la app (sin DELETE ni TRUNCATE)', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM archivo')).ok && !(await comoApp(cfg.negocio, cfg.negocio.database, 'TRUNCATE archivo')).ok);
-    check('...ni se les puede alterar la huella, solo marcarlos como eliminados', !(await comoApp(cfg.negocio, cfg.negocio.database, "UPDATE archivo SET sha256 = 'x' WHERE false")).ok && (await comoApp(cfg.negocio, cfg.negocio.database, 'UPDATE archivo SET eliminado_en = eliminado_en WHERE false')).ok);
-    check('la app NO ve el control de migraciones', !(await comoApp(cfg.identidad, cfg.identidad.database, 'SELECT * FROM schema_migrations')).ok);
-    check('en la base solo hay huellas de los refresh, nunca el token', (await comoApp(cfg.identidad, cfg.identidad.database, "SELECT 1 FROM sesion WHERE refresh_huella = '" + G2.jar.c.get('refresh') + "'")).rows.length === 0);
+    check('...pero NO UPDATE, DELETE ni TRUNCATE (inalterable)', !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE "Auditoria" SET "AudDet" = 'x'`)).ok
+      && !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "Auditoria"')).ok && !(await comoApp(cfg.negocio, cfg.negocio.database, 'TRUNCATE "Auditoria"')).ok);
+    check('los eventos de seguridad también son inalterables', !(await comoApp(cfg.identidad, cfg.identidad.database, `UPDATE "BitacoraSeguridad" SET "BitSegTip" = 'login_ok'`)).ok
+      && !(await comoApp(cfg.identidad, cfg.identidad.database, 'DELETE FROM "BitacoraSeguridad"')).ok);
+    check('los archivos nunca se borran desde la app (sin DELETE ni TRUNCATE)', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "Archivo"')).ok && !(await comoApp(cfg.negocio, cfg.negocio.database, 'TRUNCATE "Archivo"')).ok);
+    check('...ni se les puede alterar la huella, solo marcarlos como eliminados', !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE "Archivo" SET "ArcSha" = 'x' WHERE false`)).ok && (await comoApp(cfg.negocio, cfg.negocio.database, 'UPDATE "Archivo" SET "ArcEliEn" = "ArcEliEn" WHERE false')).ok);
+    check('la app NO ve el control de migraciones', !(await comoApp(cfg.identidad, cfg.identidad.database, 'SELECT * FROM "Migracion"')).ok);
+    check('en la base solo hay huellas de los refresh, nunca el token', (await comoApp(cfg.identidad, cfg.identidad.database, `SELECT 1 FROM "Sesion" WHERE "SesRefHue" = '` + G2.jar.c.get('refresh') + "'")).rows.length === 0);
 
     console.log('\n── Resiliencia: si identidad se cae ──');
     hijos[0].kill(); await sleep(800);
@@ -676,25 +922,25 @@ async function comoApp(c, db, sql) {
   finally {
     try {   // limpieza de lo que crearon las pruebas
       if (idDb && ngDb) {
-        const ids = (await idDb.query("SELECT id FROM cuenta WHERE email LIKE 'test-%@vivero.test'")).rows.map(r => r.id);
-        await idDb.query("DELETE FROM evento_seguridad WHERE creado_en >= $1 AND (tipo IN ('login_fallido','bloqueo') OR email_intentado LIKE 'test-%@vivero.test')", [inicio]);
-        await idDb.query('DELETE FROM sesion WHERE cuenta_id = ANY($1)', [ids]);
-        await idDb.query('DELETE FROM cuenta WHERE id = ANY($1)', [ids]);
-        await ngDb.query('DELETE FROM perfil WHERE cuenta_id = ANY($1)', [ids]);
-        await ngDb.query("DELETE FROM auditoria WHERE accion = 'prueba'");
-        await ngDb.query("DELETE FROM producto_caracteristica WHERE producto_id IN (SELECT id FROM producto WHERE nombre LIKE 'Prueba %') OR caracteristica_id IN (SELECT id FROM caracteristica WHERE nombre LIKE 'Prueba %')");
-        await ngDb.query('DELETE FROM usuario_documento WHERE creado_en >= $1', [inicio]);
-        await ngDb.query('DELETE FROM producto_foto WHERE creado_en >= $1', [inicio]);
-        await ngDb.query("DELETE FROM producto WHERE nombre LIKE 'Prueba %'");
-        await ngDb.query("DELETE FROM caracteristica WHERE nombre LIKE 'Prueba %'");
-        await ngDb.query("DELETE FROM categoria WHERE nombre LIKE 'Prueba %'");
-        await ngDb.query("DELETE FROM auditoria WHERE entidad = 'producto' AND creado_en >= $1", [inicio]);
-        await ngDb.query('UPDATE proveedor SET activo = true WHERE NOT activo');
-        const subidos = (await ngDb.query('SELECT ruta FROM archivo WHERE creado_en >= $1', [inicio])).rows;
-        await ngDb.query('UPDATE perfil SET foto_id = NULL WHERE foto_id IN (SELECT id FROM archivo WHERE creado_en >= $1)', [inicio]);
-        await ngDb.query('DELETE FROM archivo WHERE creado_en >= $1', [inicio]);
-        for (const f of subidos) fs.rmSync(path.join(RAIZ, ALMACEN, f.ruta), { force: true });
-        for (const d of new Set(subidos.filter(f => f.ruta.startsWith('imagenes/')).map(f => path.join(RAIZ, ALMACEN, path.dirname(f.ruta)))))
+        const ids = (await idDb.query(`SELECT "CueId" FROM "Cuenta" WHERE "CueEma" LIKE 'test-%@vivero.test'`)).rows.map(r => r.id);
+        await idDb.query(`DELETE FROM "BitacoraSeguridad" WHERE "BitSegCreEn" >= $1 AND ("BitSegTip" IN ('login_fallido','bloqueo') OR "BitSegEmaInt" LIKE 'test-%@vivero.test')`, [inicio]);
+        await idDb.query('DELETE FROM "Sesion" WHERE "SesCueId" = ANY($1)', [ids]);
+        await idDb.query('DELETE FROM "Cuenta" WHERE "CueId" = ANY($1)', [ids]);
+        await ngDb.query('DELETE FROM "Perfil" WHERE "PerCueId" = ANY($1)', [ids]);
+        await ngDb.query(`DELETE FROM "Auditoria" WHERE "AudAcc" = 'prueba'`);
+        await ngDb.query(`DELETE FROM "ProductoCaracteristica" WHERE "ProCarProId" IN (SELECT "ProId" FROM "Producto" WHERE "ProNom" LIKE 'Prueba %') OR "ProCarCarId" IN (SELECT "CarId" FROM "Caracteristica" WHERE "CarNom" LIKE 'Prueba %')`);
+        await ngDb.query('DELETE FROM "UsuarioDocumento" WHERE "UsuDocCreEn" >= $1', [inicio]);
+        await ngDb.query('DELETE FROM "ProductoFoto" WHERE "ProFotCreEn" >= $1', [inicio]);
+        await ngDb.query(`DELETE FROM "Producto" WHERE "ProNom" LIKE 'Prueba %'`);
+        await ngDb.query(`DELETE FROM "Caracteristica" WHERE "CarNom" LIKE 'Prueba %'`);
+        await ngDb.query(`DELETE FROM "Categoria" WHERE "CatNom" LIKE 'Prueba %'`);
+        await ngDb.query(`DELETE FROM "Auditoria" WHERE "AudEnt" = 'producto' AND "AudCreEn" >= $1`, [inicio]);
+        await ngDb.query('UPDATE "Proveedor" SET "PrvAct" = true WHERE NOT "PrvAct"');
+        const subidos = (await ngDb.query('SELECT "ArcRut" FROM "Archivo" WHERE "ArcCreEn" >= $1', [inicio])).rows;
+        await ngDb.query('UPDATE "Perfil" SET "PerFotId" = NULL WHERE "PerFotId" IN (SELECT "ArcId" FROM "Archivo" WHERE "ArcCreEn" >= $1)', [inicio]);
+        await ngDb.query('DELETE FROM "Archivo" WHERE "ArcCreEn" >= $1', [inicio]);
+        for (const f of subidos) fs.rmSync(path.join(ALMACEN, f.ruta), { force: true });
+        for (const d of new Set(subidos.filter(f => f.ruta.startsWith('imagenes/')).map(f => path.join(ALMACEN, path.dirname(f.ruta)))))
           try { fs.rmdirSync(d); } catch { /* no estaba vacía */ }
       }
     } catch (e) { console.error('Limpieza:', e.message); }

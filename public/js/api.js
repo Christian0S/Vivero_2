@@ -18,7 +18,18 @@ async function enviar(path, method, body, blob, headers = {}) {
   return { res, data: await res.json().catch(() => null) };
 }
 
-export async function api(path, { method = 'GET', body, blob, headers } = {}) {
+// Guardados en curso (todo lo que no es GET). La interfaz lo usa para ignorar dobles clics y dobles envíos (ver ui.js):
+// mientras se guarda y un momento después (el doble clic puede caer en el formulario ya repintado).
+let guardando = 0, terminoEn = 0;
+export const guardadoEnCurso = () => guardando > 0 || Date.now() - terminoEn < 600;
+
+export async function api(path, opciones = {}) {
+  if ((opciones.method || 'GET') === 'GET') return pedir(path, opciones);
+  guardando++;
+  try { return await pedir(path, opciones); } finally { guardando--; terminoEn = Date.now(); }
+}
+
+async function pedir(path, { method = 'GET', body, blob, headers } = {}) {
   let { res, data } = await enviar(path, method, body, blob, headers);
   if (res.status === 401 && !path.startsWith('/auth/')) {
     const estado = await refrescar();

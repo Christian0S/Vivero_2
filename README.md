@@ -35,11 +35,11 @@ El proveedor casi nunca va a abrir una aplicación: la conversación sigue siend
 4. **Recepción**: al llegar la entrega se registra lo recibido contra lo pedido, con fotos.
 5. **Reclamo o calificación**: si hay diferencias, se genera el reclamo con evidencia; si todo salió bien, se califica al proveedor.
 
-Todo queda registrado: quién hizo qué y cuándo, y los archivos nunca se borran.
+Todo queda registrado: quién hizo qué y cuándo, y cada archivo con su huella digital.
 
 ### El catálogo público
 
-Los clientes entran a la página principal, buscan por nombre o categoría, ven precio y disponibilidad, y escriben al vivero por WhatsApp. No ven proveedores, costos ni cantidades exactas de stock.
+Los clientes entran a la página principal, buscan por nombre o categoría, ven precio, disponibilidad y el detalle de cada producto, y contactan al vivero por WhatsApp, teléfono o correo, o llegan con el mapa. No ven proveedores, costos ni cantidades exactas de stock.
 
 ## Quién la usa
 
@@ -56,18 +56,18 @@ Lo que puede hacer cada rol no está escrito en el código: son **permisos que e
 ## Estado actual
 
 ### Ya funciona
-- **Catálogo público** con búsqueda, categorías, disponibilidad y contacto por WhatsApp.
+- **Catálogo público** con búsqueda, categorías, detalle con galería y características, y pie de página con el contacto del vivero (WhatsApp, teléfono, correo, cómo llegar, horario y redes sociales).
 - **Inventario**: consulta con filtros y alertas de stock bajo; creación y edición de productos (el proveedor se elige entre los de la categoría del producto), precio de venta sugerido y redondeado para dar cambio (editable; la ganancia se recalcula sola), hasta 6 fotos por producto con una principal, activar y desactivar, e historial de cada cambio.
 - **Proveedores**: ficha con contacto directo (WhatsApp, copiar el teléfono o correo) y calificación interna. El gerente edita los datos de cualquier proveedor, y cada proveedor actualiza su propio contacto desde **Mi empresa**, sin depender del administrador. Los teléfonos están en formato internacional para que los enlaces funcionen.
 - **Usuarios y permisos**: cuentas por rol con sus datos completos (documento, cargo, teléfono, ciudad, dirección), permisos editables por el administrador, clave temporal con cambio obligatorio al primer ingreso.
-- **Mi perfil**: datos personales, foto y cambio de contraseña.
-- **Parámetros del sistema**: datos del vivero, valores por defecto y plazos de alerta.
-- **Notificaciones**: campana en el encabezado (hoy avisa de stock bajo).
-- **Cimientos de evidencia**: auditoría inalterable y archivos con huella digital, que no se borran desde la aplicación.
+- **Categorías** administrables, cada una con sus características (altura, material, luz…).
+- **Mi perfil**: datos personales, foto, documentos y cambio de contraseña.
+- **Parámetros del sistema**: datos y contacto del vivero, redes sociales, valores por defecto y plazos de alerta.
+- **Repositorios de archivos**: dónde se guarda cada tipo de archivo, su tamaño máximo y los tipos permitidos.
+- **Notificaciones**: campana en el encabezado (stock bajo y datos de contacto del catálogo sin llenar).
+- **Cimientos de evidencia**: auditoría inalterable y archivos con huella digital; lo que se quita sale del disco, pero su registro queda como historial.
 
 ### En construcción
-- Fotos de productos organizadas y pantalla de detalle con características por categoría.
-- Documentos de cada usuario (hoja de vida y similares).
 - Ventana de detalle de cada proveedor, con su historial.
 - Pedidos: selección de productos, PDF con consecutivo y envío por WhatsApp.
 - Recepción con soporte, facturas y reclamos con evidencia.
@@ -78,7 +78,7 @@ Lo que puede hacer cada rol no está escrito en el código: son **permisos que e
 ## Principios de diseño
 
 - **El canal es el del proveedor, no el nuestro.** La aplicación se adapta a WhatsApp, no al revés.
-- **La evidencia no se altera.** Los archivos nunca se borran (se marcan como eliminados), cada uno lleva su huella SHA-256 y la auditoría es de solo inserción.
+- **La evidencia no se altera.** Cada archivo lleva su huella SHA-256; al quitarlo se borra del disco pero su registro queda como historial, y la auditoría es de solo inserción.
 - **Cada pieza ve solo lo que necesita.** Identidad y negocio son servicios separados con bases de datos y credenciales distintas, y cada usuario de base de datos tiene los mínimos permisos.
 - **Seguridad desde el diseño**: sesiones con renovación rotativa, tokens firmados que el negocio solo puede verificar, contraseñas con argon2id, límites de intentos y archivos que solo se descargan con sesión.
 - **Simple de operar.** Software libre (Node.js, PostgreSQL, Docker), dos servicios y un solo servidor pequeño.
@@ -90,12 +90,11 @@ Para correrlo en tu equipo (Windows, con Node.js, Git y Docker Desktop):
 
 ```
 npm install
-npm run setup:env
+npm run setup:env   # crea .env (la carpeta de los archivos NO va aquí: se configura en Administración → Repositorios)
 npm run db:up
 npm run db:inicio -- tu@correo.com   # solo en una instalación nueva (tu base actual ya tiene sus datos)
 npm test           # pruebas en bases aparte, no tocan tus datos
 npm start          # abre http://localhost:3000
 ```
 
-- [Guía de uso local](docs/guia-local.md): requisitos, comandos, base real y bases de prueba, y problemas frecuentes.
-- [Arquitectura](docs/arquitectura.md): servicios, sesión, permisos, bases de datos, archivos y cómo extender el sistema.
+La documentación técnica y los datos de prueba se mantienen fuera de este repositorio.

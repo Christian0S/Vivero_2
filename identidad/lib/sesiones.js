@@ -17,8 +17,8 @@ function quitarCookies(res) { res.clearCookie('access', { path: '/' }); res.clea
 // El administrador siempre tiene TODOS los permisos (también los que se creen en el futuro)
 async function permisosDe(db, rol) {
   const filas = rol === 'administrador'
-    ? await db.all('SELECT codigo AS permiso FROM permiso ORDER BY 1')
-    : await db.all('SELECT permiso FROM rol_permiso WHERE rol = $1 ORDER BY 1', [rol]);
+    ? await db.all('SELECT "PrmCod" AS permiso FROM "Permiso" ORDER BY 1')
+    : await db.all('SELECT "RolPrmPrmCod" AS permiso FROM "RolPermiso" WHERE "RolPrmRolNom" = $1 ORDER BY 1', [rol]);
   return filas.map(f => f.permiso);
 }
 async function emitirAcceso(db, u) {
@@ -26,11 +26,11 @@ async function emitirAcceso(db, u) {
 }
 async function iniciarFamilia(db, cuentaId, req) {
   const token = nuevoToken();
-  await db.run(`INSERT INTO sesion(cuenta_id, familia, refresh_huella, familia_inicio, expira_en, ip, agente)
+  await db.run(`INSERT INTO "Sesion"("SesCueId", "SesFam", "SesRefHue", "SesFamIni", "SesExpEn", "SesIp", "SesAge")
     VALUES ($1, $2, $3, now(), now() + ($4 || ' days')::interval, $5, $6)`,
     [cuentaId, crypto.randomUUID(), huella(token), REFRESH_DIAS, req.ip, String(req.get('user-agent') || '').slice(0, 200)]);
   return token;
 }
-const revocarCuenta = (db, cuentaId) => db.run('UPDATE sesion SET revocada = true WHERE cuenta_id = $1 AND NOT revocada', [cuentaId]);
+const revocarCuenta = (db, cuentaId) => db.run('UPDATE "Sesion" SET "SesRev" = true WHERE "SesCueId" = $1 AND NOT "SesRev"', [cuentaId]);
 
 module.exports = { huella, nuevoToken, ponerCookies, quitarCookies, permisosDe, emitirAcceso, iniciarFamilia, revocarCuenta, REFRESH_DIAS, FAMILIA_MAX_DIAS, GRACIA_SEG };
