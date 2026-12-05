@@ -4,6 +4,7 @@
 // 5B.7: código de máximo 6 letras (la clase de archivo). Eliminar no borra nada: el repositorio queda «eliminado», sus archivos
 // se siguen leyendo de allí y otro repositorio con el mismo código recibe lo nuevo («Crear reemplazo»).
 import { api } from '../api.js';
+import { filtroEstado } from '../filtros.js';
 import { esc, dialogo, toast, confirmar, fechaHora, botonIcono, guardarSoloConCambios } from '../ui.js';
 export const title = 'Repositorios';
 
@@ -27,19 +28,15 @@ export async function render(root, { alive }) {
       <p>Dónde se guarda cada clase de archivo, cuánto puede pesar y qué tipos acepta.</p></div>
       <button class="btn primary" id="nuevo" type="button">Nuevo repositorio</button></div>
     <div id="aviso"></div>
-    <div class="toolbar"><div class="chips" role="group" aria-label="Mostrar repositorios">${[['activos', 'Activos'], ['eliminados', 'Eliminados'], ['todos', 'Todos']].map(([v, t]) =>
-      `<button class="chip" type="button" data-estado="${v}" aria-pressed="${v === 'activos'}">${t}</button>`).join('')}</div></div>
+    <div class="toolbar"><div id="estados"></div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th>
       <th>Sec.</th><th>Código</th><th>Nombre</th><th>Ubicación</th><th>Carpeta</th><th>Máximo</th><th>Tipos</th><th>Uso</th></tr></thead><tbody id="rows"></tbody></table></div></div>
     <p class="hint" style="margin-top:.8rem">Cada repositorio necesita su ubicación: si no la tiene o no está disponible, no se guarda ningún archivo en él.
       Conviene que los archivos vivan fuera de la carpeta del programa, en otro disco o volumen. El sistema crea las carpetas que falten.
       Servidor del programa: <strong>${esc(srv.so)}</strong>. Con el botón de prueba de cada fila se verifica que la ubicación responda de verdad.</p>`;
   const rows = root.querySelector('#rows');
-  let filtro = 'activos';
-  root.querySelector('.toolbar .chips').addEventListener('click', e => {
-    const c = e.target.closest('[data-estado]'); if (!c) return;
-    filtro = c.dataset.estado; root.querySelectorAll('[data-estado]').forEach(x => x.setAttribute('aria-pressed', String(x === c))); draw();
-  });
+  // 5B.13: Estado como lista desplegable (Activos / Eliminados / Todos), igual que en las demás pantallas
+  const fEstado = filtroEstado(root.querySelector('#estados'), { pantalla: 'repositorios', etiquetas: ['Activos', 'Eliminados', 'Todos'], alCambiar: () => draw() });
   const hayActivo = codigo => info.repositorios.some(x => x.codigo === codigo && !x.eliminado);
   const draw = () => {
     const malos = info.repositorios.filter(r => !r.eliminado && r.estado !== 'ok');
@@ -50,8 +47,8 @@ export async function render(root, { alive }) {
       sinActivo.length && `<div class="notice warn" style="margin-bottom:1rem">Sin repositorio activo: ${sinActivo.map(c => `<code>${esc(c)}</code>`).join(', ')}. Los archivos nuevos de esa clase no se pueden guardar: usa «Crear reemplazo» en Eliminados.</div>`,
     ].filter(Boolean).join('');
     const n = info.repositorios.filter(r => r.eliminado).length;
-    root.querySelector('[data-estado="eliminados"]').textContent = `Eliminados${n ? ` (${n})` : ''}`;
-    const ver = info.repositorios.filter(r => filtro === 'todos' || r.eliminado === (filtro === 'eliminados'));
+    fEstado.contar(n);
+    const ver = info.repositorios.filter(r => fEstado.coincide(!r.eliminado));
     rows.innerHTML = ver.map(r => `<tr data-sec="${r.secuencia}" class="${r.eliminado ? 'fila-eliminada' : ''}">
       <td class="acts-col"><div class="acts">${r.eliminado
         ? `${hayActivo(r.codigo) ? '' : `${botonIcono('plus', 'Crear reemplazo', 'data-acc="reemplazo"', `Crear un repositorio nuevo con el código ${r.codigo}`)}${botonIcono('upload', 'Restaurar', 'data-acc="restaurar"', `Restaurar el repositorio ${r.nombre}`)}`}`
@@ -61,7 +58,7 @@ export async function render(root, { alive }) {
       <td>${r.ubicacion ? `<code>${esc(r.ubicacion)}</code> ` : ''}${r.eliminado ? '' : ESTADO[r.estado] || ''}</td>
       <td><code>${esc(r.carpeta)}</code></td><td>${tam(r.max_bytes)}</td><td>${esc(r.tipos.join(', '))}</td>
       <td>${r.archivos.toLocaleString('es-CO')} archivo(s) · ${tam(r.bytes_usados)}</td></tr>`).join('')
-      || `<tr><td colspan="9" class="empty">${filtro === 'eliminados' ? 'No hay repositorios eliminados.' : 'Sin repositorios.'}</td></tr>`;
+      || `<tr><td colspan="9" class="empty">${fEstado.valor() === 'inactivos' ? 'No hay repositorios eliminados.' : 'Sin repositorios.'}</td></tr>`;
   };
 
   // r = null -> nuevo repositorio; base = repositorio eliminado que se reemplaza (se copian su código y su configuración)
@@ -121,7 +118,7 @@ export async function render(root, { alive }) {
       try {
         const res = await api(nuevo ? '/repositorios' : `/repositorios/${r.secuencia}`, { method: nuevo ? 'POST' : 'PUT', body });
         info.repositorios = nuevo ? [res, ...info.repositorios] : info.repositorios.map(x => (x.secuencia === r.secuencia ? res : x));
-        if (nuevo && filtro === 'eliminados') root.querySelector('[data-estado="activos"]').click();
+        if (nuevo && fEstado.valor() === 'inactivos') fEstado.poner('activos');
         draw(); d.close();
         toast(base ? `Reemplazo creado: los archivos nuevos de ${res.codigo} se guardan aquí` : nuevo ? 'Repositorio creado' : res.trasladados ? `Repositorio guardado; ${res.trasladados} archivo(s) trasladados` : 'Repositorio guardado');
       } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; btn.textContent = txt; }

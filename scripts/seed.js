@@ -39,7 +39,7 @@ const ins = async (cl, sql, p) => Object.values((await cl.query(sql + ' RETURNIN
     await neg.query('TRUNCATE "ProductoFoto", "UsuarioDocumento"');
     await neg.query('UPDATE "Perfil" SET "PerFotId" = NULL');
     await neg.query('DELETE FROM "Archivo"');
-    await neg.query('TRUNCATE "Auditoria", "NotificacionQuitada", "CalificacionProveedor", "OrdenCompraDetalle", "OrdenCompra", "ProductoCaracteristica", "ProductoFoto", "UsuarioDocumento", "Producto", "ProveedorCategoria", "ProveedorContacto", "Proveedor" RESTART IDENTITY');
+    await neg.query('TRUNCATE "Auditoria", "NotificacionQuitada", "CalificacionProveedor", "OrdenCompraDetalle", "OrdenCompra", "ProductoCaracteristica", "ProductoFoto", "UsuarioDocumento", "Abastecimiento", "Producto", "ProveedorArticuloPrecio", "ProveedorArticulo", "ProveedorCategoria", "ProveedorContacto", "Proveedor" RESTART IDENTITY');
     await neg.query('DELETE FROM "Perfil"');   // Archivo (que no se vacía con TRUNCATE) lo referencia
     await neg.query(`UPDATE "Parametro" SET "ParVal" = '' WHERE "ParTip" = 'imagen'`);   // logo, fondo y banner: sus archivos se acaban de vaciar
     // 5B.3: redes de demostración, sin enlace propio (el ícono lleva a la página principal de cada red)
@@ -84,6 +84,8 @@ const ins = async (cl, sql, p) => Object.values((await cl.query(sql + ' RETURNIN
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
         [p.name, cat[p.category], prov, p.description, imgCat[p.category], pesos(p.basePrice), p.ultPercentage, p.vatPercentage, pesos(p.sellingPrice), p.quantityToAdd, p.quantityToAlert, uid.empleado]);
     }
+    // 5B.15: el proveedor de cada producto queda en Abastecimiento (la app ya no lee Producto.ProPrvId)
+    await neg.query('INSERT INTO "Abastecimiento"("AbaProId", "AbaPrvId", "AbaCrePor", "AbaActPor") SELECT "ProId", "ProPrvId", $1, $1 FROM "Producto" WHERE "ProPrvId" IS NOT NULL', [uid.empleado]);
 
     // Órdenes: el "proveedor" del prototipo era un nombre de persona; se reparte por la categoría que sugieren los productos
     const catDe = items => { const t = items.map(i => i.nombre).join(' ').toLowerCase();

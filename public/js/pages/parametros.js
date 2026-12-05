@@ -39,7 +39,9 @@ export async function render(root, { user, alive }) {
     const id = `p-${esc(p.clave)}`, comun = `id="${id}" data-clave="${esc(p.clave)}" data-orig="${esc(p.valor)}"`;
     const publico = p.publico ? ` <span class="param-pub" title="Se muestra en el catálogo público">${icon('eye')}<span class="sr-only">Se muestra en el catálogo</span></span>` : '';
     const tipo = { entero: 'inputmode="decimal"', decimal: 'inputmode="decimal"', correo: 'type="email"', url: 'type="url" placeholder="https://"', telefono: 'type="tel"', whatsapp: 'type="tel"' }[p.tipo] || '';
-    const control = p.tipo === 'parrafo'
+    const control = p.tipo === 'si_no'   // 5B.12
+      ? `<select class="input" ${comun}><option value="no" ${p.valor !== 'si' ? 'selected' : ''}>No</option><option value="si" ${p.valor === 'si' ? 'selected' : ''}>Sí</option></select>`
+      : p.tipo === 'parrafo'
       ? `<textarea class="input" ${comun} maxlength="300" rows="4">${esc(p.valor)}</textarea>`
       : `<input class="input" ${comun} value="${esc(p.valor)}" maxlength="120" ${tipo}>`;
     return `<div class="field ${vacio(p) ? 'falta' : ''} ${p.tipo === 'parrafo' ? 'ancho' : ''}"><label for="${id}">${esc(p.descripcion)}${publico}</label>

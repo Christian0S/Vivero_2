@@ -28,9 +28,10 @@ module.exports = ({ negocio }) => {
       negocio.get('SELECT COUNT(*) n FROM "Proveedor" WHERE "PrvAct"'),
       negocio.get(`SELECT COUNT(*) n FROM "OrdenCompra" WHERE ${ABIERTAS}`),
       negocio.all('SELECT "OrdComEst", COUNT(*) n FROM "OrdenCompra" GROUP BY "OrdComEst"'),
-      negocio.all(`SELECT p."ProId", p."ProNom", p."ProSto", p."ProStoMin", p."ProImaUrl", v."PrvNom" AS proveedor,
+      negocio.all(`SELECT p."ProId", p."ProNom", p."ProSto", p."ProStoMin", p."ProImaUrl",
+        (SELECT string_agg(v."PrvNom", ', ' ORDER BY v."PrvNom") FROM "Abastecimiento" a JOIN "Proveedor" v ON v."PrvId" = a."AbaPrvId" WHERE a."AbaProId" = p."ProId" AND a."AbaAct") AS proveedor,
         (SELECT '/api/archivos/' || f."ProFotMinId" FROM "ProductoFoto" f WHERE f."ProFotProId" = p."ProId" AND f."ProFotPri") AS foto_mini_url
-        FROM "Producto" p LEFT JOIN "Proveedor" v ON v."PrvId" = p."ProPrvId"
+        FROM "Producto" p
         WHERE p."ProAct" AND p."ProSto" <= p."ProStoMin"
         ORDER BY (p."ProSto" - p."ProStoMin"), p."ProNom" LIMIT 6`),
       negocio.all(`SELECT v."PrvId", v."PrvNom", c."CatNom" AS categoria, d."PrvDesPro" AS promedio, d."PrvDesCan" AS n

@@ -2,7 +2,7 @@
 // Ver: quien ve el inventario o los proveedores. Crear y editar: categorias.admin (gerente y administrador).
 // No se borra nada: categorías y características se desactivan (los productos las referencian).
 const express = require('express');
-const { requireAuth, requirePermiso } = require('../../compartido/auth');
+const { requireAuth, requirePermiso, tiene } = require('../../compartido/auth');
 const V = require('../../compartido/validaciones');
 const { col } = require('../../compartido/columnas');
 const logos = require('../logos');
@@ -56,7 +56,7 @@ module.exports = ({ negocio }) => {
 
   // Lista: quien edita categorías ve también las inactivas (?todas=1)
   r.get('/', requirePermiso('inventario.ver', 'proveedores.ver', 'categorias.admin'), async (req, res) =>
-    res.json(await listar(req.query.todas === '1' && req.user.permisos.includes('categorias.admin'))));
+    res.json(await listar(req.query.todas === '1' && tiene(req.user, 'categorias.admin'))));
 
   const validarCategoria = (b, nueva) => {
     const extra = Object.keys(b).filter(k => !['nombre', 'descripcion', 'activo'].includes(k));

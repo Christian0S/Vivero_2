@@ -19,7 +19,8 @@ const NAV = [
   { g: 'config', r: 'repositorios', t: 'Repositorios', i: 'folder', perm: 'repositorios.admin' },
   { g: 'control', r: 'auditoria', t: 'Auditoría', i: 'clipboard', soon: 1, roles: ['administrador', 'gerente'] },
   { g: 'empresa', r: 'mi-empresa', t: 'Mi empresa', i: 'truck', perm: 'proveedor.editar_propio', roles: ['proveedor'] },
-  { g: 'empresa', r: 'perfil', t: 'Persona de contacto', i: 'users', roles: ['proveedor'] },   // la cuenta es de la empresa; el perfil es de quien la atiende
+  { g: 'empresa', r: 'mis-articulos', t: 'Mis artículos', i: 'box', perm: 'proveedor.catalogo', roles: ['proveedor'] },   // 5B.14: catálogo de la empresa
+  { g: 'empresa', r: 'perfil', t: 'Personal', i: 'users', roles: ['proveedor'] },   // la cuenta es de la empresa; el perfil es de quien la usa (5B.10: «Personal»)
   { g: 'empresa', r: 'pedidos', t: 'Mis pedidos', i: 'cart', soon: 1, roles: ['proveedor'] },
   { g: 'empresa', r: 'cotizaciones', t: 'Cotizaciones', i: 'file', soon: 1, roles: ['proveedor'] },
 ];const PAGES = {
@@ -32,6 +33,7 @@ const NAV = [
   parametros: () => import('./pages/parametros.js'),
   repositorios: () => import('./pages/repositorios.js'),
   'mi-empresa': () => import('./pages/mi-empresa.js'),
+  'mis-articulos': () => import('./pages/mis-articulos.js'),
   perfil: () => import('./pages/perfil.js'),       // Mi perfil: lo ve cualquier usuario con sesión
 };
 const SOON = {
@@ -107,7 +109,7 @@ function cabecera() {
         <span class="user-btn-txt"><strong>${esc(user.nombreCorto)}</strong><small>${esc(rol)}</small></span>${icon('chevron')}</button>
       <div class="dd-panel" id="panel-user" hidden>
         <div class="dd-head"><strong>${esc(user.nombreCorto)}</strong><small class="muted" style="display:block">${esc(user.email)}</small></div>
-        <a class="dd-item" href="#/perfil">${user.rol !== 'proveedor' ? 'Mi perfil' : esTitular() ? 'Titular' : 'Persona de contacto'}</a>
+        <a class="dd-item" href="#/perfil">${user.rol !== 'proveedor' ? 'Mi perfil' : esTitular() ? 'Titular' : 'Personal'}</a>
         <button class="dd-item dd-sep" id="logout" type="button">Cerrar sesión</button></div></div>`;
   menu('btn-user', 'panel-user'); menu('btn-notif', 'panel-notif', notificaciones);
   $('#logout').onclick = async () => { cerrarMenus(); if (await salirDePagina()) salir(); };   // con cambios sin guardar, pregunta primero
@@ -158,6 +160,7 @@ function exigirCambioDeClave() {
       </form>`, { cerrable: false });
     const err = d.querySelector('#e-clave');
     ojosClave(d);
+    d.querySelector('#c-act').focus();   // el cursor empieza en la clave temporal, dentro del campo
     d.querySelector('#c-salir').onclick = salir;
     d.querySelector('#f-clave').addEventListener('submit', async e => {
       e.preventDefault(); err.hidden = true;

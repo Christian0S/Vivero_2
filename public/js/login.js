@@ -17,6 +17,8 @@ form.addEventListener('submit', async e => {
   btn.innerHTML = '<span class="spinner"></span> Ingresando…';
   try {
     await api('/auth/login', { method: 'POST', body: { email: email.value, password: pass.value } });
+    // 5B.13: los filtros recordados son de la sesión anterior: quien entra empieza con los de siempre
+    try { Object.keys(sessionStorage).filter(k => k.startsWith('filtros:')).forEach(k => sessionStorage.removeItem(k)); } catch { /* sin almacenamiento */ }
     location.replace('/app.html');
   } catch (ex) {
     err.textContent = ex.message; err.hidden = false;

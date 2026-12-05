@@ -47,6 +47,7 @@ const { verificarOrigen } = require('../compartido/auth');
   app.use('/api/catalogo', require('./routes/catalogo')(db));   // público
   app.use('/api/proveedores', require('./routes/proveedores')(db));
   app.use('/api/mi-proveedor', require('./routes/mi-proveedor')(db));
+  app.use('/api/mi-catalogo', require('./routes/mi-catalogo')(db));   // 5B.14: «Mis artículos» del proveedor
   app.use('/api/interno', require('./routes/interno')(db));   // 5B.4: confirmaciones que pide el servicio de identidad
   app.use('/api/telefonos', require('./routes/telefonos')(db));
   app.use('/api/productos', require('./routes/productos')(db));

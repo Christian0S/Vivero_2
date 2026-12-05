@@ -4,6 +4,8 @@ import { calcularPrecioVenta, precioSugerido, gananciaDesdePrecio } from '../pre
 import { campoNumero, leerNumero, ponerNumero } from '../numeros.js';
 import { prepararFoto, seccionFotos } from '../fotos-producto.js';
 import { galeria } from '../galeria.js';
+import { pesos } from '../catalogo-proveedor.js';
+import { filtroEstado, filtroCategoria } from '../filtros.js';
 export const title = 'Inventario';
 
 // Nivel de unidades: Alto (más del doble del mínimo), Medio (hasta el doble), Bajo (en el mínimo o menos), Agotado (0).
@@ -13,26 +15,26 @@ const nivelUnidades = p => p.stock <= 0 ? ['agotado', 'Agotado'] : p.stock <= p.
 
 export async function render(root, { user, params, alive }) {
   const editor = user.permisos.includes('inventario.editar');
-  const st = { q: '', cat: '', bajo: params.get('bajo') === '1', inactivos: false };
+  const st = { q: '', bajo: params.get('bajo') === '1' };
   // Las categorías salen de la tabla de categorías (no de los productos): así aparecen también las nuevas, aún sin productos
   let [data, categorias] = await Promise.all([api('/productos'), api('/categorias')]);
   if (!alive()) return;
-  const cats = categorias.map(c => c.nombre);
 
   root.innerHTML = `<div class="page-head"><div><h1>Inventario</h1><p id="count"></p></div>${editor ? '<button class="btn primary" id="nuevo" type="button">Nuevo producto</button>' : ''}</div>
     <div class="toolbar">
-      <input class="input" id="q" type="search" placeholder="Buscar producto o proveedor…" aria-label="Buscar">
+      <input class="input" id="q" type="search" placeholder="Buscar por producto, alias o proveedor…" aria-label="Buscar">
+      <div id="filtro-cat"></div>${editor ? '<div id="estados"></div>' : ''}
       <label class="switch"><input type="checkbox" id="bajo" ${st.bajo ? 'checked' : ''}> Solo pocas unidades</label>
-      ${editor ? '<label class="switch"><input type="checkbox" id="inactivos"> Mostrar inactivos</label>' : ''}
     </div>
-    <div class="chips" id="chips" style="margin-bottom:1rem">${['', ...cats].map(c => `<button class="chip" type="button" data-c="${esc(c)}" aria-pressed="${c === ''}">${esc(c || 'Todas')}</button>`).join('')}</div>
-    <div class="card"><div class="table-wrap"><table><thead><tr>${editor ? '<th class="acts-col"><span class="sr-only">Acciones</span></th>' : ''}<th>Producto</th><th class="num">Precio</th><th class="num">Disponibles</th><th>Categoría</th><th>Proveedor</th></tr></thead><tbody id="rows"></tbody></table></div></div>`;
+    <div class="card"><div class="table-wrap"><table><thead><tr>${editor ? '<th class="acts-col"><span class="sr-only">Acciones</span></th>' : ''}<th>Producto</th><th class="num">Precio</th><th class="num">Disponibles</th><th>Categoría</th><th>Proveedores</th></tr></thead><tbody id="rows"></tbody></table></div></div>`;
 
   const rows = root.querySelector('#rows'), count = root.querySelector('#count');
   function draw() {
     const q = norm(st.q);
-    const list = data.filter(p => (!st.cat || p.categoria === st.cat) && (!st.bajo || p.stock <= p.stock_minimo) && (!q || norm(p.nombre + ' ' + (p.alias || '') + ' ' + (p.proveedor || '')).includes(q)));
+    const cat = fCat.nombre();
+    const list = data.filter(p => (!fEstado || fEstado.coincide(p.activo)) && (!cat || p.categoria === cat) && (!st.bajo || p.stock <= p.stock_minimo) && (!q || norm(p.nombre + ' ' + (p.alias || '') + ' ' + (p.proveedor || '')).includes(q)));
     count.textContent = `${list.length} de ${data.length} productos`;
+    if (fEstado && todos) fEstado.contar(data.filter(p => p.activo === false).length);
     rows.innerHTML = list.map(p => {
       const off = p.activo === false;
       const [nivel, etiqueta] = nivelUnidades(p);
@@ -47,7 +49,11 @@ export async function render(root, { user, params, alive }) {
     }).join('') || `<tr><td colspan="${editor ? 6 : 5}" class="empty">No hay productos con esos filtros.</td></tr>`;
     settleImages(rows);
   }
-  const cargar = async () => { data = await api('/productos' + (st.inactivos ? '?inactivos=1' : '')); draw(); };
+  // 5B.13: «Inactivos» y «Todos» piden también los inactivos (solo quien edita los ve)
+  let todos = false;
+  const cargar = async () => { todos = !!fEstado && fEstado.valor() !== 'activos'; data = await api('/productos' + (todos ? '?inactivos=1' : '')); draw(); };
+  const fEstado = editor ? filtroEstado(root.querySelector('#estados'), { pantalla: 'inventario', alCambiar: () => cargar().catch(ex => toast(ex.message, 'error')) }) : null;
+  const fCat = filtroCategoria(root.querySelector('#filtro-cat'), { pantalla: 'inventario', categorias: categorias.map(c => ({ id: c.id, nombre: c.nombre })), alCambiar: () => draw() });
 
   // ── Formulario de producto (crear y editar) ──
   async function formulario(p) {
@@ -57,7 +63,7 @@ export async function render(root, { user, params, alive }) {
       [op, categorias, valoresPrevios] = await Promise.all([api('/productos/opciones'), api('/categorias'), p ? api(`/productos/${p.id}/caracteristicas`) : []]);
     } catch (ex) { toast(ex.message, 'error'); return; }
     const valores = Object.fromEntries(valoresPrevios.map(k => [k.id, k.valor]));   // lo escrito se recuerda aunque se cambie de categoría y se vuelva
-    const v = p || { nombre: '', alias: '', descripcion: '', categoria_id: '', proveedor_id: '', precio_base: '', costo_transporte: 0, pct_ganancia: 20, pct_iva: op.defaults.iva, stock: 0, stock_minimo: op.defaults.stock_minimo };
+    const v = p || { nombre: '', alias: '', descripcion: '', categoria_id: '', proveedores: [], precio_base: '', costo_transporte: 0, pct_ganancia: 20, pct_iva: op.defaults.iva, stock: 0, stock_minimo: op.defaults.stock_minimo };
     const sel = (valor, items, vacio) => `<option value="">${vacio}</option>${items.map(i => `<option value="${i.id}" ${i.id === valor ? 'selected' : ''}>${esc(i.etiqueta)}</option>`).join('')}`;
     // Al editar, la foto principal (o la de la categoría si no tiene) acompaña al título y se cambia desde el ícono.
     // Las demás fotos son para el detalle del producto (Fase 4C).
@@ -74,9 +80,15 @@ export async function render(root, { user, params, alive }) {
           <div class="field"><label for="f-nom">Nombre</label><input class="input" id="f-nom" maxlength="120" value="${esc(v.nombre)}" required></div>
           <div class="field"><label for="f-ali">Alias <span class="muted">(opcional)</span></label><input class="input" id="f-ali" maxlength="60" value="${esc(v.alias || '')}" placeholder="Como lo piden los clientes"></div>
           <div class="field"><label for="f-cat">Categoría</label><select class="input" id="f-cat">${sel(v.categoria_id, op.categorias.filter(c => c.activo || c.id === v.categoria_id).map(c => ({ id: c.id, etiqueta: c.activo ? c.nombre : `${c.nombre} (inactiva)` })), 'Elige una categoría…')}</select></div>
-          <div class="field"><label for="f-prov">Proveedor habitual</label><select class="input" id="f-prov"></select><span class="hint" id="f-prov-nota"></span></div>
         </div>
         <div class="field"><label for="f-des">Descripción <span class="muted">(opcional)</span></label><textarea class="input" id="f-des" maxlength="500">${esc(v.descripcion || '')}</textarea></div>
+        <p class="form-section" id="f-provs-tit">Proveedores que lo suministran</p>
+        <div class="provs" role="group" aria-labelledby="f-provs-tit">
+          <ul class="provs-lista" id="f-provs-lista"></ul>
+          <div class="field provs-agregar"><label for="f-prov">Agregar un proveedor</label><select class="input" id="f-prov"></select>
+            <span class="hint" id="f-prov-nota">Las unidades son unas solas, vengan de quien vengan. Enlaza el artículo de su catálogo para comparar su precio por unidad.</span></div>
+          <input type="hidden" id="f-provs">
+        </div>
         <p class="form-section">Costo y precio</p>
         <div class="form-3">
           <div class="field"><label for="f-base">Costo unitario</label><input class="input" id="f-base" type="number" inputmode="numeric" min="0" step="1" value="${esc(v.precio_base)}"><span class="hint">Antes de impuestos.</span></div>
@@ -162,17 +174,63 @@ export async function render(root, { user, params, alive }) {
       if (g !== null) ponerNumero($('#f-gan'), g, 2);
       notas();
     };
-    // El proveedor se elige entre los de LA categoría del producto (activos); si cambia la categoría, la lista cambia
+    // 5B.15: proveedores que suministran el producto (ninguno, uno o varios). Cada uno puede enlazar el artículo de su catálogo:
+    // así se ve su precio por unidad al lado del de los demás. Si un proveedor no tiene la categoría del producto, se le agrega al guardar.
+    const provs = (v.proveedores || []).map(x => ({ ...x }));   // [{ proveedor_id, nombre, activo, articulo_id, articulo, precio, unidad, articulo_activo }]
+    const articulosDe = id => op.articulos.filter(a => a.proveedor_id === id);
+    const etiquetaArt = a => `${a.nombre} · ${pesos(a.precio)} por ${a.unidad.toLowerCase()}`;
     const pintarProveedores = () => {
-      const cat = Number($('#f-cat').value) || null, actual = Number($('#f-prov').value) || v.proveedor_id || null;
-      // un proveedor puede tener varias categorías (Fase 5A)
-      const lista = cat ? op.proveedores.filter(x => (x.categorias || [x.categoria_id]).includes(cat)) : [];
-      const items = lista.map(x => ({ id: x.id, etiqueta: x.nombre }));
-      if (p && p.categoria_id === cat && p.proveedor_id && !lista.some(x => x.id === p.proveedor_id)) items.unshift({ id: p.proveedor_id, etiqueta: `${p.proveedor} (inactivo)` });   // el que ya tenía, aunque esté inactivo
-      $('#f-prov').innerHTML = `<option value="">${cat ? 'Elige un proveedor…' : 'Elige primero una categoría'}</option>${items.map(x => `<option value="${x.id}" ${x.id === actual ? 'selected' : ''}>${esc(x.etiqueta)}</option>`).join('')}`;
-      $('#f-prov').disabled = !cat;
-      $('#f-prov-nota').textContent = cat && !items.length ? 'No hay proveedores activos de esta categoría. Crea o activa uno primero.' : '';
+      const cat = Number($('#f-cat').value) || null;
+      $('#f-provs-lista').innerHTML = provs.map(x => {
+        const arts = articulosDe(x.proveedor_id);
+        if (x.articulo_id && !arts.some(a => a.id === x.articulo_id))   // el enlazado ya no está activo: se conserva y se marca
+          arts.unshift({ id: x.articulo_id, nombre: `${x.articulo} (inactivo)`, precio: x.precio, unidad: x.unidad });
+        const sid = `f-prov-art-${x.proveedor_id}`;
+        return `<li class="provs-fila" data-prov="${x.proveedor_id}">
+          <span class="provs-nombre"><strong>${esc(x.nombre)}</strong>${x.activo === false ? ' <span class="badge">Inactivo</span>' : ''}</span>
+          <label class="sr-only" for="${sid}">Artículo del catálogo de ${esc(x.nombre)}</label>
+          <select class="input" id="${sid}" data-art="${x.proveedor_id}">
+            <option value="">${arts.length ? 'Sin enlazar a su catálogo' : 'Su catálogo no tiene artículos'}</option>
+            ${arts.map(a => `<option value="${a.id}" ${a.id === x.articulo_id ? 'selected' : ''}>${esc(etiquetaArt(a))}</option>`).join('')}
+          </select>
+          ${botonIcono('cerrar', `Quitar ${x.nombre}`, `data-quitar-prov="${x.proveedor_id}"`, `Quitar ${x.nombre} de los proveedores de este producto`)}</li>`;
+      }).join('') || '<li class="provs-vacia muted">Ningún proveedor todavía.</li>';
+      // para agregar: los activos que no están; primero los que ya tienen la categoría del producto
+      const libres = op.proveedores.filter(x => !provs.some(y => y.proveedor_id === x.id));
+      const deCat = libres.filter(x => cat && (x.categorias || [x.categoria_id]).includes(cat)), otros = libres.filter(x => !deCat.includes(x));
+      const opciones = l => l.map(x => `<option value="${x.id}">${esc(x.nombre)}${x.activo === false ? ' (inactivo)' : ''}</option>`).join('');
+      $('#f-prov').innerHTML = `<option value="">${libres.length ? 'Elige un proveedor…' : 'Ya están todos los proveedores activos'}</option>`
+        + (deCat.length ? `<optgroup label="Con esta categoría">${opciones(deCat)}</optgroup>` : '')
+        + (otros.length ? `<optgroup label="${cat ? 'Otros (se les agrega la categoría al guardar)' : 'Proveedores'}">${opciones(otros)}</optgroup>` : '');
+      $('#f-prov').disabled = !libres.length;
+      $('#f-provs').value = JSON.stringify(provs.map(x => [x.proveedor_id, x.articulo_id || null]));
     };
+    const cambioProveedores = () => { pintarProveedores(); $('#f-provs').dispatchEvent(new Event('change', { bubbles: true })); };
+    $('#f-prov').addEventListener('change', () => {
+      const x = op.proveedores.find(y => y.id === Number($('#f-prov').value));
+      if (!x) return;
+      const arts = articulosDe(x.id), cat = Number($('#f-cat').value) || null;
+      // si su catálogo tiene un solo artículo de la categoría del producto, se propone enlazarlo
+      const propuesto = arts.filter(a => a.categoria_id === cat);
+      const a = propuesto.length === 1 ? propuesto[0] : null;
+      provs.push({ proveedor_id: x.id, nombre: x.nombre, activo: x.activo !== false, articulo_id: a?.id ?? null, articulo: a?.nombre, precio: a?.precio, unidad: a?.unidad });
+      cambioProveedores();
+      d.querySelector(`[data-art="${x.id}"]`)?.focus();
+    });
+    $('#f-provs-lista').addEventListener('change', e => {
+      const s = e.target.closest('[data-art]'); if (!s) return;
+      const x = provs.find(y => y.proveedor_id === Number(s.dataset.art)), a = op.articulos.find(y => y.id === Number(s.value));
+      if (a) Object.assign(x, { articulo_id: a.id, articulo: a.nombre, precio: a.precio, unidad: a.unidad });
+      else if (!s.value) Object.assign(x, { articulo_id: null });
+      $('#f-provs').value = JSON.stringify(provs.map(y => [y.proveedor_id, y.articulo_id || null]));
+    });
+    $('#f-provs-lista').addEventListener('click', e => {
+      const b = e.target.closest('[data-quitar-prov]'); if (!b) return;
+      const i = provs.findIndex(y => y.proveedor_id === Number(b.dataset.quitarProv));
+      if (i >= 0) provs.splice(i, 1);
+      cambioProveedores();
+      (d.querySelector('[data-quitar-prov]') || $('#f-prov')).focus();
+    });
     // Características de la categoría elegida (las define el administrador en Categorías)
     const leerCars = () => d.querySelectorAll('[data-car]').forEach(el => { valores[el.dataset.car] = el.dataset.tipo === 'numero' ? (el.value.trim() ? String(leerNumero(el.value)) : '') : el.value; });
     const pintarCars = () => {
@@ -190,7 +248,7 @@ export async function render(root, { user, params, alive }) {
         : `<p class="hint">La categoría ${esc(cat.nombre)} aún no tiene características. Se definen en Categorías.</p>`;
       d.querySelectorAll('[data-tipo="numero"]').forEach(el => campoNumero(el, { decimales: 2 }));
     };
-    $('#f-cat').addEventListener('change', () => { leerCars(); $('#f-prov').value = ''; pintarProveedores(); pintarCars(); });
+    $('#f-cat').addEventListener('change', () => { leerCars(); pintarProveedores(); pintarCars(); });
     pintarProveedores(); pintarCars();
     ['#f-base', '#f-tra', '#f-gan', '#f-iva'].forEach(id => $(id).addEventListener('input', vista));
     $('#f-precio').addEventListener('input', precioAMano);
@@ -200,13 +258,15 @@ export async function render(root, { user, params, alive }) {
     $('[data-cancel]').onclick = () => d.close();
     $('form').addEventListener('submit', async e => {
       e.preventDefault(); err.hidden = true; const btn = e.submitter; btn.disabled = true;
-      const body = { nombre: $('#f-nom').value, alias: $('#f-ali').value, costo_transporte: num('#f-tra') ?? 0, descripcion: $('#f-des').value, categoria_id: Number($('#f-cat').value) || null, proveedor_id: Number($('#f-prov').value) || null,
+      const body = { nombre: $('#f-nom').value, alias: $('#f-ali').value, costo_transporte: num('#f-tra') ?? 0, descripcion: $('#f-des').value, categoria_id: Number($('#f-cat').value) || null,
+        proveedores: provs.map(x => ({ proveedor_id: x.proveedor_id, articulo_id: x.articulo_id || null })),
         precio_base: num('#f-base'), pct_ganancia: num('#f-gan'), pct_iva: num('#f-iva'), precio_venta: num('#f-precio'), stock: num('#f-stock'), stock_minimo: num('#f-min'), caracteristicas: {} };
       for (const el of d.querySelectorAll('[data-car]')) {   // solo las de la categoría elegida; vacío = sin valor
         if (el.dataset.tipo === 'numero') { const n = leerNumero(el.value); if (Number.isNaN(n)) { err.textContent = `Revisa el número en «${el.closest('.field').querySelector('label').firstChild.textContent}»`; err.hidden = false; btn.disabled = false; return; } body.caracteristicas[el.dataset.car] = n; }
         else body.caracteristicas[el.dataset.car] = el.value || null;
       }
-      try { await api(p ? `/productos/${p.id}` : '/productos', { method: p ? 'PUT' : 'POST', body }); }
+      let guardado;
+      try { guardado = await api(p ? `/productos/${p.id}` : '/productos', { method: p ? 'PUT' : 'POST', body }); }
       catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; revisar(); return; }
       // Primero se guardan los datos; solo si salió bien se sube la foto pendiente (la nueva queda principal y la anterior como evidencia)
       if (fotoPendiente) {
@@ -221,7 +281,8 @@ export async function render(root, { user, params, alive }) {
           if (principal) await api(`/productos/${p.id}/fotos/${principal.id}`, { method: 'DELETE' });   // queda guardada como evidencia
         } catch (ex) { toast(`Los datos se guardaron, pero la foto no se pudo quitar: ${ex.message}`, 'error'); }
       }
-      d.close(); toast(p ? 'Producto actualizado' : 'Producto creado'); await cargar();
+      const agregada = guardado?.categoria_agregada_a || [];
+      d.close(); toast((p ? 'Producto actualizado' : 'Producto creado') + (agregada.length ? `. La categoría se agregó a: ${agregada.join(', ')}` : '')); await cargar();
     });
     $('#f-nom').focus();
   }
@@ -241,9 +302,10 @@ export async function render(root, { user, params, alive }) {
           <div class="row"><span class="price">${money(p.precio_venta)}</span><span class="uds ${nivel}">${p.stock.toLocaleString('es-CO')} · ${aviso}</span></div>
           ${p.descripcion ? `<p class="detalle-desc">${esc(p.descripcion)}</p>` : '<p class="muted">Sin descripción.</p>'}
           ${listaCaracteristicas(cars)}
-          <dl class="detalle-datos">${dato('Mínimo de unidades', p.stock_minimo.toLocaleString('es-CO'))}${dato('Proveedor habitual', esc(p.proveedor || '—'))}
+          <dl class="detalle-datos">${dato('Mínimo de unidades', p.stock_minimo.toLocaleString('es-CO'))}${editor ? '' : dato('Proveedores', esc(p.proveedor || '—'))}
             ${editor ? dato('Costo unitario', money(p.precio_base)) + (p.costo_transporte ? dato('Transporte por unidad', money(p.costo_transporte)) + dato('Costo total', money(p.precio_base + p.costo_transporte)) : '') + dato('Ganancia', `${Number(p.pct_ganancia).toLocaleString('es-CO')} %`) + dato('IVA', `${Number(p.pct_iva).toLocaleString('es-CO')} %`) : ''}</dl>
         </div></article>
+      ${editor ? seccionProveedores(p) : ''}
       ${editor ? '<section class="fotos" id="d-fotos" aria-label="Galería del producto"></section>' : ''}
       <div class="dlg-actions">${editor ? '<button class="btn" type="button" data-editar>Editar</button>' : ''}<button class="btn primary" type="button" data-cerrar>Cerrar</button></div>`, { clase: 'wide', protegido: editor });
     const pintar = lista => galeria(d.querySelector('.detalle-galeria'), lista, { alt: p.nombre, respaldo: p.imagen_url });
@@ -265,6 +327,18 @@ export async function render(root, { user, params, alive }) {
     });
   }
 
+  // 5B.15: quién lo suministra y a qué precio (el de su catálogo, por su unidad; el más barato primero)
+  function seccionProveedores(p) {
+    const l = p.proveedores || [];
+    return `<section class="card card-pad provs-detalle" aria-labelledby="d-provs"><h3 id="d-provs">Proveedores que lo suministran</h3>
+      ${l.length ? `<div class="table-wrap"><table class="compacta"><thead><tr><th>Proveedor</th><th>Artículo de su catálogo</th><th class="num">Su precio</th></tr></thead><tbody>
+        ${l.map(x => `<tr><td>${esc(x.nombre)}${x.activo === false ? ' <span class="badge">Inactivo</span>' : ''}</td>
+          <td>${x.articulo ? esc(x.articulo) + (x.articulo_activo === false ? ' <span class="badge">Inactivo</span>' : '') : '<span class="muted">Sin enlazar</span>'}</td>
+          <td class="num">${x.precio != null ? `${pesos(x.precio)} <small class="muted">por ${esc(x.unidad.toLowerCase())}</small>` : '—'}</td></tr>`).join('')}
+      </tbody></table></div><p class="hint">Es el precio que cada proveedor publica en su catálogo. El costo del producto se define al recibir el pedido.</p>`
+      : '<p class="muted">Ningún proveedor todavía. Se agregan al editar el producto.</p>'}</section>`;
+  }
+
   function confirmarDesactivar(p) {
     const d = dialogo(`<h2>¿Desactivar ${esc(p.nombre)}?</h2><p class="muted" style="margin:.4rem 0 1rem">Dejará de verse en el catálogo y en las alertas. No se borra: puedes activarlo de nuevo cuando quieras.</p>
       <div class="dlg-actions"><button class="btn" data-cancel type="button">Cancelar</button><button class="btn primary" id="ok" type="button">Desactivar</button></div>`);
@@ -277,10 +351,6 @@ export async function render(root, { user, params, alive }) {
 
   root.querySelector('#q').addEventListener('input', debounce(e => { st.q = e.target.value; draw(); }));
   root.querySelector('#bajo').addEventListener('change', e => { st.bajo = e.target.checked; draw(); });
-  root.querySelector('#chips').addEventListener('click', e => {
-    const b = e.target.closest('.chip'); if (!b) return;
-    st.cat = b.dataset.c; root.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c === b))); draw();
-  });
   rows.addEventListener('click', async e => {
     const b = e.target.closest('[data-acc]'); if (!b) return;
     const p = data.find(x => x.id === Number(b.closest('tr').dataset.id)); if (!p) return;
@@ -292,7 +362,6 @@ export async function render(root, { user, params, alive }) {
   });
   if (editor) {
     root.querySelector('#nuevo').onclick = () => formulario();
-    root.querySelector('#inactivos').addEventListener('change', async e => { st.inactivos = e.target.checked; try { await cargar(); } catch (ex) { toast(ex.message, 'error'); } });
   }
-  draw();
+  if (fEstado && fEstado.valor() !== 'activos') await cargar(); else draw();   // se recuerda la elección de la sesión
 }

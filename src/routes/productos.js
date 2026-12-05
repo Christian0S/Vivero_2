@@ -1,8 +1,9 @@
 // Inventario. Ver: permiso inventario.ver. Crear, editar y activar/desactivar: inventario.editar.
+// 5B.15: los proveedores del producto (uno o varios) están en Abastecimiento; el stock es uno solo.
 // Precio de venta: si no se envía, el servidor pone el SUGERIDO (cálculo exacto redondeado para dar cambio fácil).
 // Si se envía (precio elegido a mano), la ganancia la recalcula el servidor a partir de ese precio: nunca quedan incoherentes.
 const express = require('express');
-const { requireAuth, requirePermiso } = require('../../compartido/auth');
+const { requireAuth, requirePermiso, tiene } = require('../../compartido/auth');
 const { precioSugerido, gananciaDesdePrecio } = require('../../compartido/precios');
 const almacen = require('../almacen');
 const repos = require('../repositorios');
@@ -39,14 +40,14 @@ async function validarCaracteristicas(negocio, categoriaId, obj) {
 }
 
 // costo_transporte: por unidad, hasta el vivero. Costo total = precio_base + costo_transporte (sobre él se calcula el precio).
-const CAMPOS = ['nombre', 'alias', 'descripcion', 'categoria_id', 'proveedor_id', 'precio_base', 'costo_transporte', 'pct_ganancia', 'pct_iva', 'precio_venta', 'stock', 'stock_minimo'];
+const CAMPOS = ['nombre', 'alias', 'descripcion', 'categoria_id', 'precio_base', 'costo_transporte', 'pct_ganancia', 'pct_iva', 'precio_venta', 'stock', 'stock_minimo'];
 const PRECIO_MAX = 2000000000;
 const entero = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 const decimal2 = (v, min, max) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max && Math.abs(v * 100 - Math.round(v * 100)) < 1e-6;
 
 // Devuelve { error } o { datos }. La existencia de categoría y proveedor se comprueba contra la base.
 async function validar(negocio, b, actual) {
-  for (const k of Object.keys(b)) if (!CAMPOS.includes(k) && k !== 'caracteristicas') return { error: `Campo no permitido: ${k}` };
+  for (const k of Object.keys(b)) if (!CAMPOS.includes(k) && k !== 'caracteristicas' && k !== 'proveedores') return { error: `Campo no permitido: ${k}` };
   const nombre = typeof b.nombre === 'string' ? b.nombre.trim() : '';
   if (nombre.length < 2 || nombre.length > 120) return { error: 'El nombre debe tener entre 2 y 120 caracteres' };
   const descripcion = b.descripcion == null ? '' : b.descripcion;
@@ -54,13 +55,8 @@ async function validar(negocio, b, actual) {
   const categoria = entero(b.categoria_id, 1, 2147483647) && await negocio.get('SELECT "CatNom", "CatAct" FROM "Categoria" WHERE "CatId" = $1', [b.categoria_id]);
   if (!categoria) return { error: 'Elige una categoría válida' };
   if (!categoria.activo && !(actual && actual.categoria_id === b.categoria_id)) return { error: 'Esa categoría está inactiva' };
-  if (!entero(b.proveedor_id, 1, 2147483647)) return { error: 'Elige un proveedor válido' };
-  // el proveedor debe suministrar la categoría del producto (puede tener varias: Fase 5A)
-  const prov = await negocio.get('SELECT "PrvAct", EXISTS (SELECT 1 FROM "ProveedorCategoria" WHERE "PrvCatPrvId" = $1 AND "PrvCatCatId" = $2) AS suministra FROM "Proveedor" WHERE "PrvId" = $1', [b.proveedor_id, b.categoria_id]);
-  if (!prov) return { error: 'Elige un proveedor válido' };
-  const mismo = actual && b.proveedor_id === actual.proveedor_id;       // al editar se tolera el proveedor que ya tenía
-  if (!prov.activo && !mismo) return { error: 'Ese proveedor está inactivo' };
-  if (!prov.suministra && !(mismo && b.categoria_id === actual.categoria_id)) return { error: 'Ese proveedor no suministra productos de esa categoría' };
+  const prov = await validarProveedores(negocio, b.proveedores, actual);
+  if (prov.error) return { error: prov.error };
   if (!entero(b.precio_base, 0, 100000000)) return { error: 'El costo debe ser un número entero de pesos, entre 0 y 100.000.000' };
   const transporte = b.costo_transporte == null ? (actual?.costo_transporte ?? 0) : b.costo_transporte;
   if (!entero(transporte, 0, 100000000)) return { error: 'El transporte debe ser un número entero de pesos, 0 o más' };
@@ -80,24 +76,64 @@ async function validar(negocio, b, actual) {
   if (!manual) precio_venta = precioSugerido(costoTotal, pct_ganancia, b.pct_iva);
   if (!entero(b.stock, 0, 1000000)) return { error: 'Las unidades disponibles deben ser un número entero, 0 o más' };
   if (!entero(b.stock_minimo, 0, 1000000)) return { error: 'El mínimo de unidades debe ser un número entero, 0 o más' };
-  const datos = { nombre, alias: alias || null, descripcion: descripcion.trim() || null, categoria_id: b.categoria_id, proveedor_id: b.proveedor_id,
+  const datos = { nombre, alias: alias || null, descripcion: descripcion.trim() || null, categoria_id: b.categoria_id,
     precio_base: b.precio_base, costo_transporte: transporte, pct_ganancia, pct_iva: b.pct_iva, precio_venta, stock: b.stock, stock_minimo: b.stock_minimo };
   const car = await validarCaracteristicas(negocio, b.categoria_id, b.caracteristicas);
   if (car.error) return { error: car.error };
-  return { datos, imagen: logos.urlCategoria(b.categoria_id), valores: car.valores };
+  return { datos, imagen: logos.urlCategoria(b.categoria_id), valores: car.valores, proveedores: prov.lista };
+}
+
+// 5B.15: proveedores que suministran el producto (tabla Abastecimiento). Ninguno, uno o varios; el stock es uno solo.
+// Recibe [{ proveedor_id, articulo_id? }] (la lista completa); sin enviar = al crear ninguno, al editar se conservan.
+// articulo_id: artículo del catálogo de ESE proveedor (5B.14) que corresponde, para comparar su precio por unidad.
+// Un artículo inactivo solo se conserva si ya estaba enlazado. Un proveedor inactivo sí se puede elegir (5B.12: solo no recibe pedidos). Devuelve { error } o { lista | null }.
+const MAX_PROVEEDORES = 20;
+async function validarProveedores(negocio, lista, actual) {
+  if (lista == null) return { lista: null };
+  if (!Array.isArray(lista) || lista.length > MAX_PROVEEDORES) return { error: `Indica hasta ${MAX_PROVEEDORES} proveedores` };
+  const ya = actual ? new Map((await negocio.all('SELECT "AbaPrvId", "AbaPrvArtId" FROM "Abastecimiento" WHERE "AbaProId" = $1 AND "AbaAct"', [actual.id])).map(x => [x.proveedor_id, x.articulo_id])) : new Map();
+  const vistos = new Set(), salida = [];
+  for (const x of lista) {
+    if (!x || typeof x !== 'object' || Object.keys(x).some(k => k !== 'proveedor_id' && k !== 'articulo_id')) return { error: 'Los proveedores no tienen un formato válido' };
+    if (!entero(x.proveedor_id, 1, 2147483647)) return { error: 'Elige un proveedor válido' };
+    if (vistos.has(x.proveedor_id)) return { error: 'Un proveedor está repetido en la lista' };
+    vistos.add(x.proveedor_id);
+    const articulo = x.articulo_id ?? null;
+    if (articulo !== null && !entero(articulo, 1, 2147483647)) return { error: 'Elige un artículo válido del catálogo del proveedor' };
+    salida.push({ proveedor_id: x.proveedor_id, articulo_id: articulo });
+  }
+  if (!salida.length) return { lista: [] };
+  const provs = new Map((await negocio.all('SELECT "PrvId", "PrvNom", "PrvAct" FROM "Proveedor" WHERE "PrvId" = ANY($1::int[])', [[...vistos]])).map(v => [v.id, v]));
+  const arts = salida.filter(x => x.articulo_id).map(x => x.articulo_id);
+  const artis = new Map((arts.length ? await negocio.all('SELECT "PrvArtId", "PrvArtPrvId", "PrvArtNom", "PrvArtAct" FROM "ProveedorArticulo" WHERE "PrvArtId" = ANY($1::int[])', [arts]) : []).map(a => [a.id, a]));
+  for (const x of salida) {
+    const v = provs.get(x.proveedor_id);
+    if (!v) return { error: 'Elige un proveedor válido' };
+    if (!x.articulo_id) continue;
+    const a = artis.get(x.articulo_id);
+    if (!a || a.proveedor_id !== v.id) return { error: `Ese artículo no es del catálogo de ${v.nombre}` };
+    if (!a.activo && ya.get(v.id) !== a.id) return { error: `El artículo «${a.nombre}» de ${v.nombre} está inactivo` };
+  }
+  return { lista: salida };
 }
 
 module.exports = ({ negocio }) => {
   const r = express.Router();
   r.use(requireAuth(), requirePermiso('inventario.ver'));
   const editar = requirePermiso('inventario.editar');
-  const soloEditor = req => req.user.permisos.includes('inventario.editar');
+  const soloEditor = req => tiene(req.user, 'inventario.editar');
 
   // Quien edita ve además costos, márgenes y productos inactivos; quien solo consulta, no.
-  const SELECT_BASE = `p."ProId", p."ProNom", p."ProAli", p."ProDes", p."ProImaUrl", p."ProSto", p."ProStoMin", p."ProPreVen", c."CatNom" AS categoria, v."PrvNom" AS proveedor,
+  const SELECT_BASE = `p."ProId", p."ProNom", p."ProAli", p."ProDes", p."ProImaUrl", p."ProSto", p."ProStoMin", p."ProPreVen", c."CatNom" AS categoria,
+    (SELECT string_agg(v."PrvNom", ', ' ORDER BY v."PrvNom") FROM "Abastecimiento" a JOIN "Proveedor" v ON v."PrvId" = a."AbaPrvId" WHERE a."AbaProId" = p."ProId" AND a."AbaAct") AS proveedor,
     (SELECT '/api/archivos/' || f."ProFotMinId" FROM "ProductoFoto" f WHERE f."ProFotProId" = p."ProId" AND f."ProFotPri") AS foto_mini_url`;
-  const SELECT_EDITOR = `${SELECT_BASE}, p."ProCatId", p."ProPrvId", p."ProPreBas", p."ProCosTra", p."ProPctGan", p."ProPctIva", p."ProAct"`;
-  const FROM = `FROM "Producto" p LEFT JOIN "Categoria" c ON c."CatId" = p."ProCatId" LEFT JOIN "Proveedor" v ON v."PrvId" = p."ProPrvId"`;
+  // 5B.15: quien edita ve cada proveedor con el artículo enlazado de su catálogo y su precio por unidad (el más barato primero)
+  const SELECT_EDITOR = `${SELECT_BASE}, p."ProCatId", p."ProPreBas", p."ProCosTra", p."ProPctGan", p."ProPctIva", p."ProAct",
+    (SELECT coalesce(json_agg(json_build_object('proveedor_id', v."PrvId", 'nombre', v."PrvNom", 'activo', v."PrvAct", 'articulo_id', x."PrvArtId", 'articulo', x."PrvArtNom",
+        'precio', x."PrvArtPreUni", 'unidad', x."PrvArtUni", 'articulo_activo', x."PrvArtAct") ORDER BY x."PrvArtPreUni" NULLS LAST, v."PrvNom"), '[]')
+      FROM "Abastecimiento" a JOIN "Proveedor" v ON v."PrvId" = a."AbaPrvId" LEFT JOIN "ProveedorArticulo" x ON x."PrvArtId" = a."AbaPrvArtId"
+      WHERE a."AbaProId" = p."ProId" AND a."AbaAct") AS proveedores`;
+  const FROM = `FROM "Producto" p LEFT JOIN "Categoria" c ON c."CatId" = p."ProCatId"`;
   const fila = id => negocio.get(`SELECT ${SELECT_EDITOR} ${FROM} WHERE p."ProId" = $1`, [id]);
   const idValido = s => (/^[1-9][0-9]{0,9}$/.test(s) && Number(s) <= 2147483647 ? Number(s) : null);
   // Guarda los valores de características dentro de la transacción. Quita los que no son de la categoría actual.
@@ -121,6 +157,35 @@ module.exports = ({ negocio }) => {
       JOIN "Caracteristica" k ON k."CarCatId" = p."ProCatId" AND k."CarAct" ${soloPublicas ? 'AND k."CarPub"' : ''}
       JOIN "ProductoCaracteristica" pc ON pc."ProCarProId" = p."ProId" AND pc."ProCarCarId" = k."CarId"
     WHERE p."ProId" = $1 ORDER BY k."CarOrd", k."CarNom"`, [id]);
+  // 5B.15: guarda la lista de proveedores del producto dentro de la transacción. Nada se borra: el que sale queda inactivo
+  // y si vuelve se activa la misma fila. Cada proveedor recibe la categoría del producto si aún no la tenía (como en la 5B.14).
+  // Devuelve { cambio: [antes, después] | null, categorias: [proveedores a los que se agregó la categoría] }.
+  async function guardarProveedores(t, req, id, categoriaId, lista) {
+    const filas = await t.all(`SELECT a."AbaId", a."AbaPrvId", a."AbaPrvArtId", a."AbaAct", v."PrvNom", x."PrvArtNom" FROM "Abastecimiento" a
+      JOIN "Proveedor" v ON v."PrvId" = a."AbaPrvId" LEFT JOIN "ProveedorArticulo" x ON x."PrvArtId" = a."AbaPrvArtId" WHERE a."AbaProId" = $1`, [id]);
+    const porProv = new Map(filas.map(f => [f.proveedor_id, f]));
+    const texto = async () => (await t.all(`SELECT v."PrvNom", x."PrvArtNom" FROM "Abastecimiento" a JOIN "Proveedor" v ON v."PrvId" = a."AbaPrvId"
+        LEFT JOIN "ProveedorArticulo" x ON x."PrvArtId" = a."AbaPrvArtId" WHERE a."AbaProId" = $1 AND a."AbaAct" ORDER BY v."PrvNom"`, [id]))
+      .map(x => x.articulo ? `${x.nombre} («${x.articulo}»)` : x.nombre).join(', ') || null;
+    const antes = await texto();
+    if (lista) {
+      for (const x of lista) {
+        const f = porProv.get(x.proveedor_id);
+        if (!f) await t.run('INSERT INTO "Abastecimiento"("AbaProId", "AbaPrvId", "AbaPrvArtId", "AbaCrePor", "AbaActPor") VALUES ($1, $2, $3, $4, $4)', [id, x.proveedor_id, x.articulo_id, req.user.id]);
+        else if (!f.activo || f.articulo_id !== x.articulo_id)
+          await t.run('UPDATE "Abastecimiento" SET "AbaAct" = true, "AbaPrvArtId" = $1, "AbaActEn" = now(), "AbaActPor" = $2 WHERE "AbaId" = $3', [x.articulo_id, req.user.id, f.id]);
+      }
+      const quedan = new Set(lista.map(x => x.proveedor_id));
+      for (const f of filas) if (f.activo && !quedan.has(f.proveedor_id))
+        await t.run('UPDATE "Abastecimiento" SET "AbaAct" = false, "AbaActEn" = now(), "AbaActPor" = $1 WHERE "AbaId" = $2', [req.user.id, f.id]);
+    }
+    // la categoría del producto pasa a cada proveedor activo de la lista que aún no la tenga (también si cambió la categoría)
+    const agregadas = await t.all(`INSERT INTO "ProveedorCategoria"("PrvCatPrvId", "PrvCatCatId")
+        SELECT a."AbaPrvId", $2 FROM "Abastecimiento" a WHERE a."AbaProId" = $1 AND a."AbaAct" ON CONFLICT DO NOTHING RETURNING "PrvCatPrvId"`, [id, categoriaId]);
+    const categorias = agregadas.length ? (await t.all('SELECT "PrvNom" FROM "Proveedor" WHERE "PrvId" = ANY($1::int[]) ORDER BY "PrvNom"', [agregadas.map(x => x.proveedor_id)])).map(x => x.nombre) : [];
+    const despues = await texto();
+    return { cambio: antes !== despues ? [antes, despues] : null, categorias };
+  }
   const auditar = (t, req, accion, id, detalle) => t.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudEntId", "AudDet") VALUES ($1,$2,'producto',$3,$4)`, [req.user.id, accion, id, detalle]);
 
   r.get('/', async (req, res) => {
@@ -131,51 +196,63 @@ module.exports = ({ negocio }) => {
 
   // Lo que necesita el formulario: categorías, proveedores activos y los valores por defecto de Parámetros
   r.get('/opciones', editar, async (req, res) => {
-    const [categorias, proveedores, params] = await Promise.all([
+    const [categorias, proveedores, articulos, params] = await Promise.all([
       negocio.all('SELECT "CatId", "CatNom", "CatAct" FROM "Categoria" ORDER BY "CatNom"'),
-      negocio.all(`SELECT p."PrvId", p."PrvNom", p."PrvCatId", c."CatNom" AS categoria,
+      negocio.all(`SELECT p."PrvId", p."PrvNom", p."PrvCatId", p."PrvAct", c."CatNom" AS categoria,
           (SELECT array_agg(pc."PrvCatCatId") FROM "ProveedorCategoria" pc WHERE pc."PrvCatPrvId" = p."PrvId") AS categorias
-        FROM "Proveedor" p LEFT JOIN "Categoria" c ON c."CatId" = p."PrvCatId" WHERE p."PrvAct" ORDER BY p."PrvNom"`),
+        FROM "Proveedor" p LEFT JOIN "Categoria" c ON c."CatId" = p."PrvCatId" ORDER BY p."PrvAct" DESC, p."PrvNom"`),   // 5B.12: los inactivos también se eligen
+      // 5B.15: artículos activos del catálogo de cada proveedor, para enlazarlos y comparar precios
+      negocio.all(`SELECT "PrvArtId", "PrvArtPrvId", "PrvArtCatId", "PrvArtNom", "PrvArtUni", "PrvArtPreUni" FROM "ProveedorArticulo" WHERE "PrvArtAct" ORDER BY "PrvArtNom"`),
       negocio.all(`SELECT "ParCla", "ParVal" FROM "Parametro" WHERE "ParCla" IN ('inventario.iva_por_defecto', 'inventario.stock_minimo_por_defecto')`),
     ]);
     const v = Object.fromEntries(params.map(p => [p.clave, Number(p.valor)]));
-    res.json({ categorias, proveedores, defaults: { iva: v['inventario.iva_por_defecto'] ?? 19, stock_minimo: v['inventario.stock_minimo_por_defecto'] ?? 0 } });
+    res.json({ categorias, proveedores, articulos: articulos.map(a => ({ ...a, precio: Number(a.precio) })), defaults: { iva: v['inventario.iva_por_defecto'] ?? 19, stock_minimo: v['inventario.stock_minimo_por_defecto'] ?? 0 } });
   });
 
   r.post('/', editar, async (req, res) => {
-    const { error, datos, imagen, valores } = await validar(negocio, req.body || {}, null);
+    const { error, datos, imagen, valores, proveedores } = await validar(negocio, req.body || {}, null);
     if (error) return res.status(400).json({ error });
+    let categorias = [];
     const id = await negocio.tx(async t => {
-      const n = await t.get(`INSERT INTO "Producto"("ProNom", "ProDes", "ProCatId", "ProPrvId", "ProPreBas", "ProPctGan", "ProPctIva", "ProPreVen", "ProSto", "ProStoMin", "ProCrePor", "ProActPor", "ProImaUrl", "ProAli", "ProCosTra")
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,$12,$13,$14) RETURNING "ProId"`,
-        [datos.nombre, datos.descripcion, datos.categoria_id, datos.proveedor_id, datos.precio_base, datos.pct_ganancia, datos.pct_iva, datos.precio_venta, datos.stock, datos.stock_minimo, req.user.id, imagen, datos.alias, datos.costo_transporte]);
+      const n = await t.get(`INSERT INTO "Producto"("ProNom", "ProDes", "ProCatId", "ProPreBas", "ProPctGan", "ProPctIva", "ProPreVen", "ProSto", "ProStoMin", "ProCrePor", "ProActPor", "ProImaUrl", "ProAli", "ProCosTra")
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11,$12,$13) RETURNING "ProId"`,
+        [datos.nombre, datos.descripcion, datos.categoria_id, datos.precio_base, datos.pct_ganancia, datos.pct_iva, datos.precio_venta, datos.stock, datos.stock_minimo, req.user.id, imagen, datos.alias, datos.costo_transporte]);
       const car = await guardarCaracteristicas(t, n.id, datos.categoria_id, valores);
-      await auditar(t, req, 'producto_creado', n.id, JSON.stringify({ ...datos, ...(Object.keys(car).length ? { caracteristicas: car } : {}) }));
+      const prov = await guardarProveedores(t, req, n.id, datos.categoria_id, proveedores || []);
+      categorias = prov.categorias;
+      await auditar(t, req, 'producto_creado', n.id, JSON.stringify({ ...datos, proveedores: prov.cambio?.[1] ?? null, ...(categorias.length ? { categoria_agregada_a: categorias } : {}),
+        ...(Object.keys(car).length ? { caracteristicas: car } : {}) }));
       return n.id;
     });
-    res.status(201).json(await fila(id));
+    res.status(201).json({ ...(await fila(id)), categoria_agregada_a: categorias });
   });
 
   r.put('/:id', editar, async (req, res) => {
     const id = idValido(req.params.id);
     const antes = id && await negocio.get('SELECT * FROM "Producto" WHERE "ProId" = $1', [id]);
     if (!antes) return res.status(404).json({ error: 'El producto no existe' });
-    const { error, datos, imagen, valores } = await validar(negocio, req.body || {}, antes);
+    const { error, datos, imagen, valores, proveedores } = await validar(negocio, req.body || {}, antes);
     if (error) return res.status(400).json({ error });
     const cambios = {};
     for (const k of CAMPOS) if (String(antes[k] ?? null) !== String(datos[k] ?? null)) cambios[k] = [antes[k], datos[k]];
+    let categorias = [];
     await negocio.tx(async t => {
       const car = await guardarCaracteristicas(t, id, datos.categoria_id, valores);
       if (Object.keys(car).length) cambios.caracteristicas = car;
+      const prov = await guardarProveedores(t, req, id, datos.categoria_id, proveedores);
+      if (prov.cambio) cambios.proveedores = prov.cambio;
+      categorias = prov.categorias;
+      if (categorias.length) cambios.categoria_agregada_a = categorias;
       if (!Object.keys(cambios).length) return;   // guardar sin cambios no ensucia la auditoría
       // la imagen genérica sigue a la categoría (si cambia de categoría o si no tenía)
-      await t.run(`UPDATE "Producto" SET "ProNom"=$1, "ProDes"=$2, "ProCatId"=$3, "ProPrvId"=$4, "ProPreBas"=$5, "ProPctGan"=$6, "ProPctIva"=$7, "ProPreVen"=$8,
-        "ProSto"=$9, "ProStoMin"=$10, "ProActEn"=now(), "ProActPor"=$11, "ProAli"=$14, "ProCosTra"=$15,
-        "ProImaUrl" = CASE WHEN "ProCatId" IS DISTINCT FROM $3 OR "ProImaUrl" IS NULL THEN $13 ELSE "ProImaUrl" END WHERE "ProId"=$12`,
-        [datos.nombre, datos.descripcion, datos.categoria_id, datos.proveedor_id, datos.precio_base, datos.pct_ganancia, datos.pct_iva, datos.precio_venta, datos.stock, datos.stock_minimo, req.user.id, id, imagen, datos.alias, datos.costo_transporte]);
+      // (Producto.ProPrvId ya no se toca: los proveedores están en Abastecimiento, 5B.15)
+      await t.run(`UPDATE "Producto" SET "ProNom"=$1, "ProDes"=$2, "ProCatId"=$3, "ProPreBas"=$4, "ProPctGan"=$5, "ProPctIva"=$6, "ProPreVen"=$7,
+        "ProSto"=$8, "ProStoMin"=$9, "ProActEn"=now(), "ProActPor"=$10, "ProAli"=$13, "ProCosTra"=$14,
+        "ProImaUrl" = CASE WHEN "ProCatId" IS DISTINCT FROM $3 OR "ProImaUrl" IS NULL THEN $12 ELSE "ProImaUrl" END WHERE "ProId"=$11`,
+        [datos.nombre, datos.descripcion, datos.categoria_id, datos.precio_base, datos.pct_ganancia, datos.pct_iva, datos.precio_venta, datos.stock, datos.stock_minimo, req.user.id, id, imagen, datos.alias, datos.costo_transporte]);
       await auditar(t, req, 'producto_modificado', id, JSON.stringify(cambios));   // cada campo: [antes, después]
     });
-    res.json(await fila(id));
+    res.json({ ...(await fila(id)), categoria_agregada_a: categorias });
   });
 
   // Características del producto con su valor (para el detalle y el formulario)

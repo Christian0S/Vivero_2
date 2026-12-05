@@ -33,11 +33,11 @@ module.exports = ({ negocio }) => {
     // En un formulario de usuario, su propia empresa proveedora no cuenta como repetido (es el número de la empresa)
     const empresaDe = cuentaId ? (await negocio.get('SELECT "PrvId" FROM "Proveedor" WHERE $1 IN ("PrvCueId", "PrvTitCueId")', [cuentaId]))?.id : null;
     const otrosPrv = proveedores.filter(x => x.id !== empresaDe);
-    const otrosUsu = usuarios.filter(u => !(proveedorId && u.empresa?.id === proveedorId));   // el contacto de esta misma empresa: normal
+    const otrosUsu = usuarios.filter(u => !(proveedorId && u.empresa?.id === proveedorId));   // el personal o el titular de esta misma empresa: normal
     const bloquea = para === 'proveedor' && otrosPrv.length > 0;
     const partes = [];
     if (otrosPrv.length) partes.push(`${otrosPrv.length === 1 ? 'el proveedor' : 'los proveedores'} ${lista(otrosPrv.map(x => `${x.nombre} (${x.campo})`))}`);
-    if (otrosUsu.length) partes.push(`${otrosUsu.length === 1 ? 'el usuario' : 'los usuarios'} ${lista(otrosUsu.map(u => (u.empresa ? `${u.nombre} (contacto de ${u.empresa.nombre})` : u.nombre)))}`);
+    if (otrosUsu.length) partes.push(`${otrosUsu.length === 1 ? 'el usuario' : 'los usuarios'} ${lista(otrosUsu.map(u => (u.empresa ? `${u.nombre} (cuenta de ${u.empresa.nombre})` : u.nombre)))}`);
     const mensaje = !partes.length ? '' : `Este número ya lo tiene ${partes.join(' y ')}.${bloquea ? ' Cada empresa debe tener sus propios números: no se podrá guardar.' : ' Revisa que no sea un duplicado.'}`;
     res.json({ numero: t, bloquea, mensaje, proveedores: otrosPrv, usuarios: otrosUsu });
   });

@@ -77,61 +77,82 @@ const prueba = email => {
   }));
 };
 
-// 5B.4: la persona nueva de contacto de una empresa proveedora recibe sus datos para entrar a la cuenta de la empresa
-const contactoNuevo = (email, clave, { proveedor, nombre }) => enviar(email, `eres el contacto de ${proveedor}`, empresa => ({
-  titulo: 'Eres la nueva persona de contacto',
-  resumen: `Desde hoy atiendes a ${empresa} por parte de ${proveedor}.`,
+// 5B.4: la persona nueva del PERSONAL de una empresa proveedora (5B.10: así se llama la cuenta del día a día) recibe
+// sus datos para entrar a la cuenta de la empresa
+const contactoNuevo = (email, clave, { proveedor, nombre }) => enviar(email, `tu acceso como personal de ${proveedor}`, empresa => ({
+  titulo: 'Ya tienes acceso como personal',
+  resumen: `Desde hoy usas el sistema de ${empresa} por parte de ${proveedor}.`,
   bloques: [
     B.parrafo(`Hola, ${nombre}:`),
-    B.parrafo(`Quedaste registrado como la persona de contacto de ${proveedor} en el sistema de ${empresa}. La cuenta es de la empresa; estos son los datos para entrar:`),
+    B.parrafo(`Quedaste registrado como el personal de ${proveedor} en el sistema de ${empresa}: eres la persona encargada de revisarlo por parte de tu empresa. La cuenta es de la empresa; estos son los datos para entrar:`),
     B.datos([['Correo', email], ['Clave temporal', clave, { clave: true }]]),
     B.boton('Ingresar al sistema', enlace()),
     B.pasos(['Entra con el correo y la clave temporal.', 'El sistema te pedirá crear una contraseña nueva, solo tuya.',
-      'Revisa tus datos en «Persona de contacto».']),
+      'Revisa tus datos en «Personal».']),
     B.aviso('Cuida tu clave', 'No la compartas con nadie. Si no esperabas este mensaje, avísale al titular de tu empresa.', 'alerta'),
   ],
-  texto: `Hola, ${nombre}:\n\nQuedaste registrado como la persona de contacto de ${proveedor} en el sistema de ${empresa}.\n\n`
-    + `Entra en ${enlace()} con:\n  Correo: ${email}\n  Clave temporal: ${clave}\n\n`
-    + 'Qué sigue:\n  1. Entra con el correo y la clave temporal.\n  2. El sistema te pedirá crear una contraseña nueva, solo tuya.\n  3. Revisa tus datos en «Persona de contacto».\n\n'
+  texto: `Hola, ${nombre}:
+
+Quedaste registrado como el personal de ${proveedor} en el sistema de ${empresa}.
+
+`
+    + `Entra en ${enlace()} con:
+  Correo: ${email}
+  Clave temporal: ${clave}
+
+`
+    + 'Qué sigue:\n  1. Entra con el correo y la clave temporal.\n  2. El sistema te pedirá crear una contraseña nueva, solo tuya.\n  3. Revisa tus datos en «Personal».\n\n'
     + 'No compartas la clave con nadie. Si no esperabas este mensaje, avísale al titular de tu empresa.',
 }));
 
-// 5B.4: aviso a quienes administran proveedores y al titular: cambió la persona de contacto de una empresa
+const quienHizo = por => (por === 'titular' ? 'El titular de la empresa' : 'El administrador');
+
+// 5B.4: aviso a quienes administran proveedores y al titular: cambió el personal de una empresa
 const contactoCambiado = (email, { proveedor, antes, despues, cuenta, por }) => {
   const cuando = ahora();
   if (!antes) return contactoAgregado(email, { proveedor, despues, cuenta, por, cuando });
-  return enviar(email, `cambió el contacto de ${proveedor}`, () => ({
-    titulo: 'Cambió la persona de contacto',
-    resumen: `${proveedor} tiene una nueva persona de contacto.`,
+  return enviar(email, `cambió el personal de ${proveedor}`, () => ({
+    titulo: 'Cambió el personal',
+    resumen: `${proveedor} tiene una persona nueva como personal.`,
     bloques: [
       B.parrafo('Hola,'),
-      B.parrafo(`${por === 'titular' ? 'El titular de la empresa' : 'El administrador'} cambió a la persona de contacto de ${proveedor}. Quien atendía antes ya no puede entrar: se cerraron sus sesiones y su clave dejó de servir.`),
-      B.datos([['Empresa', proveedor], ['Antes', antes || 'Sin registrar'], ['Ahora', despues], ['Cuenta', cuenta], ['Fecha y hora', cuando]]),
-      B.parrafo('La persona anterior queda en el historial de contactos de la empresa; no se borra nada.'),
+      B.parrafo(`${quienHizo(por)} cambió al personal de ${proveedor}. La persona anterior ya no puede entrar: se cerraron sus sesiones y su clave dejó de servir.`),
+      B.datos([['Empresa', proveedor], ['Antes', antes], ['Ahora', despues], ['Cuenta', cuenta], ['Fecha y hora', cuando]]),
+      B.parrafo('La persona anterior queda en el historial de personas de la empresa; no se borra nada.'),
       B.aviso('¿No reconoces este cambio?', 'Avísale de inmediato al administrador.', 'alerta'),
     ],
-    texto: `Hola,\n\n${por === 'titular' ? 'El titular de la empresa' : 'El administrador'} cambió a la persona de contacto de ${proveedor} el ${cuando}.\n`
-      + `  Antes: ${antes || 'Sin registrar'}\n  Ahora: ${despues}\n  Cuenta: ${cuenta}\n\n`
-      + 'Quien atendía antes ya no puede entrar. La persona anterior queda en el historial de contactos de la empresa.\n'
+    texto: `Hola,
+
+${quienHizo(por)} cambió al personal de ${proveedor} el ${cuando}.
+`
+      + `  Antes: ${antes}
+  Ahora: ${despues}
+  Cuenta: ${cuenta}
+
+`
+      + 'La persona anterior ya no puede entrar. La persona anterior queda en el historial de personas de la empresa.\n'
       + '¿No reconoces este cambio? Avísale de inmediato al administrador.',
   }));
 };
 
-// La empresa no tenía persona de contacto y el titular la agregó (cuenta nueva)
-const contactoAgregado = (email, { proveedor, despues, cuenta, por, cuando }) => {
-  const quien = por === 'titular' ? 'El titular de la empresa' : 'El administrador';
-  return enviar(email, `nuevo contacto de ${proveedor}`, () => ({
-    titulo: 'Nueva persona de contacto',
-    resumen: `${proveedor} ya tiene persona de contacto.`,
-    bloques: [
-      B.parrafo('Hola,'),
-      B.parrafo(`${quien} registró a la persona de contacto de ${proveedor}, que no tenía. Se creó su cuenta y la clave temporal le llegó por correo.`),
-      B.datos([['Empresa', proveedor], ['Persona de contacto', despues], ['Cuenta', cuenta], ['Fecha y hora', cuando]]),
-      B.aviso('¿No reconoces este cambio?', 'Avísale de inmediato al administrador.', 'alerta'),
-    ],
-    texto: `Hola,\n\n${quien} registró a la persona de contacto de ${proveedor} el ${cuando}.\n  Persona: ${despues}\n  Cuenta: ${cuenta}\n\n`
-      + '¿No reconoces este cambio? Avísale de inmediato al administrador.',
-  }));
-};
+// La empresa no tenía personal y el titular o el administrador lo agregó (cuenta nueva)
+const contactoAgregado = (email, { proveedor, despues, cuenta, por, cuando }) => enviar(email, `nuevo personal de ${proveedor}`, () => ({
+  titulo: 'Nuevo personal',
+  resumen: `${proveedor} ya tiene personal.`,
+  bloques: [
+    B.parrafo('Hola,'),
+    B.parrafo(`${quienHizo(por)} registró al personal de ${proveedor}, que no tenía. Se creó su cuenta y la clave temporal le llegó por correo.`),
+    B.datos([['Empresa', proveedor], ['Personal', despues], ['Cuenta', cuenta], ['Fecha y hora', cuando]]),
+    B.aviso('¿No reconoces este cambio?', 'Avísale de inmediato al administrador.', 'alerta'),
+  ],
+  texto: `Hola,
+
+${quienHizo(por)} registró al personal de ${proveedor} el ${cuando}.
+  Persona: ${despues}
+  Cuenta: ${cuenta}
+
+`
+    + '¿No reconoces este cambio? Avísale de inmediato al administrador.',
+}));
 
 module.exports = { claveTemporal, claveCambiada, prueba, contactoNuevo, contactoCambiado };

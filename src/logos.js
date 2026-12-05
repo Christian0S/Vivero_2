@@ -17,7 +17,7 @@ const cuerpo = express.raw({ type: MIMES, limit: MAX_BYTES });
 const IMG = path.join(__dirname, '..', 'public', 'img');
 const MIME_EXT = { '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml' };
 // Una subida válida: dentro de su carpeta «subidas» y con un nombre seguro (nada de .. ni rutas absolutas)
-const SUBIDA = /^(identidad|categorias|proveedores)\/subidas\/[a-z0-9_-]+\.(png|webp|jpe?g)$/;
+const SUBIDA = /^(identidad|categorias|proveedores|articulos)\/subidas\/[a-z0-9_-]+\.(png|webp|jpe?g)$/;
 const esSubida = rel => SUBIDA.test(rel || '');
 // En pruebas (IMAGENES_SUBIDAS_DIR) las subidas van a una carpeta temporal: nunca se ensucia el proyecto
 const RAIZ_SUBIDAS = process.env.IMAGENES_SUBIDAS_DIR || IMG;
@@ -103,6 +103,12 @@ const proveedor = (id, nombre) => ({
   actual: async t => (await t.get('SELECT "PrvLogArc" FROM "Proveedor" WHERE "PrvId" = $1 FOR UPDATE', [id]))?.logo_archivo || null,
   fijar: (t, rel) => t.run('UPDATE "Proveedor" SET "PrvLogArc" = $1, "PrvActEn" = now() WHERE "PrvId" = $2', [rel, id]),
 });
+// 5B.14: foto de un artículo del catálogo de un proveedor (misma forma que el logo)
+const articulo = (id, nombre) => ({
+  tipo: 'articulos', nombre: `${almacen.slug(nombre)}_${id}`,
+  actual: async t => (await t.get('SELECT "PrvArtImaArc" FROM "ProveedorArticulo" WHERE "PrvArtId" = $1 FOR UPDATE', [id]))?.imagen_archivo || null,
+  fijar: (t, rel) => t.run('UPDATE "ProveedorArticulo" SET "PrvArtImaArc" = $1, "PrvArtActEn" = now() WHERE "PrvArtId" = $2', [rel, id]),
+});
 const urlProveedor = rel => (esSubida(rel) ? `/img/${rel}` : null);
 
 // ── Imagen de una categoría ──
@@ -119,4 +125,4 @@ async function enviarCategoria(negocio, req, res, id) {
   return enviar(req, res, { subida: c.imagen_archivo, instalacion: c.imagen_url, generica: 'categoria.svg' }, req.query.base === '1');
 }
 
-module.exports = { RAIZ_SUBIDAS, cuerpo, guardar, quitar, EMPRESA, deEmpresa, empresa, enviarEmpresa, proveedor, urlProveedor, categoria, urlCategoria, enviarCategoria, version, esSubida };
+module.exports = { RAIZ_SUBIDAS, cuerpo, guardar, quitar, EMPRESA, deEmpresa, empresa, enviarEmpresa, proveedor, articulo, urlProveedor, categoria, urlCategoria, enviarCategoria, version, esSubida };

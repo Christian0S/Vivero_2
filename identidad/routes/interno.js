@@ -9,7 +9,7 @@ const avisos = require('../lib/avisos');
 const { equipo } = require('../lib/equipo');
 const { hastaSql, bloqueadoHasta } = require('../lib/bloqueo');
 const correo = require('../../compartido/correo');
-const { requireAuth, requirePermiso } = require('../../compartido/auth');
+const { requireAuth, requirePermiso, PROHIBIDOS_PROVEEDOR } = require('../../compartido/auth');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -136,7 +136,7 @@ r.post('/cuentas/:id/nuevo-contacto', requirePermiso('usuarios.admin', 'proveedo
   let proveedor = texto(b.empresa, 120), titularId = UUID.test(b.titularId || '') ? b.titularId : null;
   if (!esAdmin) {
     const t = await preguntarNegocio(req, `titular-de/${id}`);
-    if (!t) return res.status(403).json({ error: 'Solo el titular de la empresa cambia a su persona de contacto' });
+    if (!t) return res.status(403).json({ error: 'Solo el titular de la empresa cambia a su personal' });
     proveedor = t.empresa; titularId = t.titularId;
   }
   const despues = texto(b.despues, 170);
@@ -158,24 +158,28 @@ r.post('/cuentas/:id/nuevo-contacto', requirePermiso('usuarios.admin', 'proveedo
   res.json({ email, emailAnterior: actual.email, claveTemporal: clave, correo: correo.estado, por, avisados });
 });
 
-// 5B.4: el TITULAR crea la cuenta de contacto de su empresa cuando aún no la tiene (el negocio confirma las dos cosas).
+// 5B.4: cuenta del PERSONAL (la del día a día; en la base, «contacto») de una empresa que aún no la tiene. 5B.10: la crea el
+// TITULAR (el negocio confirma que es titular de una empresa sin personal) o el administrador (el negocio ya lo validó).
 // La cuenta nace con rol Proveedor (quien la pide no lo elige); la clave temporal le llega a la persona y se avisa a quienes
 // administran proveedores y al titular. El negocio guarda sus datos y la vincula a la empresa.
-r.post('/cuentas/contacto-empresa', requirePermiso('proveedor.cambiar_contacto'), async (req, res) => {
+r.post('/cuentas/contacto-empresa', requirePermiso('usuarios.admin', 'proveedor.cambiar_contacto'), async (req, res) => {
   const b = req.body || {};
-  const t = await preguntarNegocio(req, 'empresa-sin-contacto');
-  if (!t) return res.status(403).json({ error: 'Solo el titular de una empresa sin persona de contacto la agrega' });
+  const esAdmin = req.user.permisos.includes('usuarios.admin');
+  const t = esAdmin ? { empresa: texto(b.empresa, 120), titularId: UUID.test(b.titularId || '') ? b.titularId : null } : await preguntarNegocio(req, 'empresa-sin-contacto');
+  if (!t) return res.status(403).json({ error: 'Solo el titular de una empresa sin personal lo agrega' });
+  if (!t.empresa) return res.status(400).json({ error: 'Falta la empresa' });
   const email = String(b.email || '').trim().toLowerCase(), despues = texto(b.despues, 170);
   if (!EMAIL.test(email) || email.length > 120) return res.status(400).json({ error: 'Escribe un correo válido para la cuenta de contacto' });
-  if (!despues) return res.status(400).json({ error: 'Falta el nombre de la persona de contacto' });
+  if (!despues) return res.status(400).json({ error: 'Falta el nombre de la persona' });
   const clave = claveTemporal();
   let c;
   try { c = await db.get(`INSERT INTO "Cuenta"("CueEma", "CuePas", "CueRolNom", "CueDebCamCla") VALUES ($1,$2,'proveedor',true) RETURNING "CueId"`, [email, await hash(clave)]); }
   catch (e) { if (e.code === '23505') return res.status(409).json({ error: 'Ya existe una cuenta con ese correo' }); throw e; }
-  await evento(db, req, { cuentaId: c.id, email, tipo: 'cuenta_creada', actorId: req.user.id, detalle: `rol proveedor; contacto de ${t.empresa}, por el titular` });
+  await evento(db, req, { cuentaId: c.id, email, tipo: 'cuenta_creada', actorId: req.user.id, detalle: `rol proveedor; personal de ${t.empresa}, por el ${esAdmin ? 'administrador' : 'titular'}` });
   const correo = await avisos.contactoNuevo(email, clave, { proveedor: t.empresa, nombre: despues });
-  const avisados = await avisarResponsables(t.titularId, { proveedor: t.empresa, antes: '', despues, cuenta: email, por: 'titular' });
-  res.status(201).json({ id: c.id, email, claveTemporal: clave, correo: correo.estado, por: 'titular', avisados });
+  const por = esAdmin ? 'administrador' : 'titular';
+  const avisados = await avisarResponsables(t.titularId, { proveedor: t.empresa, antes: '', despues, cuenta: email, por });
+  res.status(201).json({ id: c.id, email, claveTemporal: clave, correo: correo.estado, por, avisados });
 });
 
 // Matriz de permisos: quién puede ver (usuarios.admin o permisos.admin) y quién puede cambiar (permisos.admin)
@@ -185,7 +189,7 @@ r.get('/permisos', requirePermiso('usuarios.admin', 'permisos.admin'), async (re
     db.all('SELECT "PrmCod", "PrmDes" FROM "Permiso" ORDER BY "PrmCod"'),
     db.all('SELECT "RolPrmRolNom", "RolPrmPrmCod" FROM "RolPermiso"'),
   ]);
-  res.json({ roles, permisos, asignados });
+  res.json({ roles, permisos, asignados, prohibidosProveedor: PROHIBIDOS_PROVEEDOR });
 });
 
 r.put('/permisos', requirePermiso('permisos.admin'), async (req, res) => {
@@ -194,6 +198,8 @@ r.put('/permisos', requirePermiso('permisos.admin'), async (req, res) => {
   if (rol === 'administrador') return res.status(400).json({ error: 'El administrador siempre tiene todos los permisos' });
   if (!(await db.get('SELECT 1 FROM "Rol" WHERE "RolNom" = $1', [rol])) || !(await db.get('SELECT 1 FROM "Permiso" WHERE "PrmCod" = $1', [permiso])))
     return res.status(400).json({ error: 'Rol o permiso inexistente' });
+  if (otorgado && rol === 'proveedor' && PROHIBIDOS_PROVEEDOR.includes(permiso))
+    return res.status(400).json({ error: 'Ese permiso daría acceso a los productos, las categorías y los datos de todos los proveedores: no se otorga al rol Proveedor' });
   if (otorgado) await db.run('INSERT INTO "RolPermiso"("RolPrmRolNom", "RolPrmPrmCod") VALUES ($1,$2) ON CONFLICT DO NOTHING', [rol, permiso]);
   else await db.run('DELETE FROM "RolPermiso" WHERE "RolPrmRolNom" = $1 AND "RolPrmPrmCod" = $2', [rol, permiso]);
   await evento(db, req, { tipo: 'permisos_modificados', actorId: req.user.id, detalle: `${otorgado ? 'otorgó' : 'quitó'} ${permiso} a ${rol}` });

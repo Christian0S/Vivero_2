@@ -1,0 +1,126 @@
+// Paso 5B.14: catálogo propio de cada proveedor (lo que ofrece), aparte del Inventario del vivero.
+// Lo usan dos rutas: «Mis artículos» del proveedor (routes/mi-catalogo.js) y el detalle del proveedor (routes/proveedores.js).
+// Reglas:
+//   - la categoría es una de las del vivero (activa); si el proveedor aún no la tenía, se le agrega a su empresa;
+//   - el precio es el precio por UNIDAD del proveedor, tal cual (sin IVA ni ganancia); cada cambio queda en el historial;
+//   - nada se borra: un artículo se desactiva («ya no lo ofrezco») y se puede volver a activar.
+const logos = require('./logos');
+
+const SELECT = `a."PrvArtId", a."PrvArtPrvId", a."PrvArtCatId", c."CatNom" AS categoria, a."PrvArtNom", a."PrvArtDes", a."PrvArtUni", a."PrvArtPreUni",
+  a."PrvArtAct", a."PrvArtCreEn", a."PrvArtActEn", CASE WHEN a."PrvArtImaArc" IS NOT NULL THEN '/img/' || a."PrvArtImaArc" END AS imagen_url,
+  (SELECT count(*)::int FROM "ProveedorArticuloPrecio" h WHERE h."PrvArtPrePrvArtId" = a."PrvArtId") - 1 AS cambios_precio`;
+const FROM = 'FROM "ProveedorArticulo" a JOIN "Categoria" c ON c."CatId" = a."PrvArtCatId"';
+const CAMPOS = ['nombre', 'categoria_id', 'descripcion', 'unidad', 'precio', 'activo'];
+const COL = { nombre: 'PrvArtNom', categoria_id: 'PrvArtCatId', descripcion: 'PrvArtDes', unidad: 'PrvArtUni', precio: 'PrvArtPreUni', activo: 'PrvArtAct' };
+const PRECIO_MAX = 9999999999.99;
+
+const listar = (negocio, proveedorId) => negocio.all(`SELECT ${SELECT} ${FROM} WHERE a."PrvArtPrvId" = $1 ORDER BY a."PrvArtAct" DESC, lower(a."PrvArtNom")`, [proveedorId]);
+const uno = (q, proveedorId, id) => q.get(`SELECT ${SELECT} ${FROM} WHERE a."PrvArtPrvId" = $1 AND a."PrvArtId" = $2`, [proveedorId, id]);
+
+// Unidades de venta (Parámetros → Inventario): «Unidad, Docena, Bulto…»
+async function unidades(negocio) {
+  const v = (await negocio.get(`SELECT "ParVal" FROM "Parametro" WHERE "ParCla" = 'proveedores.unidades'`))?.valor || 'Unidad';
+  return [...new Set(v.split(',').map(x => x.trim()).filter(Boolean))];
+}
+
+// Devuelve { error, status } o { datos } con SOLO los campos recibidos. actual: el artículo que se edita (null al crear)
+async function validar(negocio, b, actual) {
+  const falla = (error, status = 400) => ({ error, status });
+  const extra = Object.keys(b).filter(k => !CAMPOS.includes(k));
+  if (extra.length) return falla(`No puedes cambiar: ${extra.join(', ')}`);
+  if (!actual) for (const k of ['nombre', 'categoria_id', 'unidad', 'precio']) if (!(k in b)) return falla('Indica el nombre, la categoría, la unidad y el precio');
+  const d = {};
+  if ('nombre' in b) {
+    const n = typeof b.nombre === 'string' ? b.nombre.trim().replace(/\s+/g, ' ') : '';
+    if (n.length < 2 || n.length > 120) return falla('El nombre lleva entre 2 y 120 caracteres');
+    d.nombre = n;
+  }
+  if ('descripcion' in b) {
+    const t = b.descripcion == null ? '' : typeof b.descripcion === 'string' ? b.descripcion.trim() : null;
+    if (t === null || t.length > 500) return falla('La descripción admite hasta 500 caracteres');
+    d.descripcion = t || null;
+  }
+  if ('categoria_id' in b) {
+    const id = b.categoria_id;
+    const c = Number.isInteger(id) && id > 0 && await negocio.get('SELECT "CatId", "CatNom", "CatAct" FROM "Categoria" WHERE "CatId" = $1', [id]);
+    if (!c) return falla('Elige una categoría de la lista');
+    if (!c.activo && actual?.categoria_id !== c.id) return falla(`La categoría ${c.nombre} está inactiva`);
+    d.categoria_id = c.id;
+  }
+  if ('unidad' in b) {
+    const u = typeof b.unidad === 'string' ? b.unidad.trim() : '';
+    if (!(await unidades(negocio)).includes(u) && u !== actual?.unidad) return falla('Elige una unidad de la lista');
+    d.unidad = u;
+  }
+  if ('precio' in b) {
+    const p = typeof b.precio === 'number' ? b.precio : NaN;
+    if (!Number.isFinite(p) || p <= 0 || p > PRECIO_MAX || Math.round(p * 100) !== p * 100) return falla('El precio por unidad debe ser un número mayor que cero (hasta 2 decimales)');
+    d.precio = p;
+  }
+  if ('activo' in b) {
+    if (typeof b.activo !== 'boolean') return falla('Indica si el artículo está activo');
+    d.activo = b.activo;
+  }
+  return { datos: d };
+}
+
+const auditar = (t, req, proveedorId, accion, detalle) => t.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudEntId", "AudDet") VALUES ($1, $2, 'proveedor', $3, $4)`,
+  [req.user.id, accion, proveedorId, JSON.stringify(detalle)]);
+// La categoría del artículo pasa a ser de la empresa si aún no lo era (devuelve true si se agregó)
+const agregarCategoria = async (t, proveedorId, categoriaId) =>
+  !!(await t.get('INSERT INTO "ProveedorCategoria"("PrvCatPrvId", "PrvCatCatId") VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING "PrvCatCatId"', [proveedorId, categoriaId]));
+const repetido = e => e.code === '23505' ? { status: 409, error: 'Ya hay un artículo con ese nombre en este catálogo' } : null;
+
+// por: 'proveedor' (desde «Mis artículos») | 'vivero' (desde el detalle del proveedor)
+async function crear(negocio, req, empresa, datos, por) {
+  try {
+    return await negocio.tx(async t => {
+      const n = await t.get(`INSERT INTO "ProveedorArticulo"("PrvArtPrvId", "PrvArtCatId", "PrvArtNom", "PrvArtDes", "PrvArtUni", "PrvArtPreUni", "PrvArtCrePor", "PrvArtActPor")
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING "PrvArtId"`, [empresa.id, datos.categoria_id, datos.nombre, datos.descripcion ?? null, datos.unidad, datos.precio, req.user.id]);
+      await t.run('INSERT INTO "ProveedorArticuloPrecio"("PrvArtPrePrvArtId", "PrvArtPreAnt", "PrvArtPreNue", "PrvArtPreCueId") VALUES ($1, NULL, $2, $3)', [n.id, datos.precio, req.user.id]);
+      const categoriaNueva = await agregarCategoria(t, empresa.id, datos.categoria_id);
+      const fila = await uno(t, empresa.id, n.id);
+      await auditar(t, req, empresa.id, 'articulo_creado', { articulo: n.id, nombre: fila.nombre, empresa: empresa.nombre, precio: fila.precio, unidad: fila.unidad, categoria: fila.categoria, categoriaNueva, por });
+      return { fila: { ...fila, categoria_nueva: categoriaNueva } };
+    });
+  } catch (e) { const r = repetido(e); if (r) return r; throw e; }
+}
+
+async function actualizar(negocio, req, empresa, id, datos, por) {
+  try {
+    return await negocio.tx(async t => {
+      const antes = await t.get(`SELECT ${SELECT} ${FROM} WHERE a."PrvArtPrvId" = $1 AND a."PrvArtId" = $2 FOR UPDATE OF a`, [empresa.id, id]);
+      if (!antes) return { status: 404, error: 'El artículo no existe' };
+      const cambios = Object.fromEntries(Object.entries(datos).filter(([k, v]) => antes[k] !== v));
+      if (!Object.keys(cambios).length) return { fila: antes };
+      const cols = Object.keys(cambios);
+      await t.run(`UPDATE "ProveedorArticulo" SET ${cols.map((k, i) => `"${COL[k]}" = $${i + 3}`).join(', ')}, "PrvArtActEn" = now(), "PrvArtActPor" = $${cols.length + 3}
+        WHERE "PrvArtPrvId" = $1 AND "PrvArtId" = $2`, [empresa.id, id, ...cols.map(k => cambios[k]), req.user.id]);
+      if ('precio' in cambios) await t.run('INSERT INTO "ProveedorArticuloPrecio"("PrvArtPrePrvArtId", "PrvArtPreAnt", "PrvArtPreNue", "PrvArtPreCueId") VALUES ($1, $2, $3, $4)', [id, antes.precio, cambios.precio, req.user.id]);
+      const categoriaNueva = 'categoria_id' in cambios && await agregarCategoria(t, empresa.id, cambios.categoria_id);
+      const fila = await uno(t, empresa.id, id);
+      const detalle = Object.fromEntries(cols.map(k => [k, [antes[k], fila[k]]]));
+      if (detalle.categoria_id) detalle.categoria = [antes.categoria, fila.categoria];
+      await auditar(t, req, empresa.id, 'articulo_modificado', { articulo: id, nombre: fila.nombre, empresa: empresa.nombre, cambios: detalle, categoriaNueva, por });
+      return { fila: { ...fila, categoria_nueva: categoriaNueva } };
+    });
+  } catch (e) { const r = repetido(e); if (r) return r; throw e; }
+}
+
+const precios = (negocio, proveedorId, id) => negocio.all(`SELECT h."PrvArtPreId", h."PrvArtPreAnt", h."PrvArtPreNue", h."PrvArtPreCreEn",
+    trim(coalesce(f."PerNom", '') || ' ' || coalesce(f."PerApe", '')) AS quien
+  FROM "ProveedorArticuloPrecio" h JOIN "ProveedorArticulo" a ON a."PrvArtId" = h."PrvArtPrePrvArtId"
+  LEFT JOIN "Perfil" f ON f."PerCueId" = h."PrvArtPreCueId"
+  WHERE a."PrvArtPrvId" = $1 AND a."PrvArtId" = $2 ORDER BY h."PrvArtPreId" DESC`, [proveedorId, id]);
+
+// Foto del artículo: como el logo del proveedor (public/img/articulos/subidas/…)
+async function cambiarFoto(negocio, req, empresa, id, quitar) {
+  const a = await uno(negocio, empresa.id, id);
+  if (!a) return { status: 404, error: 'El artículo no existe' };
+  const destino = logos.articulo(a.id, a.nombre);
+  if (quitar) await logos.quitar(negocio, req, destino);
+  else { const out = await logos.guardar(negocio, req, destino); if (out.error) return out; }
+  return { fila: await uno(negocio, empresa.id, id) };
+}
+
+module.exports = { listar, uno, unidades, validar, crear, actualizar, precios, cambiarFoto };

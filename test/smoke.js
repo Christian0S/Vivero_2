@@ -222,6 +222,25 @@ async function comoApp(c, db, sql) {
     check('...y rige para el siguiente login (proveedor ahora ve inventario)', (await pedir(P2.jar, '/api/productos')).status === 200);
     await pedir(A.jar, '/api/admin/permisos', { method: 'PUT', body: { rol: 'proveedor', permiso: 'inventario.ver', otorgado: false } });
     check('...y al quitarlo vuelve el 403', (await pedir((await entrar('proveedor@vivero.com')).jar, '/api/productos')).status === 403);
+    // 5B.11: regla fija: el proveedor nunca crea ni modifica productos ni categorías
+    for (const permiso of ['inventario.editar', 'categorias.admin', 'proveedores.editar']) {
+      const r = await pedir(A.jar, '/api/admin/permisos', { method: 'PUT', body: { rol: 'proveedor', permiso, otorgado: true } });
+      check(`5B.11: Permisos no deja otorgar ${permiso} al rol Proveedor (400, con la razón)`, r.status === 400 && /todos los proveedores/.test(r.json?.error), r.json?.error);
+    }
+    check('5B.11: la matriz de permisos dice cuáles nunca son para el proveedor', JSON.stringify((await pedir(A.jar, '/api/admin/permisos')).json.prohibidosProveedor) === JSON.stringify(['inventario.editar', 'categorias.admin', 'proveedores.editar']));
+    // aunque la base los tuviera (por ejemplo, otorgados antes de esta regla), el proveedor no los recibe ni le sirven
+    await idDb.query(`INSERT INTO "RolPermiso"("RolPrmRolNom", "RolPrmPrmCod") VALUES ('proveedor', 'inventario.ver'), ('proveedor', 'inventario.editar'), ('proveedor', 'categorias.admin'), ('proveedor', 'proveedores.editar') ON CONFLICT DO NOTHING`);
+    const P3 = await entrar('proveedor@vivero.com');
+    const permP3 = (await pedir(P3.jar, '/api/me')).json?.permisos || [];
+    check('5B.11: aunque estén en la base, la sesión del proveedor no lleva permisos de productos ni categorías', permP3.includes('inventario.ver') && !permP3.some(p => ['inventario.editar', 'categorias.admin', 'proveedores.editar'].includes(p)), JSON.stringify(permP3));
+    const unaCatP = (await pedir(A.jar, '/api/categorias')).json[0].id;
+    const unPrvP = (await pedir(A.jar, '/api/proveedores')).json[0].id;
+    check('5B.11: el proveedor no crea productos (403), ni siquiera de otra categoría', (await pedir(P3.jar, '/api/productos', { method: 'POST', body: { nombre: 'Producto del proveedor', categoria_id: unaCatP, proveedores: [{ proveedor_id: unPrvP }], precio_base: 1000, pct_ganancia: 20, pct_iva: 19, stock: 1, stock_minimo: 1 } })).status === 403);
+    check('5B.11: ...no crea categorías (403) ni cambia las categorías de un proveedor (403)', (await pedir(P3.jar, '/api/categorias', { method: 'POST', body: { nombre: 'Categoría del proveedor' } })).status === 403
+      && (await pedir(P3.jar, `/api/proveedores/${unPrvP}`, { method: 'PUT', body: { categorias: [unaCatP] } })).status === 403);
+    const miCat = await pedir(P3.jar, '/api/mi-proveedor', { method: 'PUT', body: { categorias: [unaCatP] } });
+    check('5B.11: ...y desde «Mi empresa» tampoco cambia sus categorías (400)', miCat.status === 400 && /categorias/.test(miCat.json?.error), miCat.json?.error);
+    await idDb.query(`DELETE FROM "RolPermiso" WHERE "RolPrmRolNom" = 'proveedor' AND "RolPrmPrmCod" IN ('inventario.ver', 'inventario.editar', 'categorias.admin', 'proveedores.editar')`);   // limpieza de la prueba
 
     console.log('\n── Gestión de productos ──');
     const P_ = (jar, metodo, ruta, body) => pedir(jar, `/api/productos${ruta}`, { method: metodo, body });
@@ -235,11 +254,13 @@ async function comoApp(c, db, sql) {
     check('quien solo consulta NO ve costos ni márgenes; quien edita sí', !('precio_base' in vistaE) && !('pct_ganancia' in vistaE) && 'precio_base' in vistaG && 'activo' in vistaG);
 
     const prov0 = op.proveedores[0];
-    const prodBase = { nombre: 'Prueba Helecho', descripcion: 'Planta de sombra', categoria_id: prov0.categoria_id, proveedor_id: prov0.id, precio_base: 10000, pct_ganancia: 30, pct_iva: 19, stock: 3, stock_minimo: 5 };
+    const prodBase = { nombre: 'Prueba Helecho', descripcion: 'Planta de sombra', categoria_id: prov0.categoria_id, proveedores: [{ proveedor_id: prov0.id }], precio_base: 10000, pct_ganancia: 30, pct_iva: 19, stock: 3, stock_minimo: 5 };
     const malo = async (cambios, etiqueta) => check(`validación: ${etiqueta} -> 400`, (await P_(G2.jar, 'POST', '', { ...prodBase, ...cambios })).status === 400);
     await malo({ nombre: '' }, 'nombre vacío'); await malo({ nombre: 'A' }, 'nombre de 1 letra'); await malo({ nombre: 'x'.repeat(121) }, 'nombre de 121 letras');
     await malo({ descripcion: 'x'.repeat(501) }, 'descripción de 501 letras');
-    await malo({ categoria_id: 9999 }, 'categoría inexistente'); await malo({ proveedor_id: 9999 }, 'proveedor inexistente');
+    await malo({ categoria_id: 9999 }, 'categoría inexistente'); await malo({ proveedores: [{ proveedor_id: 9999 }] }, 'proveedor inexistente');
+    await malo({ proveedor_id: prov0.id }, '5B.15: el campo viejo proveedor_id ya no se acepta'); await malo({ proveedores: [{ proveedor_id: prov0.id }, { proveedor_id: prov0.id }] }, '5B.15: proveedor repetido');
+    await malo({ proveedores: { proveedor_id: prov0.id } }, '5B.15: proveedores que no son una lista'); await malo({ proveedores: [{ proveedor_id: prov0.id, precio: 5 }] }, '5B.15: campo desconocido en un proveedor');
     await malo({ precio_base: -1 }, 'costo negativo'); await malo({ precio_base: 10.5 }, 'costo con decimales'); await malo({ precio_base: '10000' }, 'costo como texto'); await malo({ precio_base: 100000001 }, 'costo desmedido');
     await malo({ pct_ganancia: 1001 }, 'ganancia sobre 1000'); await malo({ pct_ganancia: -5 }, 'ganancia negativa'); await malo({ pct_ganancia: 10.123 }, 'ganancia con 3 decimales');
     await malo({ pct_iva: 101 }, 'IVA sobre 100'); await malo({ stock: -1 }, 'stock negativo'); await malo({ stock: 1.5 }, 'stock decimal'); await malo({ stock_minimo: -2 }, 'stock mínimo negativo');
@@ -251,9 +272,13 @@ async function comoApp(c, db, sql) {
     check('validación: faltar un campo obligatorio -> 400', (await P_(G2.jar, 'POST', '', faltante)).status === 400);
     const provId = prov0.id;
     await ngDb.query('UPDATE "Proveedor" SET "PrvAct" = false WHERE "PrvId" = $1', [provId]);
-    const conInactivo = await P_(G2.jar, 'POST', '', prodBase);
+    const conInactivo = await P_(G2.jar, 'POST', '', { ...prodBase, nombre: 'Prueba Con Inactivo' });
     await ngDb.query('UPDATE "Proveedor" SET "PrvAct" = true WHERE "PrvId" = $1', [provId]);
-    check('validación: no se crea un producto con un proveedor inactivo', conInactivo.status === 400 && /inactivo/.test(conInactivo.json?.error || ''));
+    check('5B.12: un proveedor inactivo sí se puede elegir en el inventario (solo no recibe pedidos)', conInactivo.status === 201, conInactivo.json?.error);
+    if (conInactivo.json?.id) {   // no debe contar en las pruebas de catálogo y alertas que siguen
+      await ngDb.query('DELETE FROM "Abastecimiento" WHERE "AbaProId" = $1', [conInactivo.json.id]);
+      await ngDb.query('DELETE FROM "Producto" WHERE "ProId" = $1', [conInactivo.json.id]);
+    }
 
     const bajosAntes = (await pedir(G2.jar, '/api/dashboard')).json.kpis.bajoStock;
     const nuevoP = await P_(G2.jar, 'POST', '', prodBase);
@@ -451,6 +476,8 @@ async function comoApp(c, db, sql) {
     check('un fijo (601…) se normaliza pero NO recibe WhatsApp', n('6011234567') === '+576011234567' && !puedeWhatsapp('+576011234567') && puedeWhatsapp('+573101234567'));
     check('número extranjero válido se respeta (+1 555…)', n('+1 555 123 4567') === '+15551234567');
     check('7 dígitos, texto o número corto NO se aceptan (no se inventa nada)', !normalizar('1234567').ok && !normalizar('abc').ok && !normalizar('+57 12').ok);
+    check('5B.11: un número largo no se acepta: +57 lleva 10 dígitos; otro país, su indicativo y hasta 10', !normalizar('+57 310 123 45678').ok && /10 dígitos/.test(normalizar('+57 310 123 45678').motivo)
+      && !normalizar('+1 555 123 4567 999').ok && n('+44 20 7946 0958') === '+442079460958' && n('+57 601 123 4567') === '+576011234567');
     check('vacío es válido y queda sin teléfono', normalizar('').ok && normalizar('   ').e164 === null && normalizar(null).e164 === null);
     const provs = (await pedir(G2.jar, '/api/proveedores')).json;
     check('los 20 proveedores quedan con teléfono internacional', provs.length === 20 && provs.every(p => /^\+57[36][0-9]{9}$/.test(p.telefono)), provs.find(p => !/^\+57/.test(p.telefono))?.telefono);
@@ -779,7 +806,7 @@ async function comoApp(c, db, sql) {
     console.log('\n── Parámetros del sistema ──');
     check('gerente NO ve parámetros (403)', (await pedir(G2.jar, '/api/parametros')).status === 403);
     const par = await pedir(A.jar, '/api/parametros');
-    check('el administrador ve los parámetros por grupo', par.status === 200 && par.json.length === 17 && par.json.some(p => p.clave === 'empresa.nombre'));
+    check('el administrador ve los parámetros por grupo', par.status === 200 && par.json.length === 19 && par.json.some(p => p.clave === 'empresa.nombre'));
     {   // 5A.5B: la pantalla arma las pestañas con el orden y las ayudas que da la base
       const ords = par.json.map(p => p.orden), grupos = [...new Set(par.json.map(p => p.grupo))];
       check('los parámetros llegan ordenados por su orden', ords.every((o, i) => i === 0 || ords[i - 1] <= o), ords.join(','));
@@ -919,12 +946,20 @@ async function comoApp(c, db, sql) {
       const dosCat = await H(G2.jar, 'PUT', `/api/proveedores/${pA.id}`, { categorias: [pA.categoria_id, otraCat] });
       check('5A: un proveedor suministra varias categorías; la principal se conserva', dosCat.status === 200 && dosCat.json.categorias.length === 2 && dosCat.json.categoria_id === pA.categoria_id && dosCat.json.categorias[0].id === pA.categoria_id, JSON.stringify(dosCat.json?.categorias ?? dosCat.json));
       check('5A: el cambio de categorías queda en la auditoría', (await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'proveedor_modificado' AND "AudEntId" = $1 ORDER BY "AudId" DESC LIMIT 1`, [pA.id])).rows[0].detalle.includes('"categorias"'));
-      const prodOtra = await H(G2.jar, 'POST', '/api/productos', { nombre: 'Prueba Multi', categoria_id: otraCat, proveedor_id: pA.id, precio_base: 1000, pct_ganancia: 20, pct_iva: 19, stock: 10, stock_minimo: 1 });
+      const prodOtra = await H(G2.jar, 'POST', '/api/productos', { nombre: 'Prueba Multi', categoria_id: otraCat, proveedores: [{ proveedor_id: pA.id }], precio_base: 1000, pct_ganancia: 20, pct_iva: 19, stock: 10, stock_minimo: 1 });
       check('5A: se crea un producto de la segunda categoría con ese proveedor', prodOtra.status === 201, prodOtra.json?.error);
       const sinCat = (await ngDb.query('SELECT v."PrvId" FROM "Proveedor" v WHERE v."PrvAct" AND NOT EXISTS (SELECT 1 FROM "ProveedorCategoria" pc WHERE pc."PrvCatPrvId" = v."PrvId" AND pc."PrvCatCatId" = $1) LIMIT 1', [otraCat])).rows[0].id;
-      check('5A: un proveedor que NO suministra la categoría sigue rechazado', (await H(G2.jar, 'POST', '/api/productos', { nombre: 'Prueba Ajena', categoria_id: otraCat, proveedor_id: sinCat, precio_base: 1000, pct_ganancia: 20, pct_iva: 19, stock: 1, stock_minimo: 1 })).status === 400);
+      const ajena = await H(G2.jar, 'POST', '/api/productos', { nombre: 'Prueba Ajena', categoria_id: otraCat, proveedores: [{ proveedor_id: sinCat }], precio_base: 1000, pct_ganancia: 20, pct_iva: 19, stock: 1, stock_minimo: 1 });
+      check('5B.15: un proveedor que NO tenía la categoría del producto la recibe al guardarlo (y se avisa)', ajena.status === 201 && ajena.json.categoria_agregada_a?.length === 1
+        && (await ngDb.query('SELECT 1 FROM "ProveedorCategoria" WHERE "PrvCatPrvId" = $1 AND "PrvCatCatId" = $2', [sinCat, otraCat])).rowCount === 1, ajena.json?.error);
       check('5A: la segunda categoría no se puede quitar mientras tenga productos', (await H(G2.jar, 'PUT', `/api/proveedores/${pA.id}`, { categorias: [pA.categoria_id] })).status === 400);
+      // 5B.11: el selector de categorías sabe cuáles tienen productos (esas no se pueden quitar)
+      const opUso = (await H(G2.jar, 'GET', `/api/proveedores/opciones?proveedor=${pA.id}`)).json;
+      check('5B.11: las opciones con ?proveedor dicen cuántos productos tiene en cada categoría', opUso.enUso?.[otraCat] >= 1 && opUso.enUso?.[pA.categoria_id] >= 1, JSON.stringify(opUso.enUso));
+      check('5B.11: sin ?proveedor (o con uno inválido) no hay categorías en uso', JSON.stringify((await H(G2.jar, 'GET', '/api/proveedores/opciones')).json.enUso) === '{}'
+        && JSON.stringify((await H(G2.jar, 'GET', '/api/proveedores/opciones?proveedor=abc')).json.enUso) === '{}');
       check('5A: el formulario de productos sabe todas las categorías de cada proveedor', (await H(G2.jar, 'GET', '/api/productos/opciones')).json.proveedores.find(v => v.id === pA.id)?.categorias.includes(otraCat));
+      await ngDb.query('DELETE FROM "Abastecimiento" WHERE "AbaProId" = $1', [prodOtra.json?.id ?? 0]);   // 5B.15
       await ngDb.query('DELETE FROM "Producto" WHERE "ProId" = $1', [prodOtra.json?.id ?? 0]);
       const unaCat = await H(G2.jar, 'PUT', `/api/proveedores/${pA.id}`, { categorias: [pA.categoria_id] });
       check('5A: sin productos de esa categoría, ya se puede quitar', unaCat.status === 200 && unaCat.json.categorias.length === 1);
@@ -982,11 +1017,11 @@ async function comoApp(c, db, sql) {
       check('el gerente NO edita usuarios (403)', (await H(G2.jar, 'PATCH', `/api/admin/usuarios/${idU}`, { cargo: 'x' })).status === 403);
 
       console.log('\n── Coherencia de datos y formato en la base ──');
-      check('ningún producto tiene un proveedor de otra categoría', (await ngDb.query('SELECT count(*)::int n FROM "Producto" p JOIN "Proveedor" v ON v."PrvId" = p."ProPrvId" WHERE p."ProCatId" <> v."PrvCatId"')).rows[0].n === 0);
+      check('ningún producto tiene un proveedor que no tenga su categoría', (await ngDb.query('SELECT count(*)::int n FROM "Abastecimiento" a JOIN "Producto" p ON p."ProId" = a."AbaProId" WHERE a."AbaAct" AND NOT EXISTS (SELECT 1 FROM "ProveedorCategoria" x WHERE x."PrvCatPrvId" = a."AbaPrvId" AND x."PrvCatCatId" = p."ProCatId")')).rows[0].n === 0);
       const cat2 = (await H(G2.jar, 'GET', '/api/productos/opciones')).json;
       const ajeno = cat2.proveedores.find(x => x.categoria_id !== prov0.categoria_id);
-      const mism = await H(G2.jar, 'POST', '/api/productos', { ...prodBase, nombre: 'Prueba Ajeno', proveedor_id: ajeno.id });
-      check('un producto NO se crea con un proveedor de otra categoría', mism.status === 400 && /categor/.test(mism.json?.error), mism.json?.error);
+      const mism = await H(G2.jar, 'POST', '/api/productos', { ...prodBase, nombre: 'Prueba Ajeno', proveedores: [{ proveedor_id: ajeno.id }] });
+      check('5B.15: con un proveedor de otra categoría, el producto se crea y la categoría se le agrega', mism.status === 201 && mism.json.categoria_agregada_a?.includes(ajeno.nombre), mism.json?.error);
       check('las opciones del formulario traen la categoría de cada proveedor (para filtrar)', cat2.proveedores.every(x => Number.isInteger(x.categoria_id)));
       check('la base rechaza un teléfono de persona sin formato internacional', !(await comoApp(cfg.negocio, cfg.negocio.database, `INSERT INTO "Perfil"("PerCueId", "PerTel") VALUES (gen_random_uuid(), '3101234567')`)).ok);
     }
@@ -1015,6 +1050,9 @@ async function comoApp(c, db, sql) {
       check('...editando ese mismo proveedor, su número no cuenta como repetido', !(await dup({ numero: p1.telefono, para: 'proveedor', proveedor: p1.id })).json.bloquea);
       const d3 = await dup({ numero: p1.telefono, para: 'usuario' });
       check('...en un usuario solo avisa (no bloquea)', !d3.json.bloquea && d3.json.mensaje.includes(p1.nombre) && /Revisa/.test(d3.json.mensaje));
+      const dRep = await dup({ numero: repetido.telefono, para: 'proveedor', proveedor: repetido.id });
+      check('5B.11: el formulario de un proveedor repetido sabe con quién comparte el número (nombre, campo y si está activo)', dRep.json.numero === repetido.telefono
+        && dRep.json.proveedores.length > 0 && dRep.json.proveedores.every(x => x.id !== repetido.id && x.nombre && x.campo && 'activo' in x), JSON.stringify(dRep.json));
       check('...un número mal escrito o vacío no da aviso', (await dup({ numero: 'abc', para: 'proveedor' })).json.numero === null);
       const dP = await pedir(P.jar, `/api/telefonos/duplicados?numero=${encodeURIComponent(p1.telefono)}`);
       check('...el proveedor ve que está repetido, pero no de quién', dP.json.bloquea && !dP.json.proveedores.length && !JSON.stringify(dP.json).includes(p1.nombre));
@@ -1125,11 +1163,32 @@ async function comoApp(c, db, sql) {
         return mi?.id === p2.id && mi.tipo_cuenta === 'contacto' && (await pedir(T4.jar, '/api/mi-proveedor')).json.contacto?.nombre === 'Ana'
           && (await pedir(T4.jar, '/api/mi-proveedor/contactos')).json.some(h => h.nombre === 'Ana' && h.vigente && h.email === emailPrim); })());
       const avisoN = (await pedir(G2.jar, '/api/notificaciones')).json.items.find(i => i.tipo === 'contacto_cambiado' && i.detalle.includes('Ana'));
-      check('...campana del gerente: «Nueva persona de contacto en…»', avisoN?.titulo === `Nueva persona de contacto en ${p2.nombre}` && /titular/.test(avisoN.detalle), JSON.stringify(avisoN));
+      check('...campana del gerente: «Nuevo personal en…» (5B.10: «Personal»)', avisoN?.titulo === `Nuevo personal en ${p2.nombre}` && /titular/.test(avisoN.detalle), JSON.stringify(avisoN));
       check('...con un correo que ya existe no se crea otra cuenta (409)', await (async () => {
         await pedir(A.jar, `/api/admin/usuarios/${(await usuarios()).find(u => u.email === emailPrim).id}`, { method: 'PATCH', body: { empresa_id: null } });
         const rep = await pedir(T4.jar, '/api/mi-proveedor/contacto', { method: 'POST', body: { nombre: 'B', apellidos: 'C', email: emailPrim } });
         return rep.status === 409; })());
+
+      console.log('\n── 5B.10: «Titular» y «Personal»; el administrador agrega al Personal ──');
+      check('Usuarios marca al titular de una empresa sin personal', (await usuarios()).find(u => u.id === tit4.json.id)?.empresa?.sinPersonal === true);
+      const urlPer = id => `/api/admin/usuarios/empresas/${id}/personal`, emailAdm = `test-emp8-${sufijo}@vivero.test`;
+      check('agregar personal: sin correo (400), el gerente no puede (403), empresa que no existe (404)',
+        (await pedir(A.jar, urlPer(p2.id), { method: 'POST', body: { nombre: 'Rosa', apellidos: 'Admin' } })).status === 400
+        && (await pedir(G2.jar, urlPer(p2.id), { method: 'POST', body: { nombre: 'Rosa', apellidos: 'Admin', email: emailAdm } })).status === 403
+        && (await pedir(A.jar, urlPer(999999), { method: 'POST', body: { nombre: 'Rosa', apellidos: 'Admin', email: emailAdm } })).status === 404);
+      const agA = await pedir(A.jar, urlPer(p2.id), { method: 'POST', body: { nombre: 'Rosa', apellidos: 'Admin', telefono: '311 555 0789', email: emailAdm } });
+      check('el administrador agrega el personal de la empresa: cuenta nueva (rol Proveedor), vinculada y con clave temporal', agA.status === 201 && agA.json.nueva === true && agA.json.por === 'administrador'
+        && agA.json.claveTemporal?.length === 14 && (await usuarios()).find(u => u.email === emailAdm)?.empresa?.tipo === 'contacto', JSON.stringify({ ...agA.json, claveTemporal: '…' }));
+      check('...la persona entra a su empresa; el titular ya no sale «sin personal»', await (async () => { const s = await entrar(emailAdm, agA.json.claveTemporal);
+        return (await pedir(s.jar, '/api/mi-proveedor')).json?.id === p2.id && (await usuarios()).find(u => u.id === tit4.json.id)?.empresa?.sinPersonal === false; })());
+      check('...campana del gerente: «Nuevo personal en…», registrado por el administrador', (await pedir(G2.jar, '/api/notificaciones')).json.items
+        .some(i => i.titulo === `Nuevo personal en ${p2.nombre}` && i.detalle.includes('Rosa') && /administrador/.test(i.detalle)));
+      const cambioA = await pedir(A.jar, urlPer(p2.id), { method: 'POST', body: { nombre: 'Sara', apellidos: 'Cambio', telefono: '311 555 0790' } });
+      check('...con personal ya registrado, la misma ruta lo CAMBIA (detalle del proveedor): misma cuenta, clave nueva, Rosa queda inactiva', cambioA.status === 200 && cambioA.json.nueva === false
+        && cambioA.json.email === emailAdm && cambioA.json.por === 'administrador'
+        && (await pedir(E.jar, `/api/proveedores/${p2.id}/contactos`)).json.some(h => h.nombre === 'Rosa' && !h.vigente)
+        && (await pedir(E.jar, `/api/proveedores/${p2.id}/contactos`)).json.some(h => h.nombre === 'Sara' && h.vigente && h.tipo === 'contacto'), JSON.stringify({ ...cambioA.json, claveTemporal: '…' }));
+      await pedir(A.jar, `/api/admin/usuarios/${(await usuarios()).find(u => u.email === emailAdm).id}`, { method: 'PATCH', body: { empresa_id: null } });
       await pedir(A.jar, `/api/admin/usuarios/${tit4.json.id}`, { method: 'PATCH', body: { empresa_id: null } });
     }
 
@@ -1182,9 +1241,11 @@ async function comoApp(c, db, sql) {
       // Ningún nombre de empresa escrito en lo que ve la gente
       const quemado = ['public/app.html', 'public/login.html', 'public/index.html', 'public/js/app.js', 'public/js/catalogo.js', 'public/js/pages/perfil.js', 'public/js/pages/mi-empresa.js',
         'public/js/pages/proveedores.js', 'public/js/pages/inventario.js', 'public/js/pages/repositorios.js', 'src/repositorios.js', 'src/routes/me.js', 'src/routes/documentos.js',
-        'identidad/lib/avisos.js', 'identidad/lib/plantilla-correo.js'].filter(f => /Las Magnolias|el vivero|del vivero|\/vivero\//i.test(fs.readFileSync(path.join(RAIZ, f), 'utf8')));
+        'identidad/lib/avisos.js', 'identidad/lib/plantilla-correo.js', 'public/js/catalogo-proveedor.js', 'public/js/pages/mis-articulos.js', 'public/js/filtros.js'].filter(f => /Las Magnolias|el vivero|del vivero|\/vivero\//i.test(fs.readFileSync(path.join(RAIZ, f), 'utf8')));
       check('ninguna pantalla ni correo tiene el nombre de la empresa ni «vivero» escrito en el código', quemado.length === 0, quemado.join(', '));
-      check('el proveedor ve «Persona de contacto» en vez de «Mi perfil»', /Persona de contacto/.test(fs.readFileSync(path.join(RAIZ, 'public/js/pages/perfil.js'), 'utf8')));
+      check('el proveedor ve «Personal» o «Titular» en vez de «Mi perfil» (5B.10), y ya no «Persona de contacto»', /'Personal'/.test(fs.readFileSync(path.join(RAIZ, 'public/js/pages/perfil.js'), 'utf8'))
+        && !['public/js/app.js', 'public/js/pages/perfil.js', 'public/js/pages/mi-empresa.js', 'public/js/pages/usuarios.js', 'public/js/pages/proveedores.js', 'public/js/personal.js', 'identidad/lib/avisos.js']
+          .some(f => /persona de contacto/i.test(fs.readFileSync(path.join(RAIZ, f), 'utf8').replace(/^\s*\/\/.*$/gm, ''))));
     }
 
     console.log('\n── 5B.2: imágenes de la empresa y de cada categoría (subida → instalación → genérica) ──');
@@ -1260,6 +1321,150 @@ async function comoApp(c, db, sql) {
     check('la app NO ve el control de migraciones', !(await comoApp(cfg.identidad, cfg.identidad.database, 'SELECT * FROM "Migracion"')).ok);
     check('en la base solo hay huellas de los refresh, nunca el token', (await comoApp(cfg.identidad, cfg.identidad.database, `SELECT 1 FROM "Sesion" WHERE "SesRefHue" = '` + G2.jar.c.get('refresh') + "'")).rows.length === 0);
 
+    console.log('\n── 5B.14: catálogo del proveedor ──');
+    {
+      const PC = await entrar('proveedor@vivero.com');   // sesión nueva: ya trae el permiso proveedor.catalogo
+      const MC = (metodo, ruta = '', body) => pedir(PC.jar, `/api/mi-catalogo${ruta}`, { method: metodo, body });
+      const cat0 = (await MC('GET')).json;
+      check('5B.14: el proveedor abre «Mis artículos»: su empresa, unidades de Parámetros, categorías del vivero y las suyas', cat0.empresa?.id > 0 && cat0.unidades.includes('Bulto')
+        && cat0.categorias.length >= 6 && Array.isArray(cat0.mis_categorias) && Array.isArray(cat0.articulos), JSON.stringify(cat0).slice(0, 200));
+      check('5B.14: el empleado y el gerente no tienen «Mis artículos» (403)', (await pedir(E.jar, '/api/mi-catalogo')).status === 403 && (await pedir(G2.jar, '/api/mi-catalogo')).status === 403);
+      const ajena = cat0.categorias.find(c => !cat0.mis_categorias.includes(c.id));
+      const productosAntes = (await ngDb.query('SELECT count(*)::int n FROM "Producto"')).rows[0].n;
+      const nuevo = await MC('POST', '', { nombre: '  Bulto de  compost ', categoria_id: ajena.id, unidad: 'Bulto', precio: 25000, descripcion: 'Bulto de 40 kg' });
+      check('5B.14: el proveedor crea un artículo de una categoría que NO tenía: se le agrega a su empresa', nuevo.status === 201 && nuevo.json.nombre === 'Bulto de compost' && nuevo.json.precio === 25000
+        && nuevo.json.categoria_nueva === true && (await MC('GET')).json.mis_categorias.includes(ajena.id), JSON.stringify(nuevo.json));
+      check('5B.14: el precio queda tal cual (sin IVA ni ganancia) y el Inventario del vivero no cambia', (await ngDb.query('SELECT count(*)::int n FROM "Producto"')).rows[0].n === productosAntes);
+      const mal = async (body, etiqueta, st = 400) => check(`5B.14: validación: ${etiqueta} -> ${st}`, (await MC('POST', '', { nombre: 'Prueba Mal', categoria_id: ajena.id, unidad: 'Bulto', precio: 1000, ...body })).status === st);
+      await mal({ precio: 0 }, 'precio cero'); await mal({ precio: -5 }, 'precio negativo'); await mal({ precio: '1000' }, 'precio como texto'); await mal({ precio: 10.555 }, 'precio con 3 decimales');
+      await mal({ unidad: 'Tonelada' }, 'unidad que no está en Parámetros'); await mal({ categoria_id: 999999 }, 'categoría inexistente'); await mal({ nombre: 'A' }, 'nombre de 1 letra');
+      await mal({ stock: 5 }, 'campo que no existe (stock)'); await mal({ nombre: 'bulto de COMPOST' }, 'nombre repetido en su catálogo', 409);
+      check('5B.14: el proveedor NO crea categorías (no hay ruta para eso: 403)', (await pedir(PC.jar, '/api/categorias', { method: 'POST', body: { nombre: 'Prueba Del Proveedor' } })).status === 403);
+      const art = nuevo.json.id;
+      const cambio = await MC('PUT', `/${art}`, { precio: 27500 });
+      const hist = (await MC('GET', `/${art}/precios`)).json;
+      check('5B.14: cambiar el precio deja el historial (antes, después, quién)', cambio.status === 200 && cambio.json.precio === 27500 && hist.length === 2
+        && hist[0].antes === 25000 && hist[0].despues === 27500 && hist[1].antes === null && hist[1].despues === 25000 && hist[0].quien.length > 0, JSON.stringify(hist));
+      check('5B.14: guardar el mismo precio no agrega historial', (await MC('PUT', `/${art}`, { precio: 27500 })).status === 200 && (await MC('GET', `/${art}/precios`)).json.length === 2);
+      const off = await MC('PUT', `/${art}`, { activo: false });
+      check('5B.14: desactivar un artículo no lo borra: sigue en su lista como inactivo', off.status === 200 && off.json.activo === false && (await MC('GET')).json.articulos.some(a => a.id === art && !a.activo));
+      check('5B.14: la app no puede borrar artículos ni cambiar el historial de precios (permisos de la base)', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "ProveedorArticulo"')).ok
+        && !(await comoApp(cfg.negocio, cfg.negocio.database, 'UPDATE "ProveedorArticuloPrecio" SET "PrvArtPreNue" = 1')).ok && !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "ProveedorArticuloPrecio"')).ok);
+      await MC('PUT', `/${art}`, { activo: true });
+      // otro proveedor: el vivero le registra un artículo; el proveedor de la prueba no lo ve ni lo toca
+      const otroPrv = (await pedir(A.jar, '/api/proveedores')).json.find(p => p.id !== cat0.empresa.id);
+      const deOtro = await pedir(G2.jar, `/api/proveedores/${otroPrv.id}/articulos`, { method: 'POST', body: { nombre: 'Prueba Matera', categoria_id: otroPrv.categoria_id, unidad: 'Unidad', precio: 8000 } });
+      check('5B.14: quien edita proveedores (gerente) registra un artículo en el catálogo de otro proveedor', deOtro.status === 201, deOtro.json?.error);
+      check('5B.14: el proveedor no ve ni edita artículos de otro proveedor (404)', !(await MC('GET')).json.articulos.some(a => a.id === deOtro.json.id)
+        && (await MC('PUT', `/${deOtro.json.id}`, { precio: 1 })).status === 404 && (await MC('GET', `/${deOtro.json.id}/precios`)).status === 404);
+      check('5B.14: el proveedor no usa las rutas del vivero para tocar catálogos (403)', (await pedir(PC.jar, `/api/proveedores/${otroPrv.id}/articulos`, { method: 'POST', body: { nombre: 'Prueba X', categoria_id: 1, unidad: 'Unidad', precio: 1 } })).status === 403);
+      const vistos = await pedir(E.jar, `/api/proveedores/${cat0.empresa.id}/articulos`);
+      check('5B.14: quien solo ve proveedores (empleado) ve su catálogo, pero no lo edita (403)', vistos.status === 200 && vistos.json.some(a => a.id === art)
+        && (await pedir(E.jar, `/api/proveedores/${cat0.empresa.id}/articulos/${art}`, { method: 'PUT', body: { precio: 1 } })).status === 403);
+      check('5B.14: el artículo de otro proveedor no se edita por la empresa equivocada (404)', (await pedir(G2.jar, `/api/proveedores/${cat0.empresa.id}/articulos/${deOtro.json.id}`, { method: 'PUT', body: { precio: 1 } })).status === 404);
+      // las categorías con artículos activos no se quitan
+      const quitar = await pedir(G2.jar, `/api/proveedores/${cat0.empresa.id}`, { method: 'PUT', body: { categorias: cat0.mis_categorias } });
+      check('5B.14: no se quita a la empresa la categoría de un artículo activo de su catálogo', quitar.status === 400 && /catálogo/.test(quitar.json?.error), quitar.json?.error);
+      check('5B.14: el formulario del proveedor cuenta los artículos activos como «en uso»', (await pedir(G2.jar, `/api/proveedores/opciones?proveedor=${cat0.empresa.id}`)).json.enUso[ajena.id] >= 1);
+      // campana: el vivero ve lo que hizo el proveedor (no lo que hizo el propio vivero), y se puede quitar
+      const avisos = (await pedir(G2.jar, '/api/notificaciones')).json.items.filter(i => i.tipo === 'catalogo');
+      const nuevoAv = avisos.find(i => /^Nuevo artículo de/.test(i.titulo)), precioAv = avisos.find(i => /cambió un precio/.test(i.titulo));
+      check('5B.14: campana del gerente: «Nuevo artículo de…» (con precio, unidad y categoría nueva) y «…cambió un precio»', !!nuevoAv && /\$25\.000 por bulto/.test(nuevoAv.detalle) && /categoría nueva/.test(nuevoAv.detalle)
+        && !!precioAv && /antes \$25\.000, ahora \$27\.500/.test(precioAv.detalle) && !avisos.some(i => /Prueba Matera/.test(i.detalle)), JSON.stringify(avisos));
+      check('5B.14: el empleado no recibe esos avisos', !(await pedir(E.jar, '/api/notificaciones')).json.items.some(i => i.tipo === 'catalogo'));
+      const q = await pedir(G2.jar, '/api/notificaciones/quitar', { method: 'POST', body: { id: nuevoAv.id } });
+      check('5B.14: el aviso se puede quitar', q.status === 200 && !(await pedir(G2.jar, '/api/notificaciones')).json.items.some(i => i.id === nuevoAv.id));
+      check('5B.14: Permisos muestra el permiso nuevo y el rol Proveedor lo tiene', (await pedir(A.jar, '/api/admin/permisos')).json.asignados.some(x => x.rol === 'proveedor' && x.permiso === 'proveedor.catalogo'));
+    }
+
+    console.log('\n── 5B.15: un producto, varios proveedores ──');
+    {
+      const PB = (metodo, ruta = '', body) => pedir(G2.jar, `/api/productos${ruta}`, { method: metodo, body });
+      const op = (await PB('GET', '/opciones')).json;
+      check('5B.15: los datos de hoy pasaron a Abastecimiento (cada producto con su proveedor de antes)', (await ngDb.query('SELECT count(*)::int n FROM "Producto" p WHERE p."ProPrvId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "Abastecimiento" a WHERE a."AbaProId" = p."ProId" AND a."AbaPrvId" = p."ProPrvId")')).rows[0].n === 0);
+      check('5B.15: las opciones traen los artículos activos del catálogo de cada proveedor', Array.isArray(op.articulos) && op.articulos.every(a => a.proveedor_id > 0 && typeof a.precio === 'number' && a.unidad));
+      // dos proveedores con artículo en su catálogo
+      const X = op.proveedores[0], Z = op.proveedores.find(y => !(y.categorias || []).includes(X.categoria_id));   // Z no tiene la categoría: la recibe al guardar
+      const artX = await pedir(G2.jar, `/api/proveedores/${X.id}/articulos`, { method: 'POST', body: { nombre: 'Prueba Planta A maceta 14', categoria_id: X.categoria_id, unidad: 'Unidad', precio: 9000 } });
+      const artZ = await pedir(G2.jar, `/api/proveedores/${Z.id}/articulos`, { method: 'POST', body: { nombre: 'Prueba Planta A', categoria_id: Z.categoria_id, unidad: 'Unidad', precio: 7500.5 } });
+      const base = { nombre: 'Prueba Planta A', categoria_id: X.categoria_id, precio_base: 8000, pct_ganancia: 30, pct_iva: 19, stock: 5, stock_minimo: 2 };
+      const sinProv = await PB('POST', '', base);
+      check('5B.15: un producto se puede crear sin proveedores', sinProv.status === 201 && sinProv.json.proveedores.length === 0 && sinProv.json.proveedor === null, sinProv.json?.error);
+      const pa = await PB('PUT', `/${sinProv.json.id}`, { ...base, proveedores: [{ proveedor_id: X.id, articulo_id: artX.json.id }, { proveedor_id: Z.id, articulo_id: artZ.json.id }] });
+      const pv = pa.json.proveedores || [];
+      check('5B.15: «Planta A» con dos proveedores, cada uno con el precio de su catálogo (el más barato primero)', pa.status === 200 && pv.length === 2 && pv[0].proveedor_id === Z.id && pv[0].precio === 7500.5
+        && pv[1].precio === 9000 && pv[1].articulo === 'Prueba Planta A maceta 14' && pv[0].unidad === 'Unidad', JSON.stringify(pa.json?.proveedores ?? pa.json));
+      check('5B.15: el stock es uno solo (no se separa por proveedor)', pa.json.stock === 5);
+      check('5B.15: la lista del Inventario muestra los dos nombres', (await PB('GET')).json.find(x => x.id === pa.json.id).proveedor.split(', ').length === 2);
+      const vistoE = (await pedir(E.jar, '/api/productos')).json.find(x => x.id === pa.json.id);
+      check('5B.15: el empleado ve los nombres de los proveedores, pero no sus precios', !!vistoE?.proveedor && !('proveedores' in vistoE));
+      check('5B.15: Z (de otra categoría) recibió la categoría del producto', pa.json.categoria_agregada_a?.includes(Z.nombre), JSON.stringify(pa.json.categoria_agregada_a));
+      const detZ = (await pedir(G2.jar, `/api/proveedores/${Z.id}/productos`)).json.find(x => x.id === pa.json.id);
+      check('5B.15: el detalle de Z muestra «Planta A» con su artículo y su precio', !!detZ && detZ.articulo === 'Prueba Planta A' && Number(detZ.precio_proveedor) === 7500.5, JSON.stringify(detZ));
+      const ajeno = await PB('PUT', `/${pa.json.id}`, { ...base, proveedores: [{ proveedor_id: X.id, articulo_id: artZ.json.id }] });
+      check('5B.15: no se enlaza el artículo de OTRO proveedor', ajeno.status === 400 && /no es del catálogo/.test(ajeno.json?.error), ajeno.json?.error);
+      const sinZ = await PB('PUT', `/${pa.json.id}`, { ...base, proveedores: [{ proveedor_id: X.id, articulo_id: artX.json.id }] });
+      const filaZ = (await ngDb.query('SELECT "AbaAct" FROM "Abastecimiento" WHERE "AbaProId" = $1 AND "AbaPrvId" = $2', [pa.json.id, Z.id])).rows[0];
+      check('5B.15: quitar un proveedor lo desactiva en la relación (no se borra)', sinZ.status === 200 && sinZ.json.proveedores.length === 1 && filaZ && filaZ.activo === false);
+      check('5B.15: ...y el detalle de Z ya no lo muestra', !(await pedir(G2.jar, `/api/proveedores/${Z.id}/productos`)).json.some(x => x.id === pa.json.id));
+      const vuelve = await PB('PUT', `/${pa.json.id}`, { ...base, proveedores: [{ proveedor_id: X.id, articulo_id: artX.json.id }, { proveedor_id: Z.id }] });
+      check('5B.15: si vuelve, se activa la misma fila (sin duplicar)', vuelve.status === 200 && (await ngDb.query('SELECT count(*)::int n FROM "Abastecimiento" WHERE "AbaProId" = $1 AND "AbaPrvId" = $2', [pa.json.id, Z.id])).rows[0].n === 1
+        && vuelve.json.proveedores.find(x => x.proveedor_id === Z.id).articulo_id === null);
+      const aud = (await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'producto_modificado' AND "AudEntId" = $1 ORDER BY "AudId" DESC LIMIT 1`, [String(pa.json.id)])).rows[0];
+      check('5B.15: el cambio de proveedores queda en la auditoría (antes y después)', !!aud && JSON.parse(aud.detalle).proveedores?.length === 2, aud?.detalle);
+      const nada = await PB('PUT', `/${pa.json.id}`, { ...base });
+      check('5B.15: sin enviar «proveedores» al editar, se conservan', nada.status === 200 && nada.json.proveedores.length === 2);
+      await pedir(G2.jar, `/api/proveedores/${Z.id}/articulos/${artZ.json.id}`, { method: 'PUT', body: { activo: false } });
+      const artOff = await PB('PUT', `/${pa.json.id}`, { ...base, proveedores: [{ proveedor_id: X.id, articulo_id: artX.json.id }, { proveedor_id: Z.id, articulo_id: artZ.json.id }] });
+      check('5B.15: no se enlaza un artículo inactivo', artOff.status === 400 && /inactivo/.test(artOff.json?.error), artOff.json?.error);
+      check('5B.15: la app no puede borrar filas de Abastecimiento (permisos de la base)', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "Abastecimiento"')).ok
+        && !(await comoApp(cfg.negocio, cfg.negocio.database, 'UPDATE "Abastecimiento" SET "AbaProId" = 1')).ok);
+      check('5B.15: la base rechaza enlazar el artículo de otro proveedor', !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE "Abastecimiento" SET "AbaPrvArtId" = ${artZ.json.id} WHERE "AbaProId" = ${pa.json.id} AND "AbaPrvId" = ${X.id}`)).ok);
+      const catsZ = (await ngDb.query('SELECT "PrvCatCatId" FROM "ProveedorCategoria" WHERE "PrvCatPrvId" = $1', [Z.id])).rows.map(x => x.categoria_id).filter(c => c !== X.categoria_id);
+      const quitarCat = await pedir(G2.jar, `/api/proveedores/${Z.id}`, { method: 'PUT', body: { categorias: [Z.categoria_id, ...catsZ.filter(c => c !== Z.categoria_id)] } });
+      check('5B.15: a Z no se le quita la categoría de un producto que suministra', quitarCat.status === 400 && /producto/.test(quitarCat.json?.error), quitarCat.json?.error);
+      await ngDb.query(`DELETE FROM "ProveedorArticuloPrecio" WHERE "PrvArtPrePrvArtId" IN (SELECT "PrvArtId" FROM "ProveedorArticulo" WHERE "PrvArtNom" LIKE 'Prueba %')`);
+    }
+
+    console.log('\n── 5B.12: desactivar proveedores ──');
+    {
+      const PC = await entrar('proveedor@vivero.com');
+      const miEmpresa = (await pedir(PC.jar, '/api/mi-catalogo')).json.empresa;
+      const PA = (cuerpo, jar = G2.jar, id = miEmpresa.id) => pedir(jar, `/api/proveedores/${id}/activo`, { method: 'PATCH', body: cuerpo });
+      check('5B.12: desactivar exige motivo', (await PA({ activo: false })).status === 400 && (await PA({ activo: false, motivo: 'ab' })).status === 400);
+      check('5B.12: el empleado y el proveedor no desactivan (403)', (await PA({ activo: false, motivo: 'Ya no trabajamos con él' }, E.jar)).status === 403
+        && (await PA({ activo: false, motivo: 'Ya no trabajamos con él' }, PC.jar)).status === 403);
+      check('5B.12: campos de más -> 400; proveedor inexistente -> 404', (await PA({ activo: false, motivo: 'Otro motivo', borrar: true })).status === 400
+        && (await PA({ activo: false, motivo: 'Otro motivo' }, G2.jar, 999999)).status === 404);
+      const off = await PA({ activo: false, motivo: '  Ya no   trabajamos con él ' });
+      check('5B.12: el gerente lo desactiva con motivo (queda cuándo y por qué)', off.status === 200 && off.json.activo === false && off.json.inactivo_motivo === 'Ya no trabajamos con él' && !!off.json.inactivo_en, JSON.stringify(off.json));
+      check('5B.12: desactivarlo otra vez -> 409', (await PA({ activo: false, motivo: 'Ya no trabajamos con él' })).status === 409);
+      const lista = (await pedir(G2.jar, '/api/proveedores')).json.find(x => x.id === miEmpresa.id);
+      check('5B.12: sigue en la lista de Proveedores, marcado inactivo, con motivo y quién', lista && lista.activo === false && lista.inactivo_motivo === 'Ya no trabajamos con él' && !!lista.inactivo_quien, JSON.stringify(lista));
+      check('5B.12: sus cuentas siguen viendo lo suyo (Mi empresa, Mis artículos)', (await pedir(PC.jar, '/api/mi-proveedor')).status === 200 && (await pedir(PC.jar, '/api/mi-catalogo')).status === 200);
+      const PC2 = await entrar('proveedor@vivero.com');
+      check('5B.12: ...y siguen pudiendo entrar', (await pedir(PC2.jar, '/api/mi-catalogo')).status === 200);
+      check('5B.12: al proveedor no se le dice que está inactivo', !('activo' in ((await pedir(PC.jar, '/api/mi-proveedor')).json || {}))
+        && !(await pedir(PC.jar, '/api/notificaciones')).json.items.some(i => i.tipo === 'proveedor_estado'));
+      check('5B.12: sigue saliendo para elegir en el inventario', (await pedir(G2.jar, '/api/productos/opciones')).json.proveedores.some(x => x.id === miEmpresa.id && x.activo === false));
+      const avA = (await pedir(A.jar, '/api/notificaciones')).json.items.find(i => i.tipo === 'proveedor_estado' && i.titulo.includes(miEmpresa.nombre));
+      check('5B.12: el administrador recibe el aviso con el motivo y quién lo hizo; quien lo hizo no', !!avA && /Motivo: Ya no trabajamos con él/.test(avA.detalle) && /Lo hizo/.test(avA.detalle)
+        && !(await pedir(G2.jar, '/api/notificaciones')).json.items.some(i => i.tipo === 'proveedor_estado'), JSON.stringify(avA));
+      check('5B.12: el aviso se puede quitar', (await pedir(A.jar, '/api/notificaciones/quitar', { method: 'POST', body: { id: avA?.id } })).status === 200
+        && !(await pedir(A.jar, '/api/notificaciones')).json.items.some(i => i.id === avA?.id));
+      check('5B.12: el empleado no recibe ese aviso', !(await pedir(E.jar, '/api/notificaciones')).json.items.some(i => i.tipo === 'proveedor_estado'));
+      check('5B.12: al activar no se indica motivo', (await PA({ activo: true, motivo: 'x' })).status === 400);
+      const on = await PA({ activo: true });
+      check('5B.12: activarlo de nuevo quita la marca y el motivo', on.status === 200 && on.json.activo === true && on.json.inactivo_motivo === null);
+      const aud = (await ngDb.query(`SELECT "AudAcc" FROM "Auditoria" WHERE "AudEnt" = 'proveedor' AND "AudEntId" = $1 AND "AudAcc" IN ('proveedor_desactivado', 'proveedor_activado') ORDER BY "AudId"`, [String(miEmpresa.id)])).rows.map(x => x.accion);
+      check('5B.12: la auditoría guarda la desactivación y la activación', aud.join() === 'proveedor_desactivado,proveedor_activado', aud.join());
+      const auto = (await pedir(A.jar, '/api/parametros')).json.find(p => p.clave === 'alertas.desactivar_proveedor_automatico');
+      check('5B.12: Parámetros tiene «Desactivar proveedores automáticamente» (sí/no), en «No»', auto?.tipo === 'si_no' && auto.valor === 'no');
+      const PP = valor => pedir(A.jar, '/api/parametros/alertas.desactivar_proveedor_automatico', { method: 'PUT', body: { valor } });
+      check('5B.12: el parámetro sí/no solo acepta «si» o «no»', (await PP('quizas')).status === 400 && (await PP('si')).status === 200);
+      await PP('no');
+    }
+
     console.log('\n── Resiliencia: si identidad se cae ──');
     hijos[0].kill(); await sleep(800);
     check('con identidad caída, quien ya tiene sesión sigue trabajando (solo se verifica la firma)', (await pedir(G2.jar, '/api/productos')).status === 200);
@@ -1281,7 +1486,10 @@ async function comoApp(c, db, sql) {
         await ngDb.query(`DELETE FROM "ProductoCaracteristica" WHERE "ProCarProId" IN (SELECT "ProId" FROM "Producto" WHERE "ProNom" LIKE 'Prueba %') OR "ProCarCarId" IN (SELECT "CarId" FROM "Caracteristica" WHERE "CarNom" LIKE 'Prueba %')`);
         await ngDb.query('DELETE FROM "UsuarioDocumento" WHERE "UsuDocCreEn" >= $1', [inicio]);
         await ngDb.query('DELETE FROM "ProductoFoto" WHERE "ProFotCreEn" >= $1', [inicio]);
+        await ngDb.query(`DELETE FROM "Abastecimiento" WHERE "AbaProId" IN (SELECT "ProId" FROM "Producto" WHERE "ProNom" LIKE 'Prueba %')`);   // 5B.15
         await ngDb.query(`DELETE FROM "Producto" WHERE "ProNom" LIKE 'Prueba %'`);
+        await ngDb.query(`DELETE FROM "ProveedorArticuloPrecio" WHERE "PrvArtPrePrvArtId" IN (SELECT "PrvArtId" FROM "ProveedorArticulo" WHERE "PrvArtNom" LIKE 'Prueba %')`);
+        await ngDb.query(`DELETE FROM "ProveedorArticulo" WHERE "PrvArtNom" LIKE 'Prueba %'`);
         await ngDb.query(`DELETE FROM "Caracteristica" WHERE "CarNom" LIKE 'Prueba %'`);
         await ngDb.query(`DELETE FROM "Categoria" WHERE "CatNom" LIKE 'Prueba %'`);
         await ngDb.query(`DELETE FROM "Auditoria" WHERE "AudEnt" = 'producto' AND "AudCreEn" >= $1`, [inicio]);

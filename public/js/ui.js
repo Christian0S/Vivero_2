@@ -17,6 +17,27 @@ export const fmtTel = e => {
   const m = /^\+57(3\d{2})(\d{3})(\d{4})$/.exec(e || '') || /^\+57(60\d)(\d{3})(\d{4})$/.exec(e || '');
   return m ? `+57 ${m[1]} ${m[2]} ${m[3]}` : (e || '');
 };
+// 5B.11: en todo campo de teléfono solo se escriben números (y + al inicio, espacios, guiones, paréntesis), con un tope de dígitos:
+// 10 sin indicativo; 12 si empieza por 57 (Colombia); con «+», el indicativo del país y hasta 10 dígitos (13 en total).
+// Largo del indicativo del país: 1 dígito (1, 7), 2 (lista de la UIT) o 3 (los demás). Igual en compartido/telefonos.js.
+const largoIndicativo = d => (/^[17]/.test(d) ? 1 : /^(2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58])/.test(d) ? 2 : 3);
+export function limpiarTel(v) {
+  const s = String(v).replace(/[^\d+\s()-]/g, '').replace(/(?!^)\+/g, '');
+  const d = s.replace(/\D/g, ''), cc = s.startsWith('00') ? d.slice(2) : d;
+  const internacional = s.startsWith('+') || s.startsWith('00');
+  const max = (s.startsWith('00') ? 2 : 0) + (internacional ? largoIndicativo(cc) + 10 : d.startsWith('57') ? 12 : 10);
+  let n = 0, out = '';
+  for (const ch of s) { if (/\d/.test(ch)) { if (n >= max) break; n++; } out += ch; }
+  return out;
+}
+if (typeof document !== 'undefined') document.addEventListener('input', e => {
+  const el = e.target;
+  if (el.type !== 'tel') return;
+  const limpio = limpiarTel(el.value);
+  if (limpio === el.value) return;
+  const pos = Math.max(0, (el.selectionStart ?? limpio.length) - (el.value.length - limpio.length));
+  el.value = limpio; el.setSelectionRange(pos, pos);
+}, true);   // antes que los demás: el aviso de repetidos ya lee el valor limpio
 export const urlWhatsapp = (e164, texto = '') => `https://wa.me/${String(e164).replace(/\D/g, '')}${texto ? '?text=' + encodeURIComponent(texto) : ''}`;
 export const norm = s => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 export const initials = n => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
@@ -50,6 +71,8 @@ const P = {
   bell: '<path d="M6 9a6 6 0 0112 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"/><path d="M10 20a2 2 0 004 0"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.9.3h0a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9v0a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>',
   chevron: '<path d="M6 9l6 6 6-6"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
@@ -62,7 +85,8 @@ const P = {
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   upload: '<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',  folder: '<path d="M3 6a1 1 0 011-1h5l2 2h9a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  userPlus: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M19 8v6M16 11h6"/>',  folder: '<path d="M3 6a1 1 0 011-1h5l2 2h9a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1z"/>',
   tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>',
   cerrar: '<path d="M6 6l12 12M18 6L6 18"/>',
   arriba: '<path d="M12 19V5M6 11l6-6 6 6"/>',
@@ -164,14 +188,25 @@ const confirmarSalida = () => confirmar(PREGUNTA_SALIR, { titulo: '¿Descartar l
 export function ojosClave(root) {
   root.querySelectorAll('input[type=password]:not([data-con-ojo])').forEach(input => {
     input.dataset.conOjo = '';
+    // Mover el campo a su caja le quita el foco (y el navegador dejaba un cursor «fantasma» en el borde): se le devuelve
+    const teniaFoco = document.activeElement === input;
     const caja = document.createElement('div'); caja.className = 'pw';
     input.replaceWith(caja); caja.append(input);
+    if (teniaFoco) input.focus();
     const b = document.createElement('button'); b.type = 'button'; b.className = 'pw-ojo';
     const pintar = () => {
       const visible = input.type === 'text', texto = visible ? 'Ocultar contraseña' : 'Mostrar contraseña';
       b.innerHTML = icon(visible ? 'eyeOff' : 'eye'); b.dataset.tip = texto; b.setAttribute('aria-label', texto); b.setAttribute('aria-pressed', String(visible));
     };
-    b.addEventListener('click', () => { input.type = input.type === 'password' ? 'text' : 'password'; pintar(); input.focus(); });
+    // El clic en el ojo no le quita el foco al campo (evita parpadeos) y el cursor queda donde estaba
+    b.addEventListener('mousedown', e => e.preventDefault());
+    b.addEventListener('click', () => {
+      const [ini, fin] = [input.selectionStart, input.selectionEnd];
+      input.type = input.type === 'password' ? 'text' : 'password'; input.focus();
+      try { if (ini !== null) input.setSelectionRange(ini, fin); } catch { /* algunos tipos no admiten selección */ }
+    });
+    // Si algo más cambia el tipo del campo (el navegador, un formulario que se limpia), el ícono lo sigue
+    new MutationObserver(pintar).observe(input, { attributes: true, attributeFilter: ['type'] });
     input.form?.addEventListener('reset', () => { input.type = 'password'; pintar(); });   // tras guardar, vuelve a ocultarse
     caja.append(b); pintar();
   });
@@ -257,8 +292,8 @@ export async function copiar(texto, mensaje = 'Copiado') {
 // 5B: al salir de un campo de teléfono o WhatsApp, avisa si el número ya lo tiene otro proveedor o usuario.
 // para: 'proveedor' (entre empresas no se puede guardar: aviso en rojo) | 'usuario' (solo aviso).
 // El servidor vuelve a revisar al guardar; esto solo avisa a tiempo. Devuelve una función que dice si el campo bloquea.
-export function avisoDuplicados(input, { para = 'proveedor', proveedor = null, cuenta = null } = {}) {
-  const caja = input.closest('.field'); if (!caja) return () => false;
+export function avisoDuplicados(input, { para = 'proveedor', proveedor = null, cuenta = null, suyos = [], alResultado = () => {} } = {}) {
+  const caja = input.closest('.field'); if (!caja) return Object.assign(() => false, { revisar: () => {} });
   const nota = document.createElement('span'); nota.className = 'hint aviso-dup'; nota.setAttribute('role', 'status'); nota.hidden = true;
   input.insertAdjacentElement('afterend', nota);
   let bloquea = false, ultimo = null, turno = 0;
@@ -266,15 +301,21 @@ export function avisoDuplicados(input, { para = 'proveedor', proveedor = null, c
     const valor = input.value.trim();
     if (valor === ultimo) return; ultimo = valor;
     const mio = ++turno;
-    if (!valor) { nota.hidden = true; bloquea = false; return; }
+    if (!valor) { nota.hidden = true; bloquea = false; alResultado(null); return; }
     const q = new URLSearchParams({ numero: valor, para, ...(proveedor ? { proveedor } : {}), ...(cuenta ? { cuenta } : {}) });
     try {
       const r = await api(`/telefonos/duplicados?${q}`);
       if (mio !== turno) return;   // llegó tarde: ya se escribió otro número
-      bloquea = !!r.bloquea; nota.textContent = r.mensaje; nota.hidden = !r.mensaje; nota.classList.toggle('error', bloquea);
-    } catch { nota.hidden = true; bloquea = false; }   // si la revisión falla, decide el servidor al guardar
+      // 5B.11: un repetido que ya era suyo no impide guardar otros datos (así lo decide también el servidor): solo se avisa
+      const yaEra = !!r.numero && suyos.includes(r.numero);
+      bloquea = !!r.bloquea && !yaEra;
+      nota.textContent = yaEra && r.proveedores?.length ? `También lo tiene ${r.proveedores.map(x => x.nombre).join(', ')}. Deja aquí el número propio de esta empresa.` : r.mensaje;
+      nota.hidden = !nota.textContent; nota.classList.toggle('error', bloquea);
+      alResultado(r);
+    } catch { nota.hidden = true; bloquea = false; alResultado(null); }   // si la revisión falla, decide el servidor al guardar
   };
+  const pronto = debounce(revisar, 450);   // 5B.11: también mientras se escribe (no solo al salir del campo)
   input.addEventListener('blur', revisar);
-  input.addEventListener('input', () => { if (input.value.trim() !== ultimo) { nota.hidden = true; bloquea = false; } });
-  return () => bloquea;
+  input.addEventListener('input', () => { if (input.value.trim() !== ultimo) { nota.hidden = true; bloquea = false; } pronto(); });
+  return Object.assign(() => bloquea, { revisar });
 }

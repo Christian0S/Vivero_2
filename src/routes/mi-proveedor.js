@@ -16,7 +16,7 @@ module.exports = ({ negocio }) => {
     return e && negocio.get(`SELECT p."PrvId", p."PrvNom", p."PrvCatId", p."PrvTel", p."PrvWha", p."PrvCueId", p."PrvTitCueId", $2::text AS tipo_cuenta FROM "Proveedor" p WHERE p."PrvId" = $1`, [e.id, e.tipo_cuenta]);
   };
   const NO_VINCULADA = { error: 'Tu cuenta aún no está vinculada a un proveedor. Pídele al administrador que la asocie.' };
-  const SOLO_TITULAR = { error: 'Solo el titular de la empresa cambia a la persona de contacto' };
+  const SOLO_TITULAR = { error: 'Solo el titular de la empresa agrega o cambia a su personal' };
   // Persona de contacto vigente (nombre y teléfono): la ven las dos cuentas de la empresa
   const contactoActual = async p => (p.cuenta_id ? negocio.get('SELECT "PerNom", "PerApe", "PerTel" FROM "Perfil" WHERE "PerCueId" = $1', [p.cuenta_id]) : null);
 
@@ -59,7 +59,7 @@ module.exports = ({ negocio }) => {
     if (error) return res.status(400).json({ error });
     const empresa = { id: p.id, nombre: p.nombre, cuenta_id: p.cuenta_id, titular_id: p.titular_id };
     // Sin cuenta de contacto todavía: el titular la crea (con el correo de la persona); si ya hay, la cambia
-    if (!p.cuenta_id && !String(b.email || '').trim()) return res.status(400).json({ error: 'Escribe el correo de la persona de contacto: con él entrará al sistema' });
+    if (!p.cuenta_id && !String(b.email || '').trim()) return res.status(400).json({ error: 'Escribe el correo de la persona: con él entrará al sistema' });
     const out = p.cuenta_id ? await E.cambiarContacto(negocio, req, { empresa, datos, email: b.email })
       : { ...await E.agregarContacto(negocio, req, { empresa, datos, email: b.email }), nueva: true };
     // La clave le llega por correo a la persona nueva; el titular solo la ve si el correo no salió (para entregarla él)

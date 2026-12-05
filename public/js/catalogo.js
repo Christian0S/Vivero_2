@@ -104,6 +104,9 @@ async function detalle(id) {
     const top = categorias.length ? [...categorias].sort((a, b) => b.productos - a.productos).map(c => c.nombre) : cats;
     document.getElementById('q').placeholder = `Buscar ${top.slice(0, 3).map(c => c.toLowerCase()).join(', ')}…`;
   }
+  // 5B.13: el ejemplo del buscador sigue a la categoría elegida («Buscar en» y el nombre de la categoría); con «Todo» vuelve el general
+  const ejemploGeneral = document.getElementById('q').placeholder;
+  const ponerEjemplo = () => { document.getElementById('q').placeholder = st.cat ? `Buscar en ${st.cat}…` : ejemploGeneral; };
   chips.innerHTML = ['', ...cats].map(c => `<button class="chip" type="button" data-c="${esc(c)}" aria-pressed="${c === ''}">${esc(c || 'Todo')}</button>`).join('');
 
   // Categoría sin productos todavía: se presenta y se invita a preguntar, en vez de un «sin resultados» seco
@@ -132,7 +135,7 @@ async function detalle(id) {
   document.getElementById('q').addEventListener('input', debounce(e => { st.q = e.target.value; draw(); }));
   chips.addEventListener('click', e => {
     const b = e.target.closest('.chip'); if (!b) return;
-    st.cat = b.dataset.c; chips.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c === b))); draw();
+    st.cat = b.dataset.c; chips.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c === b))); ponerEjemplo(); draw();
   });
   draw();
 })();

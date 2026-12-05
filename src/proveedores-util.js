@@ -41,9 +41,13 @@ async function validar(negocio, b, permitidos, actual) {
     // quitar una categoría dejaría productos con un proveedor que ya no la suministra
     const quitadas = actuales.filter(x => !ids.includes(x));
     if (quitadas.length) {
-      const enUso = await negocio.get(`SELECT c."CatNom", count(*)::int n FROM "Producto" p JOIN "Categoria" c ON c."CatId" = p."ProCatId"
-        WHERE p."ProPrvId" = $1 AND p."ProCatId" = ANY($2::int[]) GROUP BY c."CatNom" ORDER BY n DESC LIMIT 1`, [actual.id, quitadas]);
+      const enUso = await negocio.get(`SELECT c."CatNom", count(*)::int n FROM "Abastecimiento" a JOIN "Producto" p ON p."ProId" = a."AbaProId" JOIN "Categoria" c ON c."CatId" = p."ProCatId"
+        WHERE a."AbaPrvId" = $1 AND a."AbaAct" AND p."ProCatId" = ANY($2::int[]) GROUP BY c."CatNom" ORDER BY n DESC LIMIT 1`, [actual.id, quitadas]);
       if (enUso) return falla(`No se puede quitar ${enUso.nombre}: este proveedor tiene ${enUso.n} producto${enUso.n === 1 ? '' : 's'} de esa categoría`);
+      // 5B.14: tampoco si tiene artículos activos de esa categoría en su catálogo
+      const enCatalogo = await negocio.get(`SELECT c."CatNom", count(*)::int n FROM "ProveedorArticulo" a JOIN "Categoria" c ON c."CatId" = a."PrvArtCatId"
+        WHERE a."PrvArtPrvId" = $1 AND a."PrvArtAct" AND a."PrvArtCatId" = ANY($2::int[]) GROUP BY c."CatNom" ORDER BY n DESC LIMIT 1`, [actual.id, quitadas]);
+      if (enCatalogo) return falla(`No se puede quitar ${enCatalogo.nombre}: el catálogo de este proveedor tiene ${enCatalogo.n} artículo${enCatalogo.n === 1 ? '' : 's'} activo${enCatalogo.n === 1 ? '' : 's'} de esa categoría`);
     }
     d.categorias = ids;
   }

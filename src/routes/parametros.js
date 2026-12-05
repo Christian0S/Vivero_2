@@ -11,6 +11,7 @@ function validar(p, v) {
     case 'telefono': return v === '' || TEL.test(v) ? null : 'Teléfono no válido';
     case 'whatsapp': return v === '' || WA.test(v) ? null : 'Escríbelo con indicativo, por ejemplo +57 300 123 4567';
     case 'correo': return v === '' || EMAIL.test(v) ? null : 'Correo no válido';
+    case 'si_no': return v === 'si' || v === 'no' ? null : 'Elige «Sí» o «No»';   // 5B.12
     case 'entero': case 'decimal': {
       if (!(p.tipo === 'entero' ? /^\d{1,5}$/ : /^\d{1,3}(\.\d{1,2})?$/).test(v)) return 'Número no válido';
       const n = Number(v);

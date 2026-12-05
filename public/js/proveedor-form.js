@@ -1,7 +1,8 @@
 // Formulario de proveedor, compartido: el gerente y el administrador lo usan completo; el propio proveedor solo ve su contacto.
 import { api } from './api.js';
-import { esc, dialogo, toast, fmtTel, guardarSoloConCambios, avisoDuplicados } from './ui.js';
+import { esc, dialogo, toast, fmtTel, guardarSoloConCambios, avisoDuplicados, icon } from './ui.js';
 import { editorLogo } from './logo-editor.js';
+import { selectorCategorias } from './selector-categorias.js';
 
 // Sin p.id es un proveedor NUEVO (se crea con POST); con id, se edita.
 export function formularioProveedor({ p = {}, opciones, propio = false, alGuardar }) {
@@ -12,7 +13,8 @@ export function formularioProveedor({ p = {}, opciones, propio = false, alGuarda
   const d = dialogo(`<h2>${propio ? 'Actualizar mis datos de contacto' : nuevo ? 'Nuevo proveedor' : `Editar ${esc(p.nombre)}`}</h2>
     <form class="form-grid" novalidate style="margin-top:1rem">
       <div class="form-error" role="alert" hidden></div>
-      ${propio ? `<p class="muted" style="font-size:.9rem">Empresa: <b>${esc(p.nombre)}</b>${p.categoria ? ` · ${esc(p.categoria)}` : ''}. El nombre, el documento y la categoría los cambia el administrador.</p>
+      <div class="aviso-form" id="v-repetido" role="status" hidden></div>
+      ${propio ? `<p class="muted" style="font-size:.9rem">Empresa: <b>${esc(p.nombre)}</b>${p.categoria ? ` · ${esc(p.categoria)}` : ''}. El nombre y el documento los cambia el administrador.</p>
       <div id="v-logo"></div>` : `
       <p class="form-section">Empresa</p>
       <div id="v-logo"></div>
@@ -21,10 +23,7 @@ export function formularioProveedor({ p = {}, opciones, propio = false, alGuarda
         <div class="field"><label for="v-tdoc">Tipo de documento</label><select class="input" id="v-tdoc">${opts(opciones.tiposDoc.map(t => ({ valor: t, texto: t })), p.tipo_doc, 'Sin especificar')}</select></div>
         <div class="field"><label for="v-ndoc">Número de documento</label><input class="input" id="v-ndoc" maxlength="30" value="${v('numero_doc')}"></div>
       </div>
-      <fieldset class="field"><legend>Categorías que suministra <span class="muted">(una o varias)</span></legend>
-        <div class="check-lista">${[...opciones.categorias, ...(p.categorias || []).filter(c => !opciones.categorias.some(o => o.id === c.id)).map(c => ({ ...c, nombre: `${c.nombre} (inactiva)` }))]
-          .map(c => `<label class="check"><input type="checkbox" name="v-cats" value="${c.id}" ${(p.categorias || []).some(x => x.id === c.id) ? 'checked' : ''}> ${esc(c.nombre)}</label>`).join('')}</div>
-        <span class="hint">${nuevo ? 'Sus artículos podrán ser de cualquiera de estas categorías.' : 'No se puede quitar una categoría de la que el proveedor tenga productos.'}</span></fieldset>`}
+      <div class="field" id="v-cats-caja"></div>`}
       <p class="form-section">Ubicación</p>
       <div class="form-2">
         ${propio ? '' : `<div class="field"><label for="v-pais">País</label><input class="input" id="v-pais" maxlength="60" value="${v('pais')}"></div>`}
@@ -34,9 +33,9 @@ export function formularioProveedor({ p = {}, opciones, propio = false, alGuarda
       ${propio ? '' : `<div class="field"><label for="v-dir">Dirección</label><input class="input" id="v-dir" maxlength="160" value="${v('direccion')}"></div>`}
       <p class="form-section">Contacto</p>
       <div class="form-2">
-        <div class="field"><label for="v-tel">Teléfono</label><input class="input" id="v-tel" type="tel" maxlength="24" value="${esc(fmtTel(p.telefono))}" placeholder="+57 300 123 4567">
+        <div class="field"><label for="v-tel">Teléfono</label><input class="input" id="v-tel" type="tel" maxlength="18" value="${esc(fmtTel(p.telefono))}" placeholder="+57 300 123 4567">
           <span class="hint">Para llamar. Un fijo lleva el indicativo (601, 602…).</span></div>
-        <div class="field" id="v-wa-campo"><label for="v-wa">WhatsApp</label><input class="input" id="v-wa" type="tel" maxlength="24" value="${esc(fmtTel(p.whatsapp))}" placeholder="+57 300 123 4567">
+        <div class="field" id="v-wa-campo"><label for="v-wa">WhatsApp</label><input class="input" id="v-wa" type="tel" maxlength="18" value="${esc(fmtTel(p.whatsapp))}" placeholder="+57 300 123 4567">
           <label class="check"><input type="checkbox" id="v-mismo" ${mismoNumero ? 'checked' : ''}> Es el mismo número del teléfono</label></div>
       </div>
       <div class="field"><label for="v-mail">Correo electrónico</label><input class="input" id="v-mail" type="email" maxlength="120" value="${v('correo')}" placeholder="nombre@dominio.com"></div>
@@ -51,13 +50,33 @@ export function formularioProveedor({ p = {}, opciones, propio = false, alGuarda
   $('#v-tel').addEventListener('input', () => { if ($('#v-mismo').checked) $('#v-wa').value = $('#v-tel').value; });
   $('#v-mismo').addEventListener('change', alternar); alternar();
   // 5B: los números de la empresa no pueden ser de otro proveedor (se avisa al salir del campo)
-  const telRepetido = avisoDuplicados($('#v-tel'), { para: 'proveedor', proveedor: p.id }), waRepetido = avisoDuplicados($('#v-wa'), { para: 'proveedor', proveedor: p.id });
+  // 5B.11: si el proveedor está marcado «Número repetido», arriba se dice con quién lo comparte; se actualiza mientras se corrige
+  const res = { tel: null, wa: null }, suyos = [p.telefono, p.whatsapp].filter(Boolean);
+  const pintarRepetido = () => {
+    const caja = $('#v-repetido'), mismo = $('#v-mismo').checked;
+    const lineas = [['El teléfono', res.tel], ['El WhatsApp', mismo ? null : res.wa]].filter(([, r]) => r?.proveedores?.length)
+      .map(([k, r]) => `<li>${k} <b>${esc(fmtTel(r.numero))}</b> también lo tiene ${r.proveedores.map(x => `<b>${esc(x.nombre)}</b> (${esc(x.campo)}${x.activo === false ? ', inactivo' : ''})`).join(', ')}.</li>`);
+    if (lineas.length) caja.innerHTML = `<b>${icon('alert')} Número repetido</b><ul>${lineas.join('')}</ul><span>Cada empresa debe tener sus propios números: deja aquí los de ${esc(p.nombre)}.</span>`;
+    else caja.innerHTML = `<b>${icon('check')} Listo: los números ya no se repiten.</b> <span>Guarda los cambios para quitar la marca «Número repetido».</span>`;
+    caja.classList.toggle('ok', !lineas.length); caja.hidden = false;
+  };
+  const conBanner = !propio && !!p.numero_repetido;
+  const alResultado = k => r => { res[k] = r; if (conBanner) pintarRepetido(); };
+  const telRepetido = avisoDuplicados($('#v-tel'), { para: 'proveedor', proveedor: p.id, suyos, alResultado: alResultado('tel') }),
+    waRepetido = avisoDuplicados($('#v-wa'), { para: 'proveedor', proveedor: p.id, suyos, alResultado: alResultado('wa') });
+  if (conBanner) { telRepetido.revisar(); waRepetido.revisar(); $('#v-mismo').addEventListener('change', () => { waRepetido.revisar(); pintarRepetido(); }); }
+  // 5B.11: categorías con buscador; las inactivas que ya tenía se conservan (no se pueden elegir de nuevo)
+  const cats = propio ? null : selectorCategorias($('#v-cats-caja'), {
+    id: 'v-cats', etiqueta: 'Categorías que suministra',
+    opciones: [...opciones.categorias, ...(p.categorias || []).filter(c => !opciones.categorias.some(o => o.id === c.id)).map(c => ({ ...c, nombre: `${c.nombre} (inactiva)`, inactiva: true }))],
+    elegidas: (p.categorias || []).map(c => c.id), principal: p.categoria_id, enUso: opciones.enUso || {},
+    hint: `La de la estrella es la principal.${nuevo ? ' Sus artículos podrán ser de cualquiera de estas categorías.' : ' Las que tienen productos no se pueden quitar.'}` });
   // Datos que se envían; «inicial» sirve para saber si cambiaron (si solo cambió el logo no se reenvían)
   const cuerpo = () => {
     const tel = $('#v-tel').value;
     const body = { ciudad: $('#v-ciu').value, direccion: $('#v-dir').value, telefono: tel, whatsapp: $('#v-mismo').checked ? tel : $('#v-wa').value, correo: $('#v-mail').value };
     if (!propio) Object.assign(body, { nombre: $('#v-nom').value, tipo_doc: $('#v-tdoc').value, numero_doc: $('#v-ndoc').value, pais: $('#v-pais').value,
-      categorias: [...d.querySelectorAll('input[name=v-cats]:checked')].map(i => Number(i.value)).sort((a, b) => (b === p.categoria_id) - (a === p.categoria_id)) });   // la principal sigue primero
+      categorias: cats.valor() });   // la principal va primero
     return body;
   };
   const inicial = JSON.stringify(cuerpo());
@@ -66,6 +85,7 @@ export function formularioProveedor({ p = {}, opciones, propio = false, alGuarda
   $('[data-cancel]').onclick = () => d.close();
   $('form').addEventListener('submit', async e => {
     e.preventDefault(); err.hidden = true;
+    if (cats && !cats.valor().length) { err.textContent = 'Elige al menos una categoría: búscala en «Categorías que suministra».'; err.hidden = false; cats.foco(); return; }
     if (telRepetido() || (!$('#v-mismo').checked && waRepetido())) { err.textContent = 'Corrige el número marcado en rojo: ya es de otro proveedor.'; err.hidden = false; return; }
     const btn = e.submitter; btn.disabled = true;
     const body = cuerpo();

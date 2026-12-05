@@ -1,7 +1,7 @@
 // Notificaciones calculadas al momento según los permisos de quien pregunta.
-// Reglas actuales: stock bajo, datos de contacto del catálogo sin llenar y repositorios sin ubicación disponible; la Fase 8 agrega entregas por confirmar, calificaciones pendientes y proveedores inactivos.
+// Reglas actuales: stock bajo, datos de contacto del catálogo sin llenar y repositorios sin ubicación disponible; la Fase 8 agrega entregas por confirmar y calificaciones pendientes.
 const express = require('express');
-const { requireAuth } = require('../../compartido/auth');
+const { requireAuth, tiene } = require('../../compartido/auth');
 const repos = require('../repositorios');
 
 const NOMBRE_CONTACTO = { 'empresa.whatsapp': 'WhatsApp', 'empresa.telefono': 'teléfono', 'empresa.direccion': 'dirección', 'empresa.ciudad': 'ciudad', 'empresa.horario': 'horario', 'empresa.correo': 'correo' };
@@ -42,7 +42,7 @@ module.exports = ({ negocio }) => {
     }
     // 5B.4: cambió la persona de contacto de una empresa proveedora (últimos 30 días). Lo ven quienes administran
     // proveedores (administrador y gerente), salvo quien hizo el cambio. Cada uno se quita por separado.
-    if (req.user.permisos.includes('proveedores.editar')) {
+    if (tiene(req.user, 'proveedores.editar')) {
       const cambios = await negocio.all(`SELECT "AudId", "AudDet", "AudCreEn" FROM "Auditoria" WHERE "AudAcc" = 'contacto_cambiado' AND "AudEnt" = 'proveedor'
         AND "AudCreEn" > now() - interval '30 days' AND "AudCueId" IS DISTINCT FROM $1 ORDER BY "AudId" DESC LIMIT 10`, [req.user.id]);
       for (const c of cambios) {
@@ -50,9 +50,36 @@ module.exports = ({ negocio }) => {
         const cuando = new Date(c.creado_en).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
         const quien = d.por === 'titular' ? 'el titular de la empresa' : 'el administrador';
         items.push({ id: `contacto_cambiado:${c.id}`, tipo: 'contacto_cambiado',
-          titulo: d.antes ? `Cambió el contacto de ${d.empresa}` : `Nueva persona de contacto en ${d.empresa}`,
-          detalle: d.antes ? `Antes: ${d.antes}. Ahora: ${d.despues}. Lo cambió ${quien} el ${cuando}.` : `${d.despues}. La registró ${quien} el ${cuando}.`,
+          titulo: d.antes ? `Cambió el personal de ${d.empresa}` : `Nuevo personal en ${d.empresa}`,
+          detalle: (d.antes ? `Antes: ${d.antes}. Ahora: ${d.despues}. Lo cambió ${quien} el ${cuando}.` : `${d.despues}. La registró ${quien} el ${cuando}.`).replace(/\.\.$/, '.'),
           enlace: '#/proveedores', descartable: true });
+      }
+      // 5B.14: un proveedor agregó un artículo a su catálogo o cambió un precio (últimos 30 días; solo lo que hizo el proveedor)
+      const catalogo = await negocio.all(`SELECT "AudId", "AudAcc", "AudDet", "AudEntId" FROM "Auditoria" WHERE "AudAcc" IN ('articulo_creado', 'articulo_modificado') AND "AudEnt" = 'proveedor'
+        AND "AudCreEn" > now() - interval '30 days' AND "AudDet" LIKE '%"por":"proveedor"%' ORDER BY "AudId" DESC LIMIT 20`);
+      const pesos = v => `$${Number(v).toLocaleString('es-CO', { maximumFractionDigits: 2 })}`;
+      for (const c of catalogo) {
+        let d; try { d = JSON.parse(c.detalle); } catch { continue; }
+        const base = { id: `catalogo:${c.id}`, tipo: 'catalogo', enlace: `#/proveedores?detalle=${c.entidad_id}`, descartable: true };
+        if (c.accion === 'articulo_creado') items.push({ ...base, titulo: `Nuevo artículo de ${d.empresa}`,
+          detalle: `${d.nombre}: ${pesos(d.precio)} por ${String(d.unidad).toLowerCase()} · ${d.categoria}${d.categoriaNueva ? ' (categoría nueva para este proveedor)' : ''}` });
+        else if (d.cambios?.precio) items.push({ ...base, titulo: `${d.empresa} cambió un precio`,
+          detalle: `${d.nombre}: antes ${pesos(d.cambios.precio[0])}, ahora ${pesos(d.cambios.precio[1])}` });
+      }
+    }
+    // 5B.12: alguien desactivó o activó un proveedor (últimos 30 días): lo ven quienes editan proveedores, salvo quien lo hizo
+    if (tiene(req.user, 'proveedores.editar')) {
+      const estados = await negocio.all(`SELECT a."AudId", a."AudAcc", a."AudDet", a."AudEntId", a."AudCreEn",
+          nullif(trim(coalesce(f."PerNom", '') || ' ' || coalesce(f."PerApe", '')), '') AS quien
+        FROM "Auditoria" a LEFT JOIN "Perfil" f ON f."PerCueId" = a."AudCueId"
+        WHERE a."AudAcc" IN ('proveedor_desactivado', 'proveedor_activado') AND a."AudEnt" = 'proveedor'
+          AND a."AudCreEn" > now() - interval '30 days' AND a."AudCueId" IS DISTINCT FROM $1 ORDER BY a."AudId" DESC LIMIT 10`, [req.user.id]);
+      for (const c of estados) {
+        let d; try { d = JSON.parse(c.detalle); } catch { continue; }
+        const cuando = new Date(c.creado_en).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+        const off = c.accion === 'proveedor_desactivado';
+        items.push({ id: `proveedor_estado:${c.id}`, tipo: 'proveedor_estado', titulo: `${off ? 'Se desactivó' : 'Se activó de nuevo'} ${d.empresa}`,
+          detalle: `${off ? `Motivo: ${String(d.motivo).replace(/\.$/, '')}. ` : ''}Lo hizo ${c.quien || 'otra persona'} el ${cuando}.`.replace(/\.\.$/, '.'), enlace: `#/proveedores?detalle=${c.entidad_id}`, descartable: true });
       }
     }
     // 5B.5: aviso de seguridad para TODOS (también proveedores): su contraseña se cambió en los últimos 7 días.
@@ -72,7 +99,7 @@ module.exports = ({ negocio }) => {
   // Quitar un aviso (solo los que se pueden quitar). Repetirlo no hace daño.
   r.post('/quitar', requireAuth(), async (req, res) => {
     const id = typeof req.body?.id === 'string' ? req.body.id : '';
-    if (!/^(clave_cambiada:[0-9A-Za-z:.-]{1,60}|contacto_cambiado:[1-9][0-9]{0,18})$/.test(id)) return res.status(400).json({ error: 'Ese aviso no se puede quitar' });
+    if (!/^(clave_cambiada:[0-9A-Za-z:.-]{1,60}|(contacto_cambiado|catalogo|proveedor_estado):[1-9][0-9]{0,18})$/.test(id)) return res.status(400).json({ error: 'Ese aviso no se puede quitar' });
     await negocio.run('INSERT INTO "NotificacionQuitada" ("NotQuiCueId", "NotQuiAvi") VALUES ($1, $2) ON CONFLICT DO NOTHING', [req.user.id, id]);
     res.json({ quitado: id });
   });

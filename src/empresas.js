@@ -1,6 +1,6 @@
 // Paso 5B.4: cuentas de las empresas proveedoras.
 // Cada empresa tiene hasta dos cuentas, ambas con rol Proveedor:
-//   - CONTACTO (Proveedor.PrvCueId): la del día a día; sus datos personales son los de la persona de contacto actual.
+//   - CONTACTO (Proveedor.PrvCueId; en pantalla «Personal», 5B.10): la del día a día; sus datos personales son los de la persona de contacto actual.
 //   - TITULAR (Proveedor.PrvTitCueId): dueño o representante; además puede cambiar a la persona de contacto.
 // Nada se borra: cada persona que fue contacto o titular queda en ProveedorContacto con sus datos y su fecha de salida.
 const { identidad, ErrorServicio } = require('./identidad');
@@ -79,16 +79,16 @@ async function cambiarContacto(negocio, req, { empresa, datos, email }) {
   return out;
 }
 
-// La empresa no tiene cuenta de contacto y su TITULAR la crea (Mi empresa). Identidad crea la cuenta (rol Proveedor) tras
-// confirmar con el negocio que quien pide es titular de una empresa sin contacto; aquí se guardan los datos de la persona,
-// se vincula como contacto y se abre su fila en el historial.
+// La empresa no tiene cuenta del PERSONAL (en la base, «contacto») y la crea su TITULAR (Mi empresa) o el administrador
+// (5B.10: Usuarios o Proveedores). Identidad crea la cuenta (rol Proveedor); con el titular, antes confirma con el negocio que
+// es titular de una empresa sin personal. Aquí se guardan los datos de la persona, se vincula y se abre su fila en el historial.
 async function agregarContacto(negocio, req, { empresa, datos, email }) {
   const despues = `${datos.nombre} ${datos.apellidos}`;
-  const out = await identidad(req, 'POST', '/cuentas/contacto-empresa', { email, despues }, 40000);
+  const out = await identidad(req, 'POST', '/cuentas/contacto-empresa', { email, despues, empresa: empresa.nombre, titularId: empresa.titular_id || null }, 40000);
   await negocio.tx(async t => {
     await t.run('INSERT INTO "Perfil" ("PerCueId", "PerNom", "PerApe", "PerTel") VALUES ($1,$2,$3,$4)', [out.id, datos.nombre, datos.apellidos, datos.telefono || null]);
     const n = await t.run('UPDATE "Proveedor" SET "PrvCueId" = $1 WHERE "PrvId" = $2 AND "PrvCueId" IS NULL', [out.id, empresa.id]);
-    if (!n.rowCount) throw new ErrorServicio('Tu empresa ya tiene persona de contacto', 409);   // otra la vinculó en el mismo instante
+    if (!n.rowCount) throw new ErrorServicio(`${empresa.nombre} ya tiene personal`, 409);   // otra la vinculó en el mismo instante
     await abrir(t, { proveedorId: empresa.id, tipo: 'contacto', cuentaId: out.id, porId: req.user.id, email: out.email });
     await t.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudEntId", "AudDet") VALUES ($1, 'contacto_cambiado', 'proveedor', $2, $3)`,
       [req.user.id, empresa.id, JSON.stringify({ empresa: empresa.nombre, cuenta: out.email, antes: '', despues, por: out.por })]);

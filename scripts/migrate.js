@@ -8,13 +8,17 @@ const BASES = [
   { nombre: 'identidad', c: cfg.identidad, dir: 'migrations/identidad', soloInsercion: ['BitacoraSeguridad'] },
   // Archivo: la app puede insertar y leer, y solo marcar como eliminado (nunca borrar ni cambiar la huella)
   // ProductoFoto: igual, y además puede cambiar cuál es la foto principal
-  { nombre: 'negocio', c: cfg.negocio, dir: 'migrations/negocio', soloInsercion: ['Auditoria', 'NotificacionQuitada'],
+  { nombre: 'negocio', c: cfg.negocio, dir: 'migrations/negocio', soloInsercion: ['Auditoria', 'NotificacionQuitada', 'ProveedorArticuloPrecio'],
     // Archivo.ArcRut solo cambia al mover un repositorio (queda en la auditoría)
     soloColumnas: { Archivo: ['ArcEliEn', 'ArcEliPor', 'ArcBorEn', 'ArcRut'], ProductoFoto: ['ProFotPri', 'ProFotEliEn', 'ProFotEliPor'], UsuarioDocumento: ['UsuDocEliEn', 'UsuDocEliPor'],
       // 5B.4: historial de personas de contacto: no se borra; al salir una persona se cierra su fila con la copia final de sus datos
+      // 5B.14: catálogo del proveedor: se edita y se desactiva, nunca se borra
+      // 5B.15: proveedores de cada producto: se activan y desactivan, nunca se borran
+      Abastecimiento: ['AbaPrvArtId', 'AbaAct', 'AbaActEn', 'AbaActPor'],
+      ProveedorArticulo: ['PrvArtCatId', 'PrvArtNom', 'PrvArtDes', 'PrvArtUni', 'PrvArtPreUni', 'PrvArtImaArc', 'PrvArtAct', 'PrvArtActEn', 'PrvArtActPor'],
       ProveedorContacto: ['PrvConHas', 'PrvConFinPor', 'PrvConNom', 'PrvConApe', 'PrvConTel', 'PrvConEma', 'PrvConTipDoc', 'PrvConNumDoc', 'PrvConCar', 'PrvConCiu', 'PrvConDir'] },
-    avisos: [{ titulo: 'Productos cuyo proveedor no es de su categoría (edítalos desde Inventario)',
-      sql: 'SELECT p."ProNom", v."PrvNom" FROM "Producto" p JOIN "Proveedor" v ON v."PrvId" = p."ProPrvId" WHERE NOT EXISTS (SELECT 1 FROM "ProveedorCategoria" x WHERE x."PrvCatPrvId" = v."PrvId" AND x."PrvCatCatId" = p."ProCatId") ORDER BY p."ProNom"' },
+    avisos: [{ titulo: 'Productos con un proveedor que no es de su categoría (edítalos desde Inventario)',
+      sql: 'SELECT p."ProNom", v."PrvNom" FROM "Abastecimiento" a JOIN "Producto" p ON p."ProId" = a."AbaProId" JOIN "Proveedor" v ON v."PrvId" = a."AbaPrvId" WHERE a."AbaAct" AND NOT EXISTS (SELECT 1 FROM "ProveedorCategoria" x WHERE x."PrvCatPrvId" = v."PrvId" AND x."PrvCatCatId" = p."ProCatId") ORDER BY p."ProNom"' },
       { titulo: 'Proveedores con teléfono sin formato internacional (corrígelos desde Proveedores)',
       sql: `SELECT "PrvNom", "PrvTel" FROM "Proveedor" WHERE "PrvTel" IS NOT NULL AND "PrvTel" !~ '^\\+[1-9][0-9]{7,14}$' ORDER BY "PrvNom"` }] },
 ];

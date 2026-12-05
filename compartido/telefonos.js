@@ -3,6 +3,11 @@
 const PAIS = '57';
 const E164 = /^\+[1-9][0-9]{7,14}$/;
 const CELULAR_CO = /^\+573[0-9]{9}$/;
+// 5B.11: un número lleva como máximo 10 dígitos después del indicativo del país. El indicativo tiene 1 dígito (1, 7),
+// 2 (los de esta lista, según la UIT) o 3 (los demás). La misma regla está en public/js/ui.js (largoIndicativo).
+const DOS = /^(2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58])/;
+const largoIndicativo = d => (/^[17]/.test(d) ? 1 : DOS.test(d) ? 2 : 3);
+const NUEVO = d => /^[1-9][0-9]{7,12}$/.test(d) && d.length - largoIndicativo(d) <= 10;
 
 const ok = digitos => ({ ok: true, e164: '+' + digitos });
 
@@ -15,7 +20,9 @@ function normalizar(valor, pais = PAIS) {
     if (s.startsWith('00')) d = d.slice(2);
     if (d.length === 10 && d[0] === '3') return ok(pais + d);                     // "+310 123 4567": celular colombiano con "+" pero sin el 57
     if (d.length === 14 && d.startsWith(pais + pais + '3')) return ok(d.slice(2)); // "+57 57 310…": el 57 quedó repetido
-    return E164.test('+' + d) ? ok(d) : { ok: false, motivo: 'El número internacional no es válido' };
+    if (d.length === 12 && (d.startsWith(pais + '3') || d.startsWith(pais + '60'))) return ok(d);   // +57 con sus 10 dígitos
+    if (d.startsWith(pais)) return { ok: false, motivo: 'Un número de Colombia (+57) lleva 10 dígitos después del indicativo' };
+    return NUEVO(d) ? ok(d) : { ok: false, motivo: 'El número internacional no es válido: indicativo del país y hasta 10 dígitos' };
   }
   if (d.length === 10 && d[0] === '3') return ok(pais + d);                       // celular sin indicativo
   if (d.length === 12 && d.startsWith(pais + '3')) return ok(d);                  // trae el 57 pero sin "+"

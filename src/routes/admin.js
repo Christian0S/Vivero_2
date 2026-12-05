@@ -41,12 +41,11 @@ module.exports = ({ negocio }) => {
   async function revisarEmpresa(cuentaId, empresaId, rol, tipo) {
     if (empresaId === null) return null;
     if (!Number.isInteger(empresaId) || empresaId < 1) return 'La empresa proveedora no es válida';
-    if (!E.TIPOS.includes(tipo)) return 'El tipo de cuenta de la empresa debe ser «contacto» o «titular»';
+    if (!E.TIPOS.includes(tipo)) return 'El tipo de cuenta de la empresa debe ser «contacto» (Personal) o «titular»';
     if (rol !== 'proveedor') return 'Solo una cuenta con rol Proveedor se vincula a una empresa proveedora';
     const e = await negocio.get('SELECT "PrvId", "PrvNom", "PrvAct", "PrvCueId", "PrvTitCueId" FROM "Proveedor" WHERE "PrvId" = $1', [empresaId]);
     if (!e) return 'La empresa proveedora no existe';
-    if (!e.activo) return `${e.nombre} está inactiva`;
-    if (tipo === 'contacto' && e.cuenta_id && e.cuenta_id !== cuentaId) return `${e.nombre} ya tiene su cuenta. Si cambió la persona que atiende, usa «Cambiar persona de contacto» en esa cuenta.`;
+    if (tipo === 'contacto' && e.cuenta_id && e.cuenta_id !== cuentaId) return `${e.nombre} ya tiene su personal. Si cambió la persona, usa «Cambiar personal» en esa cuenta.`;
     if (tipo === 'titular' && e.titular_id && e.titular_id !== cuentaId) return `${e.nombre} ya tiene su titular. Si cambió, quita primero la empresa de la cuenta del titular anterior.`;
     return null;
   }
@@ -61,19 +60,19 @@ module.exports = ({ negocio }) => {
     for (const x of empresas) {
       const emp = { id: x.id, nombre: x.nombre, logo_url: logos.urlProveedor(x.logo_archivo) };
       if (x.cuenta_id) e.set(x.cuenta_id, { ...emp, tipo: 'contacto' });
-      if (x.titular_id) e.set(x.titular_id, { ...emp, tipo: 'titular' });
+      if (x.titular_id) e.set(x.titular_id, { ...emp, tipo: 'titular', sinPersonal: !x.cuenta_id });
     }
     // 5B.1: la cuenta de una empresa proveedora se muestra con el logo de la empresa
     const fotoDe = c => (c.rol === 'proveedor' ? { foto_id: null, foto_url: e.get(c.id)?.logo_url || null } : {});
     res.json(cuentas.map(c => ({ ...perfil({ ...(p.get(c.id) || {}), ...fotoDe(c), id: c.id, email: c.email, rol: c.rol, nombre: p.get(c.id)?.nombre || '', apellidos: p.get(c.id)?.apellidos || '' }),
       activo: c.activo, debeCambiarClave: c.debe_cambiar_clave, ultimoAcceso: c.ultimo_acceso, creadaEn: c.creada_en, bloqueadaHasta: c.bloqueado_hasta,
-      empresa: e.get(c.id) ? { id: e.get(c.id).id, nombre: e.get(c.id).nombre, tipo: e.get(c.id).tipo } : null })));
+      empresa: e.get(c.id) ? { id: e.get(c.id).id, nombre: e.get(c.id).nombre, tipo: e.get(c.id).tipo, ...(e.get(c.id).tipo === 'titular' ? { sinPersonal: e.get(c.id).sinPersonal } : {}) } : null })));
   });
 
-  // Empresas proveedoras activas, para vincular una cuenta (cuentaId y titularId: las que ya tienen, si tienen)
+  // Empresas proveedoras (5B.12: también las inactivas: desactivar solo impide los pedidos), para vincular una cuenta (cuentaId y titularId: las que ya tienen, si tienen)
   r.get('/usuarios/empresas', requirePermiso('usuarios.admin'), async (req, res) =>
-    res.json((await negocio.all('SELECT "PrvId", "PrvNom", "PrvCueId", "PrvTitCueId" FROM "Proveedor" WHERE "PrvAct" ORDER BY "PrvNom"'))
-      .map(x => ({ id: x.id, nombre: x.nombre, cuentaId: x.cuenta_id, titularId: x.titular_id }))));
+    res.json((await negocio.all('SELECT "PrvId", "PrvNom", "PrvAct", "PrvCueId", "PrvTitCueId" FROM "Proveedor" ORDER BY "PrvNom"'))
+      .map(x => ({ id: x.id, nombre: x.nombre, activo: x.activo, cuentaId: x.cuenta_id, titularId: x.titular_id }))));
 
   // Cambió la persona que atiende por parte del proveedor: la cuenta (de la empresa) sigue, con la nueva persona de contacto.
   // 5B.4: la persona anterior queda inactiva en el historial (no se borra), se restablece la clave (se cierran sus sesiones),
@@ -83,11 +82,31 @@ module.exports = ({ negocio }) => {
     const extra = Object.keys(b).filter(k => !['nombre', 'apellidos', 'telefono', 'email'].includes(k));
     if (extra.length) return res.status(400).json({ error: `Campo no permitido: ${extra.join(', ')}` });
     const empresa = await E.empresaDeCuenta(negocio, req.params.id);
-    if (!empresa || empresa.tipo_cuenta !== 'contacto') return res.status(400).json({ error: 'Solo se usa en la cuenta de contacto de una empresa proveedora' });
+    if (!empresa || empresa.tipo_cuenta !== 'contacto') return res.status(400).json({ error: 'Solo se usa en la cuenta del personal de una empresa proveedora' });
     const { error, datos } = validarPerfil({ nombre: b.nombre, apellidos: b.apellidos, telefono: b.telefono ?? '' }, { creando: true });
     if (error) return res.status(400).json({ error });
     const out = await E.cambiarContacto(negocio, req, { empresa, datos, email: b.email });
     res.json({ ...out, empresa: { id: empresa.id, nombre: empresa.nombre } });
+  });
+
+  // 5B.10: el administrador agrega el Personal de una empresa que no lo tiene, o lo cambia si ya tiene (desde Usuarios o el
+  // detalle del proveedor; igual que el titular desde Mi empresa). Agregar exige correo; al cambiar, el correo es opcional.
+  r.post('/usuarios/empresas/:id/personal', requirePermiso('usuarios.admin'), async (req, res) => {
+    const b = req.body || {};
+    const extra = Object.keys(b).filter(k => !['nombre', 'apellidos', 'telefono', 'email'].includes(k));
+    if (extra.length) return res.status(400).json({ error: `Campo no permitido: ${extra.join(', ')}` });
+    const id = Number(req.params.id);
+    const empresa = Number.isInteger(id) && id > 0 ? await negocio.get('SELECT "PrvId", "PrvNom", "PrvAct", "PrvCueId", "PrvTitCueId" FROM "Proveedor" WHERE "PrvId" = $1', [id]) : null;
+    if (!empresa) return res.status(404).json({ error: 'La empresa proveedora no existe' });
+    const { error, datos } = validarPerfil({ nombre: b.nombre, apellidos: b.apellidos, telefono: b.telefono ?? '' }, { creando: true });
+    if (error) return res.status(400).json({ error });
+    if (empresa.cuenta_id) {
+      const out = await E.cambiarContacto(negocio, req, { empresa, datos, email: b.email });
+      return res.json({ ...out, nueva: false, empresa: { id: empresa.id, nombre: empresa.nombre } });
+    }
+    if (!String(b.email || '').trim()) return res.status(400).json({ error: 'Escribe el correo de la persona: con él entrará al sistema' });
+    const out = await E.agregarContacto(negocio, req, { empresa, datos, email: b.email });
+    res.status(201).json({ ...out, nueva: true, empresa: { id: empresa.id, nombre: empresa.nombre } });
   });
 
   r.post('/usuarios', requirePermiso('usuarios.admin'), async (req, res) => {

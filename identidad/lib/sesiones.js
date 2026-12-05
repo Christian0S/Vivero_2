@@ -1,4 +1,5 @@
 // Sesiones: token de acceso corto (10 min) + token de renovación largo y ROTATIVO (7 días, tope de 30).
+const { PROHIBIDOS_PROVEEDOR } = require('../../compartido/auth');
 const crypto = require('crypto');
 const { firmarAcceso, TTL_SEG } = require('./tokens');
 
@@ -19,7 +20,8 @@ async function permisosDe(db, rol) {
   const filas = rol === 'administrador'
     ? await db.all('SELECT "PrmCod" AS permiso FROM "Permiso" ORDER BY 1')
     : await db.all('SELECT "RolPrmPrmCod" AS permiso FROM "RolPermiso" WHERE "RolPrmRolNom" = $1 ORDER BY 1', [rol]);
-  return filas.map(f => f.permiso);
+  const lista = filas.map(f => f.permiso);
+  return rol === 'proveedor' ? lista.filter(p => !PROHIBIDOS_PROVEEDOR.includes(p)) : lista;   // 5B.11: regla fija
 }
 async function emitirAcceso(db, u) {
   return firmarAcceso({ id: u.id, email: u.email, rol: u.rol, permisos: await permisosDe(db, u.rol), debeCambiarClave: u.debe_cambiar_clave });

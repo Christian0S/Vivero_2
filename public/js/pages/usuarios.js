@@ -1,6 +1,8 @@
 import { api } from '../api.js';
-import { esc, dialogo, toast, confirmar, norm, debounce, avatar, fechaHora, fmtTel, copiar, botonIcono, urlWhatsapp, guardarSoloConCambios, avisoDuplicados } from '../ui.js';
+import { filtroEstado } from '../filtros.js';
+import { esc, icon, dialogo, toast, confirmar, norm, debounce, avatar, fechaHora, fmtTel, copiar, botonIcono, urlWhatsapp, guardarSoloConCambios, avisoDuplicados } from '../ui.js';
 import { seccionDocumentos } from '../documentos.js';
+import { dialogoPersonal } from '../personal.js';
 export const title = 'Usuarios';
 const hora = s => new Date(s).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
 const ROL = { administrador: 'Administrador', gerente: 'Gerente', empleado: 'Empleado', proveedor: 'Proveedor' };
@@ -20,38 +22,91 @@ export async function render(root, { user, alive }) {
   const opcionesDoc = sel => `<option value="">Sin especificar</option>${TIPOS_DOC.map(t => `<option ${t === sel ? 'selected' : ''}>${t}</option>`).join('')}`;
 
   root.innerHTML = `<div class="page-head"><div><h1>Usuarios</h1><p id="count"></p></div><button class="btn primary" id="nuevo" type="button">Nuevo usuario</button></div>
-    <div class="toolbar"><input class="input" id="q" type="search" placeholder="Buscar por nombre, empresa, correo o teléfono…" aria-label="Buscar usuarios">
-      <div class="chips" role="group" aria-label="Mostrar cuentas">${[['activas', 'Activas'], ['inactivas', 'Inactivas'], ['todas', 'Todas']].map(([v, t]) =>
-        `<button class="chip" type="button" data-estado="${v}" aria-pressed="${v === 'activas'}">${t}</button>`).join('')}</div></div>
+    <div class="toolbar"><input class="input" id="q" type="search" placeholder="Buscar por nombre, cargo, empresa, correo o teléfono…" aria-label="Buscar usuarios">
+      <div id="estados"></div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th><th>Usuario</th><th>Rol</th><th>Estado</th><th>Último acceso</th></tr></thead><tbody id="rows"></tbody></table></div></div>`;
   const rows = root.querySelector('#rows'), q = root.querySelector('#q'), count = root.querySelector('#count');
   // 5B.7: las cuentas no se borran (queda la traza): se desactivan. Por defecto se ven las activas.
-  let estado = 'activas';
-  root.querySelector('.toolbar .chips').addEventListener('click', e => {
-    const c = e.target.closest('[data-estado]'); if (!c) return;
-    estado = c.dataset.estado; root.querySelectorAll('[data-estado]').forEach(x => x.setAttribute('aria-pressed', String(x === c))); dibujar();
-  });
+  // 5B.13: Estado como lista desplegable (Activas / Inactivas / Todas), igual que en las demás pantallas
+  const fEstado = filtroEstado(root.querySelector('#estados'), { pantalla: 'usuarios', femenino: true, alCambiar: () => dibujar() });
+
+  // Acciones de UNA cuenta (íconos a la izquierda, igual que en Inventario): se usan en la lista y en «Cuentas de la empresa»
+  const accionesCuenta = u => `${botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar a ${u.nombreCorto}`)}${
+    botonIcono('key', 'Restablecer clave', 'data-acc="reset"', `Restablecer la clave de ${u.nombreCorto}`)}${u.rol === 'proveedor' ? '' : botonIcono('file', 'Documentos', 'data-acc="docs"', `Documentos de ${u.nombreCorto}`)}${u.empresa?.tipo === 'contacto' ? botonIcono('users', 'Cambiar personal', 'data-acc="contacto"', `Cambiar el personal de ${u.empresa.nombre}`) : ''}${u.bloqueadaHasta ? botonIcono('unlock', 'Desbloquear', 'data-acc="desbloquear"', `Desbloquear la cuenta de ${u.nombreCorto}`) : ''}${u.id === user.id ? ''
+    : u.activo ? botonIcono('eyeOff', 'Desactivar', 'data-acc="estado" data-peligro', `Desactivar la cuenta de ${u.nombreCorto}`)
+    : botonIcono('eye', 'Activar', 'data-acc="estado"', `Activar la cuenta de ${u.nombreCorto}`)}`;
+  const estadoCuenta = u => `<span class="badge ${u.activo ? 'ok' : 'danger'}">${u.activo ? 'Activo' : 'Inactivo'}</span> ${u.debeCambiarClave ? '<span class="badge warn">Clave pendiente</span>' : ''}${u.bloqueadaHasta ? ` <span class="badge danger" title="Demasiados intentos fallidos al entrar">Bloqueada hasta las ${esc(hora(u.bloqueadaHasta))}</span>` : ''}`;
+  const PAPEL = { titular: 'Titular', contacto: 'Personal' };
+  const nombreDe = u => esc(`${u.nombre} ${u.apellidos}`.trim());
+
+  // 5B.10: las cuentas de una empresa proveedora (titular y personal) van en UNA fila, la de la empresa; sus cuentas se ven y
+  // se manejan en «Cuentas de la empresa». Las demás cuentas, una por fila.
+  function filas() {
+    const out = [], grupos = new Map();
+    for (const u of lista) {
+      if (!u.empresa) { out.push({ u }); continue; }
+      let g = grupos.get(u.empresa.id);
+      if (!g) { g = { empresa: { id: u.empresa.id, nombre: u.empresa.nombre }, cuentas: [] }; grupos.set(u.empresa.id, g); out.push(g); }
+      g.cuentas.push(u);
+    }
+    for (const g of grupos.values()) {
+      g.cuentas.sort((a, b) => (a.empresa.tipo === 'titular' ? -1 : 1) - (b.empresa.tipo === 'titular' ? -1 : 1));
+      g.titular = g.cuentas.find(c => c.empresa.tipo === 'titular'); g.personal = g.cuentas.find(c => c.empresa.tipo === 'contacto');
+    }
+    return out;
+  }
+  const pasaEstado = u => fEstado.coincide(u.activo);
+  const texto = u => `${u.nombre} ${u.apellidos} ${u.email} ${u.cargo} ${u.telefono} ${u.empresa?.nombre ?? ''}`;
 
   function dibujar() {
     const t = norm(q.value);
-    const ver = lista.filter(u => (estado === 'todas' || u.activo === (estado === 'activas'))
-      && (!t || norm(`${u.nombre} ${u.apellidos} ${u.email} ${u.cargo} ${u.telefono} ${u.empresa?.nombre ?? ''}`).includes(t)));
-    const inactivas = lista.filter(u => !u.activo).length;
-    count.textContent = `${ver.length} de ${lista.length} cuentas${inactivas ? ` · ${inactivas} inactiva(s)` : ''}`;
-    root.querySelector('[data-estado="inactivas"]').textContent = `Inactivas${inactivas ? ` (${inactivas})` : ''}`;
-    // Acciones con íconos a la izquierda (igual que en Inventario): se alcanzan sin desplazar la tabla
-    rows.innerHTML = ver.map(u => `<tr data-id="${esc(u.id)}"><td class="acts-col"><div class="acts">${botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar a ${u.nombreCorto}`)}${
-        botonIcono('key', 'Restablecer clave', 'data-acc="reset"', `Restablecer la clave de ${u.nombreCorto}`)}${u.rol === 'proveedor' ? '' : botonIcono('file', 'Documentos', 'data-acc="docs"', `Documentos de ${u.nombreCorto}`)}${u.empresa?.tipo === 'contacto' ? botonIcono('users', 'Cambiar persona de contacto', 'data-acc="contacto"', `Cambiar la persona de contacto de ${u.empresa.nombre}`) : ''}${u.bloqueadaHasta ? botonIcono('unlock', 'Desbloquear', 'data-acc="desbloquear"', `Desbloquear la cuenta de ${u.nombreCorto}`) : ''}${u.id === user.id ? ''
-        : u.activo ? botonIcono('eyeOff', 'Desactivar', 'data-acc="estado" data-peligro', `Desactivar la cuenta de ${u.nombreCorto}`)
-        : botonIcono('eye', 'Activar', 'data-acc="estado"', `Activar la cuenta de ${u.nombreCorto}`)}</div></td>
-      <td>${u.empresa ? `<div class="prod">${avatar(u.empresa.nombre)}<div><strong>${esc(u.empresa.nombre)}</strong><small>${u.empresa.tipo === 'titular' ? 'Titular de la empresa' : 'Cuenta de la empresa'} · ${esc(u.email)}</small>
-        <small>${u.empresa.tipo === 'titular' ? 'Titular' : 'Contacto actual'}: ${esc(`${u.nombre} ${u.apellidos}`.trim())}${u.telefono ? ` · ${esc(fmtTel(u.telefono))}` : ''}</small></div></div>`
-        : `<div class="prod">${avatar(u.nombreCorto, u.fotoUrl)}<div><strong>${esc(u.nombre)} ${esc(u.apellidos)}</strong><small>${esc(u.email)}</small>
-        <small>${[u.cargo, u.telefono ? fmtTel(u.telefono) : ''].filter(Boolean).map(esc).join(' · ') || '<span class="muted">Sin cargo ni teléfono</span>'}</small></div></div>`}</td>
-      <td><span class="badge info">${esc(ROL[u.rol] || u.rol)}</span>${u.rol === 'proveedor' && !u.empresa ? ' <span class="badge warn" title="Edítala y elige su empresa proveedora">Sin empresa</span>' : ''}</td>
-      <td><span class="badge ${u.activo ? 'ok' : 'danger'}">${u.activo ? 'Activo' : 'Inactivo'}</span> ${u.debeCambiarClave ? '<span class="badge warn">Clave pendiente</span>' : ''}${u.bloqueadaHasta ? ` <span class="badge danger" title="Demasiados intentos fallidos al entrar">Bloqueada hasta las ${esc(hora(u.bloqueadaHasta))}</span>` : ''}</td>
-      <td>${esc(fechaHora(u.ultimoAcceso))}</td></tr>`).join('')
-      || `<tr><td colspan="5" class="empty">${estado === 'inactivas' && !t ? 'No hay cuentas inactivas.' : 'Sin resultados.'}</td></tr>`;
+    const ver = filas().filter(f => f.u ? pasaEstado(f.u) && (!t || norm(texto(f.u)).includes(t))
+      : f.cuentas.some(pasaEstado) && (!t || f.cuentas.some(c => norm(texto(c)).includes(t))));
+    const inactivas = lista.filter(u => !u.activo).length, empresasVistas = ver.filter(f => f.empresa).length;
+    count.textContent = `${lista.length} cuentas${inactivas ? ` · ${inactivas} inactiva(s)` : ''}${empresasVistas ? ` · las de cada empresa proveedora van en una sola fila` : ''}`;
+    fEstado.contar(inactivas);
+    rows.innerHTML = ver.map(f => f.u ? `<tr data-id="${esc(f.u.id)}"><td class="acts-col"><div class="acts">${accionesCuenta(f.u)}</div></td>
+      <td><div class="prod">${avatar(f.u.nombreCorto, f.u.fotoUrl)}<div><strong>${nombreDe(f.u)}</strong><small>${esc(f.u.email)}</small>
+        <small>${[f.u.cargo, f.u.telefono ? fmtTel(f.u.telefono) : ''].filter(Boolean).map(esc).join(' · ') || '<span class="muted">Sin cargo ni teléfono</span>'}</small></div></div></td>
+      <td><span class="badge info">${esc(ROL[f.u.rol] || f.u.rol)}</span>${f.u.rol === 'proveedor' && !f.u.empresa ? ' <span class="badge warn" title="Edítala y elige su empresa proveedora">Sin empresa</span>' : ''}</td>
+      <td>${estadoCuenta(f.u)}</td><td>${esc(fechaHora(f.u.ultimoAcceso))}</td></tr>`
+      : filaEmpresa(f)).join('')
+      || `<tr><td colspan="5" class="empty">${fEstado.valor() === 'inactivos' && !t ? 'No hay cuentas inactivas.' : 'Sin resultados.'}</td></tr>`;
+    if (abierta?.d.open) pintarEmpresa();
+  }
+  function filaEmpresa(g) {
+    const n = g.cuentas.length, inact = g.cuentas.filter(c => !c.activo).length, ultimo = g.cuentas.map(c => c.ultimoAcceso).filter(Boolean).sort().pop();
+    const linea = (c, papel) => c ? `<small>${papel}: ${nombreDe(c)}${c.activo ? '' : ' <span class="badge danger">Inactiva</span>'}</small>` : `<small><span class="badge warn">Sin ${papel.toLowerCase()}</span></small>`;
+    return `<tr data-empresa="${g.empresa.id}"><td class="acts-col"><div class="acts"><button class="btn sm btn-cuentas" type="button" data-acc="empresa" aria-label="Ver y manejar las cuentas de ${esc(g.empresa.nombre)} (titular y personal)">${icon('users')}<span>Cuentas</span><span class="cuentas-n">${n}</span></button>${!g.personal ? botonIcono('userPlus', 'Agregar personal', `data-acc="personal" data-empresa-id="${g.empresa.id}"`, `Agregar el personal de ${g.empresa.nombre}`) : ''}</div></td>
+      <td><div class="prod">${avatar(g.empresa.nombre, g.cuentas.find(c => c.fotoUrl)?.fotoUrl)}<div><strong>${esc(g.empresa.nombre)}</strong>
+        ${linea(g.titular, 'Titular')}${linea(g.personal, 'Personal')}</div></div></td>
+      <td><span class="badge info">Proveedor</span></td>
+      <td><span class="badge ${inact === n ? 'danger' : 'ok'}">${inact === n ? 'Inactivas' : inact ? `${n - inact} activa(s)` : 'Activas'}</span>${g.cuentas.some(c => c.debeCambiarClave) ? ' <span class="badge warn">Clave pendiente</span>' : ''}${g.cuentas.some(c => c.bloqueadaHasta) ? ' <span class="badge danger">Bloqueada</span>' : ''}</td>
+      <td>${esc(fechaHora(ultimo))}</td></tr>`;
+  }
+
+  // «Cuentas de la empresa»: cada cuenta con su papel y sus acciones; se repinta sola cuando la lista se recarga
+  let abierta = null;
+  function pintarEmpresa() {
+    const g = filas().find(f => f.empresa?.id === abierta.id);
+    const cuerpo = abierta.d.querySelector('#cuentas-empresa');
+    if (!g) { cuerpo.innerHTML = '<p class="muted">Esta empresa ya no tiene cuentas vinculadas.</p>'; return; }
+    cuerpo.innerHTML = `${!g.personal ? `<div class="notice warn" style="display:flex;gap:1rem;align-items:center;justify-content:space-between;margin-bottom:.8rem">Esta empresa aún no tiene personal (la persona encargada de revisar el sistema).
+        <button class="btn sm primary nowrap" type="button" data-acc="personal" data-empresa-id="${g.empresa.id}">Agregar personal</button></div>` : ''}
+      <div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th><th>Persona</th><th>Estado</th></tr></thead><tbody>
+      ${g.cuentas.map(c => `<tr data-id="${esc(c.id)}"><td class="acts-col"><div class="acts">${accionesCuenta(c)}</div></td>
+        <td><strong>${nombreDe(c)}</strong> <span class="badge info">${PAPEL[c.empresa.tipo]}</span><small class="muted" style="display:block">${esc(c.email)}${c.telefono ? ` · ${esc(fmtTel(c.telefono))}` : ''}</small></td><td>${estadoCuenta(c)}<small class="muted" style="display:block;margin-top:.2rem">Último acceso: ${esc(fechaHora(c.ultimoAcceso))}</small></td></tr>`).join('')}</tbody></table></div>`;
+  }
+  function abrirEmpresa(id) {
+    const g = filas().find(f => f.empresa?.id === id); if (!g) return;
+    const d = dialogo(`<h2>Cuentas de ${esc(g.empresa.nombre)}</h2>
+      <p class="muted" style="margin:.4rem 0 1rem">El <b>titular</b> es la persona responsable (dueño o representante); el <b>personal</b>, la persona encargada de revisar el sistema por parte de la empresa.</p>
+      <div id="cuentas-empresa"></div><div class="dlg-actions"><button class="btn primary" type="button" data-cerrar>Cerrar</button></div>`, { clase: 'wide' });
+    abierta = { d, id };
+    d.addEventListener('close', () => { if (abierta?.d === d) abierta = null; });
+    d.querySelector('[data-cerrar]').onclick = () => d.close();
+    d.querySelector('#cuentas-empresa').addEventListener('click', accion);
+    pintarEmpresa();
   }
   const recargar = async () => { [lista, empresas] = await Promise.all([api('/admin/usuarios'), api('/admin/usuarios/empresas').catch(() => empresas)]); dibujar(); };
 
@@ -68,7 +123,7 @@ export async function render(root, { user, alive }) {
     const cuenta = lista.find(x => x.email === email), nueva = titulo === 'Usuario creado', persona = cuenta?.nombre?.split(' ')[0];
     const quien = empresa ? `*${empresa}*` : 'El administrador';
     const msg = [`Hola${persona ? ` ${persona}` : ''} 👋`, '',
-      titulo === 'Persona de contacto cambiada' ? `${quien} te dio acceso al sistema de gestión como contacto de ${cuenta?.empresa?.nombre ?? 'tu empresa'}.`
+      /^Personal /.test(titulo) ? `${quien} te dio acceso al sistema de gestión como personal de ${cuenta?.empresa?.nombre ?? 'tu empresa'}.`
         : nueva ? `${quien} creó tu cuenta en el sistema de gestión.` : `${quien} restableció tu contraseña del sistema de gestión.`, '',
       '🔐 *Tus datos para entrar*', `• Correo: ${email}`, `• Clave temporal: \`\`\`${clave}\`\`\``, '',
       `👉 Entra aquí: ${location.origin}/login.html`, '',
@@ -92,7 +147,7 @@ export async function render(root, { user, alive }) {
       <form class="form-grid" novalidate style="margin-top:1rem">
         <div class="form-error" role="alert" hidden></div>
         <p class="form-section" id="u-sec-persona">Datos personales</p>
-        <p class="muted" id="u-nota-empresa" style="font-size:.85rem;margin-top:-.4rem" hidden>Es la cuenta de una empresa proveedora: aquí van los datos de la persona que atiende hoy. Si cambia, usa «Cambiar persona de contacto».</p>
+        <p class="muted" id="u-nota-empresa" style="font-size:.85rem;margin-top:-.4rem" hidden>Es la cuenta de una empresa proveedora: aquí van los datos del personal (la persona encargada de revisar el sistema por parte de la empresa). Si cambia la persona, usa «Cambiar personal».</p>
         <div class="form-2">
           <div class="field"><label for="u-nom">Nombre</label><input class="input" id="u-nom" maxlength="80" value="${v('nombre')}" required></div>
           <div class="field"><label for="u-ape">Apellidos</label><input class="input" id="u-ape" maxlength="80" value="${v('apellidos')}" required></div>
@@ -101,7 +156,7 @@ export async function render(root, { user, alive }) {
         </div>
         <p class="form-section">Contacto</p>
         <div class="form-2">
-          <div class="field"><label for="u-tel">Teléfono</label><input class="input" id="u-tel" type="tel" maxlength="24" value="${esc(fmtTel(u?.telefono))}" placeholder="+57 300 123 4567"></div>
+          <div class="field"><label for="u-tel">Teléfono</label><input class="input" id="u-tel" type="tel" maxlength="18" value="${esc(fmtTel(u?.telefono))}" placeholder="+57 300 123 4567"></div>
           <div class="field"><label for="u-ciu">Ciudad</label><input class="input" id="u-ciu" maxlength="80" value="${v('ciudad')}"></div>
         </div>
         <div class="field"><label for="u-dir">Dirección</label><input class="input" id="u-dir" maxlength="160" value="${v('direccion')}"></div>
@@ -112,9 +167,9 @@ export async function render(root, { user, alive }) {
           <div class="field" id="u-emp-campo" hidden><label for="u-emp">Empresa proveedora</label><select class="input" id="u-emp"></select>
             <span class="hint" id="u-emp-hint"></span></div>
           <div class="field" id="u-tipo-campo" hidden><label for="u-tipo">Tipo de cuenta</label><select class="input" id="u-tipo">
-            <option value="contacto" ${u?.empresa?.tipo !== 'titular' ? 'selected' : ''}>Contacto (la del día a día)</option>
-            <option value="titular" ${u?.empresa?.tipo === 'titular' ? 'selected' : ''}>Titular (dueño o representante)</option></select>
-            <span class="hint">El titular puede cambiar a la persona de contacto desde «Mi empresa».</span></div>
+            <option value="contacto" ${u?.empresa?.tipo !== 'titular' ? 'selected' : ''}>Personal</option>
+            <option value="titular" ${u?.empresa?.tipo === 'titular' ? 'selected' : ''}>Titular</option></select>
+            <span class="hint" id="u-tipo-hint"></span></div>
           <div class="field"><label for="u-cargo">Cargo</label><input class="input" id="u-cargo" maxlength="80" value="${v('cargo')}"></div>
           ${nuevo ? '' : `<div class="field"><span class="field-label">Estado</span><label class="check check-campo"><input type="checkbox" id="u-act" ${u.activo ? 'checked' : ''} ${propio ? 'disabled' : ''}> Cuenta activa</label></div>`}
         </div>
@@ -125,18 +180,21 @@ export async function render(root, { user, alive }) {
         <div class="dlg-actions"><button class="btn" type="button" data-cancel>Cancelar</button><button class="btn primary" type="submit">${nuevo ? 'Crear usuario' : 'Guardar cambios'}</button></div>
       </form>`, { clase: 'wide' });
     const err = d.querySelector('.form-error'), g = id => d.querySelector(id).value;
-    // Rol Proveedor: se elige la empresa y los datos personales son los de la persona de contacto actual
-    // 5B.4: la empresa puede tener una cuenta de contacto y una del titular; solo aparecen las que no tienen cuenta de ese tipo
+    // Rol Proveedor: se elige la empresa. 5B.4 y 5B.10: la empresa puede tener una cuenta del Personal (en la base, «contacto»)
+    // y una del Titular; solo aparecen las que no tienen cuenta de ese tipo
     const empresasLibres = () => {
       const tipo = g('#u-tipo'), elegida = d.querySelector('#u-emp').value || String(u?.empresa?.id ?? '');
       const libre = x => { const ocupada = tipo === 'titular' ? x.titularId : x.cuentaId; return !ocupada || ocupada === u?.id; };
       d.querySelector('#u-emp').innerHTML = '<option value="">Sin empresa vinculada</option>' + empresas.filter(libre)
-        .map(x => `<option value="${x.id}" ${String(x.id) === elegida ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('');
-      d.querySelector('#u-emp-hint').textContent = tipo === 'titular' ? 'Solo aparecen las que aún no tienen titular.' : 'La cuenta es de la empresa. Solo aparecen las que aún no tienen cuenta de contacto.';
+        .map(x => `<option value="${x.id}" ${String(x.id) === elegida ? 'selected' : ''}>${esc(x.nombre)}${x.activo === false ? ' (inactivo)' : ''}</option>`).join('');
+      d.querySelector('#u-emp-hint').textContent = tipo === 'titular' ? 'Solo aparecen las que aún no tienen titular.' : 'La cuenta es de la empresa. Solo aparecen las que aún no tienen personal.';
     };
     const porRol = () => { const prv = g('#u-rol') === 'proveedor', tit = g('#u-tipo') === 'titular';
       d.querySelector('#u-emp-campo').hidden = !prv; d.querySelector('#u-tipo-campo').hidden = !prv; d.querySelector('#u-nota-empresa').hidden = !prv || tit;
-      d.querySelector('#u-sec-persona').textContent = !prv ? 'Datos personales' : tit ? 'Datos del titular' : 'Persona de contacto actual'; };
+      d.querySelector('#u-sec-persona').textContent = !prv ? 'Datos personales' : tit ? 'Datos del titular' : 'Datos del personal';
+      // 5B.10: opciones cortas; la explicación va debajo y cambia con la elección
+      d.querySelector('#u-tipo-hint').textContent = tit ? 'Dueño o representante de la empresa. Agrega o cambia al personal desde «Mi empresa».'
+        : 'Persona encargada de revisar el sistema por parte de la empresa.'; };
     d.querySelector('#u-tipo').addEventListener('change', () => { empresasLibres(); porRol(); });
     d.querySelector('#u-rol').addEventListener('change', porRol); empresasLibres(); porRol();
     avisoDuplicados(d.querySelector('#u-tel'), { para: 'usuario', cuenta: u?.id });   // 5B: solo avisa si el número ya está registrado
@@ -160,43 +218,34 @@ export async function render(root, { user, alive }) {
     await recargar(); mostrarClave('Usuario creado', r.email, r.claveTemporal, r.correo, lista.find(x => x.id === r.id)?.telefono);
   });
 
-  rows.addEventListener('click', e => {
+  rows.addEventListener('click', accion);
+  function accion(e) {
     const b = e.target.closest('[data-acc]'); if (!b) return;
-    const u = lista.find(x => x.id === b.closest('tr').dataset.id); if (!u) return;
+    if (b.dataset.acc === 'empresa') return abrirEmpresa(Number(b.closest('tr').dataset.empresa));
+    if (b.dataset.acc === 'personal') {   // 5B.10: agregar el Personal de una empresa que no lo tiene
+      const id = Number(b.dataset.empresaId), g = filas().find(f => f.empresa?.id === id); if (!g) return;
+      (async () => {
+        const r = await dialogoPersonal({ empresa: g.empresa.nombre, actual: null, url: `/admin/usuarios/empresas/${id}/personal` });
+        if (!r) return;
+        await recargar();
+        mostrarClave('Personal agregado', r.email, r.claveTemporal, r.correo, lista.find(x => x.email === r.email)?.telefono);
+      })();
+      return;
+    }
+    const u = lista.find(x => x.id === b.closest('tr')?.dataset.id); if (!u) return;
     if (b.dataset.acc === 'docs') {
       const d = dialogo(`<h2>Documentos de ${esc(u.nombreCorto)}</h2><div id="docs-u" style="margin-top:1rem"></div>`, { clase: 'wide', protegido: true });   // trae un formulario de subida
       return seccionDocumentos(d.querySelector('#docs-u'), u.id, { propios: false });
     }
+    // 5B.10: cambiar el Personal (desde su cuenta, en «Cuentas de la empresa»)
     if (b.dataset.acc === 'contacto') {
-      const d = dialogo(`<h2>Cambiar persona de contacto</h2>
-        <p class="muted" style="margin:.4rem 0 1rem">La cuenta es de <b>${esc(u.empresa.nombre)}</b>. Hoy atiende <b>${esc(`${u.nombre} ${u.apellidos}`.trim())}</b>.
-          Escribe los datos de la persona que atiende ahora: los pedidos y el historial siguen en la empresa.</p>
-        <form class="form-grid" novalidate>
-          <div class="form-error" role="alert" hidden></div>
-          <div class="form-2">
-            <div class="field"><label for="c-nom">Nombre</label><input class="input" id="c-nom" maxlength="80" required></div>
-            <div class="field"><label for="c-ape">Apellidos</label><input class="input" id="c-ape" maxlength="80" required></div>
-            <div class="field"><label for="c-tel">Teléfono</label><input class="input" id="c-tel" type="tel" maxlength="24" placeholder="+57 300 123 4567"></div>
-            <div class="field"><label for="c-mail">Correo de la cuenta</label><input class="input" id="c-mail" type="email" maxlength="120" value="${esc(u.email)}" required>
-              <span class="hint">Si es un correo de la empresa (ej. ventas@…), déjalo igual.</span></div>
-          </div>
-          <p class="notice warn">Al confirmar se cierran las sesiones abiertas y se genera una clave temporal nueva que le llega a la nueva persona. Quien atendía antes pierde el acceso de inmediato.</p>
-          <div class="dlg-actions"><button class="btn" data-cancel type="button">Cancelar</button><button class="btn primary" type="submit">Cambiar persona de contacto</button></div>
-        </form>`, { clase: 'wide' });
-      const $ = s2 => d.querySelector(s2), err = $('.form-error');
-      avisoDuplicados($('#c-tel'), { para: 'usuario', cuenta: u.id });
-      $('[data-cancel]').onclick = () => d.close();
-      $('form').addEventListener('input', () => { err.hidden = true; });
-      $('form').addEventListener('submit', async e => {
-        e.preventDefault(); err.hidden = true; const btn = e.submitter; btn.disabled = true;
-        const body = { nombre: $('#c-nom').value, apellidos: $('#c-ape').value, telefono: $('#c-tel').value };
-        if ($('#c-mail').value.trim().toLowerCase() !== u.email) body.email = $('#c-mail').value;
-        try {
-          const r = await api(`/admin/usuarios/${u.id}/cambiar-contacto`, { method: 'POST', body });
-          d.close(); await recargar(); mostrarClave('Persona de contacto cambiada', r.email, r.claveTemporal, r.correo, lista.find(x => x.id === u.id)?.telefono);
-        } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
-      });
-      $('#c-nom').focus();
+      (async () => {
+        const r = await dialogoPersonal({ empresa: u.empresa.nombre, cuenta: u.id, actual: { nombre: `${u.nombre} ${u.apellidos}`.trim(), email: u.email },
+          url: `/admin/usuarios/${u.id}/cambiar-contacto` });
+        if (!r) return;
+        await recargar();
+        mostrarClave('Personal cambiado', r.email, r.claveTemporal, r.correo, lista.find(x => x.email === r.email)?.telefono);
+      })();
       return;
     }
     if (b.dataset.acc === 'estado') {   // 5B.7: desactivar no borra: la cuenta no entra, pero sus datos y su historia quedan
@@ -250,7 +299,7 @@ export async function render(root, { user, alive }) {
         catch (ex) { d.close(); toast(ex.message, 'error'); }
       };
     }
-  });
+  }
   q.addEventListener('input', debounce(dibujar));
   dibujar();
 }
