@@ -80,12 +80,12 @@ const ins = async (cl, sql, p) => Object.values((await cl.query(sql + ' RETURNIN
     for (const p of J('productos.json')) {
       let prov = pid[p.supplierId];
       if (!prov || provCat[prov] !== p.category) { prov = primeroDeCat[p.category]; reasignados++; }   // sin proveedor o de otra categoría
-      await neg.query(`INSERT INTO "Producto"("ProNom", "ProCatId", "ProPrvId", "ProDes", "ProImaUrl", "ProPreBas", "ProPctGan", "ProPctIva", "ProPreVen", "ProSto", "ProStoMin", "ProCrePor")
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-        [p.name, cat[p.category], prov, p.description, imgCat[p.category], pesos(p.basePrice), p.ultPercentage, p.vatPercentage, pesos(p.sellingPrice), p.quantityToAdd, p.quantityToAlert, uid.empleado]);
+      const proId = await ins(neg, `INSERT INTO "Producto"("ProNom", "ProCatId", "ProDes", "ProImaUrl", "ProPreBas", "ProPctGan", "ProPctIva", "ProPreVen", "ProSto", "ProStoMin", "ProCrePor")
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [p.name, cat[p.category], p.description, imgCat[p.category], pesos(p.basePrice), p.ultPercentage, p.vatPercentage, pesos(p.sellingPrice), p.quantityToAdd, p.quantityToAlert, uid.empleado]);
+      // 5B.15: el proveedor de cada producto va en Abastecimiento (Producto.ProPrvId queda solo como historial)
+      if (prov) await neg.query('INSERT INTO "Abastecimiento"("AbaProId", "AbaPrvId", "AbaCrePor", "AbaActPor") VALUES ($1, $2, $3, $3)', [proId, prov, uid.empleado]);
     }
-    // 5B.15: el proveedor de cada producto queda en Abastecimiento (la app ya no lee Producto.ProPrvId)
-    await neg.query('INSERT INTO "Abastecimiento"("AbaProId", "AbaPrvId", "AbaCrePor", "AbaActPor") SELECT "ProId", "ProPrvId", $1, $1 FROM "Producto" WHERE "ProPrvId" IS NOT NULL', [uid.empleado]);
 
     // Órdenes: el "proveedor" del prototipo era un nombre de persona; se reparte por la categoría que sugieren los productos
     const catDe = items => { const t = items.map(i => i.nombre).join(' ').toLowerCase();

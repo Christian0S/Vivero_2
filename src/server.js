@@ -14,7 +14,7 @@ const { verificarOrigen } = require('../compartido/auth');
   try { await negocio.get('SELECT 1'); }
   catch (e) {
     console.error(`No se pudo conectar a PostgreSQL (${cfg.pg.host}:${cfg.pg.port}): ${e.message}`);
-    console.error('¿Docker está abierto y corriste npm run db:up y npm run db:reset?');
+    console.error('¿Docker está abierto? Enciéndelo con npm run db:up (en una instalación nueva, prepara la base con npm run db:inicio -- tu@correo.com).');
     process.exit(1);
   }
 
@@ -71,7 +71,7 @@ const { verificarOrigen } = require('../compartido/auth');
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Solicitud inválida' });
     if (err.type === 'entity.too.large') return res.status(413).json({ error: 'El archivo es demasiado grande' });
     if (err.servicio) return res.status(err.status).json({ error: err.message });
-    // La sesión es de una cuenta que ya no existe en esta base (p. ej. tras npm run db:reset con el navegador abierto):
+    // La sesión es de una cuenta que ya no existe en esta base (p. ej. tras recrear las bases de prueba con el navegador abierto):
     // el token sigue bien firmado, pero no hay perfil al que atribuirle el cambio. Se pide entrar de nuevo.
     if (err.code === '23503' && /_por_fkey$/.test(err.constraint || '')) {
       res.clearCookie('access', { path: '/' });

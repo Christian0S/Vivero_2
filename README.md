@@ -57,23 +57,22 @@ Lo que puede hacer cada rol no está escrito en el código: son **permisos que e
 
 ### Ya funciona
 - **Catálogo público** con búsqueda, categorías, detalle con galería y características, y pie de página con el contacto del vivero (WhatsApp, teléfono, correo, cómo llegar, horario y redes sociales).
-- **Inventario**: consulta con filtros y alertas de stock bajo; creación y edición de productos (el proveedor se elige entre los de la categoría del producto), precio de venta sugerido y redondeado para dar cambio (editable; la ganancia se recalcula sola), hasta 6 fotos por producto con una principal, activar y desactivar, e historial de cada cambio.
-- **Proveedores**: ficha con contacto directo (WhatsApp, copiar el teléfono o correo) y calificación interna. El gerente edita los datos de cualquier proveedor, y cada proveedor actualiza su propio contacto desde **Mi empresa**, sin depender del administrador. Los teléfonos están en formato internacional para que los enlaces funcionen.
-- **Usuarios y permisos**: cuentas por rol con sus datos completos (documento, cargo, teléfono, ciudad, dirección), permisos editables por el administrador, clave temporal con cambio obligatorio al primer ingreso.
-- **Categorías** administrables, cada una con sus características (altura, material, luz…).
+- **Inventario**: consulta con filtros (categoría, estado, pocas unidades) y alertas de stock bajo; creación y edición de productos, cada uno con **los proveedores que lo suministran** y el artículo del catálogo de cada uno; precio de venta sugerido y redondeado para dar cambio (editable; la ganancia se recalcula sola), hasta 6 fotos por producto con una principal, activar y desactivar, e historial de cada cambio.
+- **Proveedores**: ficha con contacto directo (WhatsApp, copiar el teléfono o correo), varias categorías, calificación interna, filtros por categoría y estado, y **desactivar con motivo** (nada se borra). Cada empresa proveedora tiene su **Titular** y su **Personal**, actualiza su contacto desde **Mi empresa** y mantiene su **catálogo de artículos** con precios e historial de precios.
+- **Usuarios y permisos**: cuentas por rol con sus datos completos (documento, cargo, teléfono, ciudad, dirección), permisos editables por el administrador, clave temporal con cambio obligatorio al primer ingreso y desbloqueo de cuentas.
+- **Categorías** administrables, cada una con su imagen y sus características (altura, material, luz…).
 - **Mi perfil**: datos personales, foto, documentos y cambio de contraseña.
-- **Parámetros del sistema**: datos y contacto del vivero, redes sociales, valores por defecto y plazos de alerta.
+- **Parámetros del sistema**: nombre, logo e imágenes de la empresa, contacto del vivero, redes sociales, correo, valores por defecto y plazos de alerta.
 - **Repositorios de archivos**: dónde se guarda cada tipo de archivo, su tamaño máximo y los tipos permitidos.
-- **Notificaciones**: campana en el encabezado (stock bajo y datos de contacto del catálogo sin llenar).
+- **Notificaciones**: campana en el encabezado (stock bajo, datos de contacto sin llenar, números repetidos, cambios de contraseña, proveedores desactivados), con avisos que se pueden quitar.
 - **Cimientos de evidencia**: auditoría inalterable y archivos con huella digital; lo que se quita sale del disco, pero su registro queda como historial.
 
 ### En construcción
-- Ventana de detalle de cada proveedor, con su historial.
-- Pedidos: selección de productos, PDF con consecutivo y envío por WhatsApp.
-- Recepción con soporte, facturas y reclamos con evidencia.
-- Notificaciones completas: entregas por confirmar, calificaciones pendientes, proveedores inactivos.
-- Cotizaciones comparativas, reposición sugerida y desempeño de proveedores con datos reales.
-- Verificación en dos pasos para administrador y gerente.
+- Plantillas de mensajes de WhatsApp y ficha del proveedor con su historial de contacto.
+- Roles, menú y recuperación de acceso administrables; pantalla de auditoría; verificación en dos pasos para administrador y gerente.
+- Pedidos: selección de productos y proveedor, PDF con consecutivo y envío por WhatsApp.
+- Recepción con soporte y costo real, facturas, reclamos con evidencia y calificación del proveedor.
+- Cotizaciones comparativas, reposición sugerida, desempeño de proveedores y alertas automáticas (entregas por confirmar, proveedores inactivos).
 
 ## Principios de diseño
 

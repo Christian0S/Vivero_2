@@ -11,7 +11,7 @@ const { verificarOrigen } = require('../compartido/auth');
 (async () => {
   await iniciarVerificador(); await iniciarFirmador();
   try { await db.get('SELECT 1'); }
-  catch (e) { console.error(`Identidad: no se pudo conectar a PostgreSQL: ${e.message}\n¿Docker está abierto y corriste npm run db:up y npm run db:reset?`); process.exit(1); }
+  catch (e) { console.error(`Identidad: no se pudo conectar a PostgreSQL: ${e.message}\n¿Docker está abierto? Enciéndelo con npm run db:up (en una instalación nueva, prepara la base con npm run db:inicio -- tu@correo.com).`); process.exit(1); }
 
   const appPort = process.env.APP_PORT || 3000;
   const origenes = (process.env.APP_ORIGENES || `http://localhost:${appPort},http://127.0.0.1:${appPort}`).split(',');
