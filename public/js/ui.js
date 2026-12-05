@@ -1,8 +1,10 @@
 // Utilidades de interfaz compartidas: formato, iconos, esqueletos, avisos.
-import { guardadoEnCurso } from './api.js';
+import { api, guardadoEnCurso } from './api.js';
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const money = n => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(n || 0);
 export const fechaCorta = s => s ? new Date(s + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+// 5B.4: fecha sin hora para tablas (la hora completa va en el globo)
+export const fechaDia = s => (s ? new Date(s).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 export const fechaHora = s => s ? new Date(s).toLocaleString('es-CO', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Nunca';
 // Avatar: la foto si existe; si no (o si falla al cargar), las iniciales
 export const avatar = (nombre, fotoUrl, extra = '') => {
@@ -62,6 +64,8 @@ const P = {
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',  folder: '<path d="M3 6a1 1 0 011-1h5l2 2h9a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1z"/>',
   tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>',
+  cerrar: '<path d="M6 6l12 12M18 6L6 18"/>',
+  arriba: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/>',
@@ -71,14 +75,30 @@ const P = {
   instagram: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><path d="M17.5 6.5v.01"/>',
   facebook: '<path d="M15 3h-2.5A4.5 4.5 0 008 7.5V10H5.5v4H8v7h4v-7h3l.8-4H12V7.8A.8.8 0 0112.8 7H15z"/>',
   tiktok: '<path d="M13 3v12.5a3.5 3.5 0 11-3.5-3.5"/><path d="M13 3c.4 2.8 2.4 4.8 5.5 5"/>',
+  youtube: '<rect x="2.5" y="5.5" width="19" height="13" rx="4"/><path d="M10 9.5v5l4.5-2.5z"/>',
+  x: '<path d="M4 4h4.5L20 20h-4.5z"/><path d="M20 4l-6.6 7.2M10.6 12.8L4 20"/>',
+  linkedin: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 10.5V16M8 7.5v.01M12 16v-5.5M12 13a2.5 2.5 0 015 0v3"/>',
+  pinterest: '<circle cx="12" cy="12" r="9"/><path d="M11 8.5c3.5-1 5.5 1.2 4.6 3.8-.7 2-2.8 2.4-3.9 1.2M11.6 10.5L9.5 20"/>',
+  threads: '<path d="M16.5 11.2C16 8.5 14.3 7.5 12.3 7.5 9.6 7.5 8 9.6 8 12s1.6 4.5 4.3 4.5c3 0 4.2-2.6 3.4-4.5-1-2.2-5.2-2-5.3.3 0 1.4 1.5 2 2.7 1.7"/><path d="M19.5 9C18.4 5.4 15.6 3.5 12 3.5 7 3.5 4 7.3 4 12s3 8.5 8 8.5c3.6 0 6.3-1.8 7.4-5"/>',
 };
 // Botón de solo ícono con su descripción: se ve al pasar el mouse o al enfocarlo con el teclado (y la lee el lector de pantalla)
 // texto: lo que dice el globo ("Editar"); etiqueta: lo que oye el lector de pantalla ("Editar Helecho")
 // Lo mismo, pero como enlace (WhatsApp, correo, descargar)
 export const enlaceIcono = (nombre, texto, href, attrs = '', etiqueta = texto) =>
   `<a class="btn icon-sm" href="${esc(href)}" aria-label="${esc(etiqueta)}" data-tip="${esc(texto)}" ${attrs}>${icon(nombre)}</a>`;
+// La papelera es una acción de borrar: su globo va en rojo (data-peligro)
 export const botonIcono = (nombre, texto, attrs = '', etiqueta = texto) =>
-  `<button class="btn icon-sm" type="button" aria-label="${esc(etiqueta)}" data-tip="${esc(texto)}" ${attrs}>${icon(nombre)}</button>`;
+  `<button class="btn icon-sm" type="button" aria-label="${esc(etiqueta)}" data-tip="${esc(texto)}" ${nombre === 'trash' ? 'data-peligro ' : ''}${attrs}>${icon(nombre)}</button>`;
+// Globos: si a la derecha del botón no cabe el texto, sale a la izquierda. Solo los que van a la derecha (los demás ya tienen su lugar).
+function ladoDelGlobo(e) {
+  const b = e.target.closest?.('[data-tip]');
+  if (!b) return;
+  b.removeAttribute('data-tip-izq');
+  if (getComputedStyle(b, '::after').left === 'auto') return;
+  const espacio = document.documentElement.clientWidth - b.getBoundingClientRect().right;
+  if (espacio < b.dataset.tip.length * 7 + 30) b.setAttribute('data-tip-izq', '');
+}
+if (typeof document !== 'undefined') { document.addEventListener('pointerover', ladoDelGlobo); document.addEventListener('focusin', ladoDelGlobo); }
 export const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${P[n] || ''}</svg>`;
 
 // Imagen con esqueleto: el bloque brilla hasta que la foto carga (ver watchImages)
@@ -232,4 +252,29 @@ export async function copiar(texto, mensaje = 'Copiado') {
   }
   toast(mensaje);
   return true;
+}
+
+// 5B: al salir de un campo de teléfono o WhatsApp, avisa si el número ya lo tiene otro proveedor o usuario.
+// para: 'proveedor' (entre empresas no se puede guardar: aviso en rojo) | 'usuario' (solo aviso).
+// El servidor vuelve a revisar al guardar; esto solo avisa a tiempo. Devuelve una función que dice si el campo bloquea.
+export function avisoDuplicados(input, { para = 'proveedor', proveedor = null, cuenta = null } = {}) {
+  const caja = input.closest('.field'); if (!caja) return () => false;
+  const nota = document.createElement('span'); nota.className = 'hint aviso-dup'; nota.setAttribute('role', 'status'); nota.hidden = true;
+  input.insertAdjacentElement('afterend', nota);
+  let bloquea = false, ultimo = null, turno = 0;
+  const revisar = async () => {
+    const valor = input.value.trim();
+    if (valor === ultimo) return; ultimo = valor;
+    const mio = ++turno;
+    if (!valor) { nota.hidden = true; bloquea = false; return; }
+    const q = new URLSearchParams({ numero: valor, para, ...(proveedor ? { proveedor } : {}), ...(cuenta ? { cuenta } : {}) });
+    try {
+      const r = await api(`/telefonos/duplicados?${q}`);
+      if (mio !== turno) return;   // llegó tarde: ya se escribió otro número
+      bloquea = !!r.bloquea; nota.textContent = r.mensaje; nota.hidden = !r.mensaje; nota.classList.toggle('error', bloquea);
+    } catch { nota.hidden = true; bloquea = false; }   // si la revisión falla, decide el servidor al guardar
+  };
+  input.addEventListener('blur', revisar);
+  input.addEventListener('input', () => { if (input.value.trim() !== ultimo) { nota.hidden = true; bloquea = false; } });
+  return () => bloquea;
 }

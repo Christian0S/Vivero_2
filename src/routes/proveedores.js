@@ -14,7 +14,9 @@ module.exports = ({ negocio }) => {
     // Quien edita ve además documento, dirección y categoría para el formulario; quien solo consulta, no
     res.json(await negocio.all(`
       SELECT p."PrvId", p."PrvNom", p."PrvCiu", p."PrvTel", p."PrvWha", p."PrvCor", c."CatNom" AS categoria, d."PrvDesPro" AS promedio, d."PrvDesCan" AS calificaciones, ${U.CATEGORIAS},
-        (SELECT count(*)::int FROM "Producto" x WHERE x."ProPrvId" = p."PrvId" AND x."ProAct") AS productos
+        '/img/' || p."PrvLogArc" AS logo_url,
+        (SELECT count(*)::int FROM "Producto" x WHERE x."ProPrvId" = p."PrvId" AND x."ProAct") AS productos,
+        EXISTS (SELECT 1 FROM "Proveedor" o WHERE o."PrvId" <> p."PrvId" AND (o."PrvTel" IN (p."PrvTel", p."PrvWha") OR o."PrvWha" IN (p."PrvTel", p."PrvWha"))) AS numero_repetido
         ${editor ? ', p."PrvTipDoc", p."PrvNumDoc", p."PrvPai", p."PrvDir", p."PrvCatId"' : ''}
       FROM "Proveedor" p
       LEFT JOIN "Categoria" c ON c."CatId" = p."PrvCatId"
@@ -36,12 +38,19 @@ module.exports = ({ negocio }) => {
       FROM "Producto" p LEFT JOIN "Categoria" c ON c."CatId" = p."ProCatId" WHERE p."ProPrvId" = $1 ORDER BY p."ProAct" DESC, p."ProNom"`, [id]));
   });
 
+  // 5B.4: historial de personas de la empresa (titular y contactos; las anteriores quedan inactivas, nada se borra)
+  r.get('/:id/contactos', requirePermiso('proveedores.ver'), async (req, res) => {
+    const id = idValido(req.params.id);
+    if (!id || !(await negocio.get('SELECT 1 FROM "Proveedor" WHERE "PrvId" = $1', [id]))) return res.status(404).json({ error: 'El proveedor no existe' });
+    res.json(await require('../empresas').historial(negocio, id));
+  });
+
   // Crear proveedor: nombre y categoría obligatorios; lo demás opcional (se completa después)
   r.post('/', requirePermiso('proveedores.editar'), async (req, res) => {
     const b = req.body || {};
     if (!('nombre' in b) || !('categorias' in b)) return res.status(400).json({ error: 'Indica al menos el nombre y una categoría del proveedor' });
-    const { error, datos } = await U.validar(negocio, b, U.CAMPOS_EDITOR, null);
-    if (error) return res.status(400).json({ error });
+    const { error, status, datos } = await U.validar(negocio, b, U.CAMPOS_EDITOR, null);
+    if (error) return res.status(status || 400).json({ error });
     if (await negocio.get('SELECT 1 FROM "Proveedor" WHERE lower("PrvNom") = lower($1)', [datos.nombre]))
       return res.status(409).json({ error: 'Ya existe un proveedor con ese nombre' });
     const { categorias, ...simples } = datos;
@@ -60,12 +69,22 @@ module.exports = ({ negocio }) => {
 
   r.put('/:id', requirePermiso('proveedores.editar'), async (req, res) => {
     const id = idValido(req.params.id);
-    const actual = id && await negocio.get('SELECT "PrvId", "PrvCatId" FROM "Proveedor" WHERE "PrvId" = $1', [id]);
+    const actual = id && await negocio.get('SELECT "PrvId", "PrvCatId", "PrvTel", "PrvWha" FROM "Proveedor" WHERE "PrvId" = $1', [id]);
     if (!actual) return res.status(404).json({ error: 'El proveedor no existe' });
-    const { error, datos } = await U.validar(negocio, req.body || {}, U.CAMPOS_EDITOR, actual);
-    if (error) return res.status(400).json({ error });
+    const { error, status, datos } = await U.validar(negocio, req.body || {}, U.CAMPOS_EDITOR, actual);
+    if (error) return res.status(status || 400).json({ error });
     if (!Object.keys(datos).length) return res.status(400).json({ error: 'No hay cambios para guardar' });
     res.json(await U.actualizar(negocio, req, id, datos));
   });
+
+  // 5B.1: logo de la empresa proveedora (el navegador ya lo reduce)
+  const logo = quitar => async (req, res) => {
+    const id = idValido(req.params.id);
+    const out = id ? await U.cambiarLogo(negocio, req, id, quitar) : { status: 404, error: 'El proveedor no existe' };
+    if (out.error) return res.status(out.status).json({ error: out.error });
+    res.json(out.fila);
+  };
+  r.put('/:id/logo', requirePermiso('proveedores.editar'), require('../logos').cuerpo, logo(false));
+  r.delete('/:id/logo', requirePermiso('proveedores.editar'), logo(true));
   return r;
 };

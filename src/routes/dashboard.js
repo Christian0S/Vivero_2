@@ -9,7 +9,7 @@ module.exports = ({ negocio }) => {
 
   r.get('/', async (req, res) => {
     if (req.user.rol === 'proveedor') {
-      const p = await negocio.get('SELECT "PrvId", "PrvNom" FROM "Proveedor" WHERE "PrvCueId" = $1', [req.user.id]);
+      const p = await negocio.get('SELECT "PrvId", "PrvNom" FROM "Proveedor" WHERE $1 IN ("PrvCueId", "PrvTitCueId")', [req.user.id]);
       if (!p) return res.json({ rol: 'proveedor', proveedor: null });
       // OJO: el proveedor NUNCA recibe calificaciones ni promedios (ni los suyos)
       const [abiertas, completadas, porConfirmar, porEstado, recientes] = await Promise.all([

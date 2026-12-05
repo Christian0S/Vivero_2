@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1200" width="1200" height="1200" preserveAspectRatio="xMidYMid slice">
+  <!-- Fondo genérico de la pantalla de ingreso: formas suaves, sin marca -->
+  <defs>
+    <linearGradient id="f" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#dfe9e3"/>
+      <stop offset="1" stop-color="#9fbfae"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="1200" fill="url(#f)"/>
+  <circle cx="980" cy="220" r="320" fill="#ffffff" opacity=".28"/>
+  <circle cx="160" cy="1020" r="420" fill="#2f5d50" opacity=".18"/>
+  <circle cx="620" cy="640" r="220" fill="#ffffff" opacity=".16"/>
+  <path d="M0 860C260 760 460 940 720 860s380-200 480-160v500H0Z" fill="#2f5d50" opacity=".22"/>
+  <path d="M0 980C300 900 520 1060 820 980s300-120 380-100v320H0Z" fill="#2f5d50" opacity=".28"/>
+</svg>

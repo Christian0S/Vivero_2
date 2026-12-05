@@ -8,9 +8,11 @@ const BASES = [
   { nombre: 'identidad', c: cfg.identidad, dir: 'migrations/identidad', soloInsercion: ['BitacoraSeguridad'] },
   // Archivo: la app puede insertar y leer, y solo marcar como eliminado (nunca borrar ni cambiar la huella)
   // ProductoFoto: igual, y además puede cambiar cuál es la foto principal
-  { nombre: 'negocio', c: cfg.negocio, dir: 'migrations/negocio', soloInsercion: ['Auditoria'],
+  { nombre: 'negocio', c: cfg.negocio, dir: 'migrations/negocio', soloInsercion: ['Auditoria', 'NotificacionQuitada'],
     // Archivo.ArcRut solo cambia al mover un repositorio (queda en la auditoría)
-    soloColumnas: { Archivo: ['ArcEliEn', 'ArcEliPor', 'ArcBorEn', 'ArcRut'], ProductoFoto: ['ProFotPri', 'ProFotEliEn', 'ProFotEliPor'], UsuarioDocumento: ['UsuDocEliEn', 'UsuDocEliPor'] },
+    soloColumnas: { Archivo: ['ArcEliEn', 'ArcEliPor', 'ArcBorEn', 'ArcRut'], ProductoFoto: ['ProFotPri', 'ProFotEliEn', 'ProFotEliPor'], UsuarioDocumento: ['UsuDocEliEn', 'UsuDocEliPor'],
+      // 5B.4: historial de personas de contacto: no se borra; al salir una persona se cierra su fila con la copia final de sus datos
+      ProveedorContacto: ['PrvConHas', 'PrvConFinPor', 'PrvConNom', 'PrvConApe', 'PrvConTel', 'PrvConEma', 'PrvConTipDoc', 'PrvConNumDoc', 'PrvConCar', 'PrvConCiu', 'PrvConDir'] },
     avisos: [{ titulo: 'Productos cuyo proveedor no es de su categoría (edítalos desde Inventario)',
       sql: 'SELECT p."ProNom", v."PrvNom" FROM "Producto" p JOIN "Proveedor" v ON v."PrvId" = p."ProPrvId" WHERE NOT EXISTS (SELECT 1 FROM "ProveedorCategoria" x WHERE x."PrvCatPrvId" = v."PrvId" AND x."PrvCatCatId" = p."ProCatId") ORDER BY p."ProNom"' },
       { titulo: 'Proveedores con teléfono sin formato internacional (corrígelos desde Proveedores)',
@@ -30,14 +32,19 @@ const huella = s => crypto.createHash('sha256').update(normalizar(s)).digest('he
     const hechas = new Map((await cl.query('SELECT "MigNom", "MigHue" FROM "Migracion"')).rows.map(r => [r.MigNom, r.MigHue]));
     const dir = path.join(__dirname, '..', b.dir);
     let nuevas = 0;
-    for (const f of fs.readdirSync(dir).filter(x => x.endsWith('.sql')).sort()) {
+    // .sql: se ejecuta tal cual. .js: un paso que además toca archivos (exporta async (cliente, { raiz }) y corre en la misma transacción)
+    for (const f of fs.readdirSync(dir).filter(x => /\.(sql|js)$/.test(x)).sort()) {
       const sql = fs.readFileSync(path.join(dir, f), 'utf8'), h = huella(sql);
       if (hechas.has(f)) {
         if (hechas.get(f) !== h) throw new Error(`La migración ${f} ya estaba aplicada y fue modificada. Crea una migración nueva en lugar de editarla.`);
         continue;
       }
       await cl.query('BEGIN');
-      try { await cl.query(normalizar(sql)); await cl.query('INSERT INTO "Migracion"("MigNom", "MigHue") VALUES ($1, $2)', [f, h]); await cl.query('COMMIT'); }
+      try {
+        if (f.endsWith('.js')) await require(path.join(dir, f))(cl, { raiz: path.join(__dirname, '..') });
+        else await cl.query(normalizar(sql));
+        await cl.query('INSERT INTO "Migracion"("MigNom", "MigHue") VALUES ($1, $2)', [f, h]); await cl.query('COMMIT');
+      }
       catch (e) { await cl.query('ROLLBACK'); throw new Error(`Falló ${b.nombre}/${f}: ${e.message}`); }
       nuevas++; console.log(`  aplicada ${b.nombre}/${f}`);
     }

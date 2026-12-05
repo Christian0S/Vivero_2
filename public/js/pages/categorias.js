@@ -2,6 +2,7 @@
 // Nada se borra: categorías y características se desactivan.
 import { api } from '../api.js';
 import { esc, img, dialogo, toast, settleImages, botonIcono, guardarSoloConCambios } from '../ui.js';
+import { editorLogo } from '../logo-editor.js';
 export const title = 'Categorías';
 
 const TIPOS = { texto: 'Texto libre', numero: 'Número', opciones: 'Lista de opciones', si_no: 'Sí / No' };
@@ -36,6 +37,7 @@ export async function render(root, { alive }) {
     const d = dialogo(`<h2>${c ? `Editar ${esc(c.nombre)}` : 'Nueva categoría'}</h2>
       <form class="form-grid" novalidate style="margin-top:1rem"><div class="form-error" role="alert" hidden></div>
         <div class="field"><label for="c-nom">Nombre</label><input class="input" id="c-nom" maxlength="40" value="${esc(c?.nombre || '')}" required></div>
+        <div class="field"><span class="field-label">Imagen</span><div id="c-img"></div></div>
         <div class="field"><label for="c-des">Descripción <span class="muted">(opcional)</span></label><textarea class="input" id="c-des" maxlength="300">${esc(c?.descripcion || '')}</textarea></div>
         ${c ? '' : '<p class="hint">Después de crearla, agrega sus características y un proveedor de esta categoría para poder cargar sus productos.</p>'}
         <div class="dlg-actions"><button class="btn" type="button" data-cancel>Cancelar</button><button class="btn primary" type="submit">${c ? 'Guardar cambios' : 'Crear categoría'}</button></div>
@@ -43,12 +45,26 @@ export async function render(root, { alive }) {
     const $ = s => d.querySelector(s), err = $('.form-error');
     $('[data-cancel]').onclick = () => d.close();
     $('form').addEventListener('input', () => { err.hidden = true; });
-    if (c) guardarSoloConCambios($('form'));   // «Guardar cambios» deshabilitado mientras no cambie nada
+    // 5B.2: la imagen queda pendiente (vista previa) y se sube con «Guardar cambios» / «Crear categoría»
+    let cambios = null;
+    const imagen = editorLogo($('#c-img'), { nombre: c?.nombre || 'la categoría nueva', forma: 'ancha', proporcion: '4 / 3', lado: 1200,
+      url: c?.imagen_propia ? c.imagen_url : null, base: c ? c.imagen_base : '/img/genericas/categoria.svg',
+      ayuda: 'Se ve en el catálogo y en los productos que aún no tienen foto. JPG, PNG o WebP; mejor horizontal. Sin imagen propia se usa la de instalación o una genérica.',
+      urlDe: r => (r.imagen_propia ? r.imagen_url : null), alCambiar: () => { d.marcarCambios(); cambios?.revisar(); } });
+    if (c) cambios = guardarSoloConCambios($('form'), { extra: () => !!imagen.cambio() });   // «Guardar cambios» deshabilitado mientras no cambie nada
     $('form').addEventListener('submit', async e => {
       e.preventDefault(); const btn = e.submitter; btn.disabled = true;
       try {
-        const r = await api(c ? `/categorias/${c.id}` : '/categorias', { method: c ? 'PUT' : 'POST', body: { nombre: $('#c-nom').value, descripcion: $('#c-des').value } });
-        d.close(); toast(c ? 'Categoría actualizada' : 'Categoría creada'); reemplazar(r);
+        const body = { nombre: $('#c-nom').value, descripcion: $('#c-des').value };
+        let r = !c || body.nombre !== c.nombre || body.descripcion !== (c.descripcion || '')
+          ? await api(c ? `/categorias/${c.id}` : '/categorias', { method: c ? 'PUT' : 'POST', body }) : c;
+        let error = null;
+        if (imagen.cambio()) {   // los datos ya quedaron: si la imagen falla, se avisa sin repetir el guardado
+          try { r = await imagen.guardar(`/categorias/${r.id}/imagen`); } catch (ex) { error = ex.message; }
+        }
+        d.close(true); reemplazar(r);
+        if (error) toast(`${c ? 'Categoría actualizada' : 'Categoría creada'}, pero la imagen no se pudo guardar: ${error}`, 'error');
+        else toast(c ? 'Categoría actualizada' : 'Categoría creada');
       } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
     });
     $('#c-nom').focus();

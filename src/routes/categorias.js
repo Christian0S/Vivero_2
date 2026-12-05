@@ -5,6 +5,7 @@ const express = require('express');
 const { requireAuth, requirePermiso } = require('../../compartido/auth');
 const V = require('../../compartido/validaciones');
 const { col } = require('../../compartido/columnas');
+const logos = require('../logos');
 
 const TIPOS = ['texto', 'numero', 'opciones', 'si_no'];
 const fallo = (status, message) => Object.assign(new Error(message), { servicio: true, status });
@@ -40,14 +41,17 @@ module.exports = ({ negocio }) => {
   const admin = requirePermiso('categorias.admin');
   const auditar = (t, req, accion, id, detalle) => t.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudEntId", "AudDet") VALUES ($1,$2,'categoria',$3,$4)`, [req.user.id, accion, id, JSON.stringify(detalle)]);
   const listar = async todas => {
-    const cats = await negocio.all(`SELECT c."CatId", c."CatNom", c."CatDes", c."CatImaUrl", c."CatAct",
+    const cats = await negocio.all(`SELECT c."CatId", c."CatNom", c."CatDes", c."CatImaArc", c."CatAct",
         (SELECT count(*)::int FROM "Producto" p WHERE p."ProCatId" = c."CatId" AND p."ProAct") AS productos,
         (SELECT count(*)::int FROM "ProveedorCategoria" pc JOIN "Proveedor" v ON v."PrvId" = pc."PrvCatPrvId" WHERE pc."PrvCatCatId" = c."CatId" AND v."PrvAct") AS proveedores
       FROM "Categoria" c ${todas ? '' : 'WHERE c."CatAct"'} ORDER BY c."CatNom"`);
     const cars = await negocio.all(`SELECT "CarId", "CarCatId", "CarNom", "CarTip", "CarUni", "CarOpc", "CarOrd", "CarPub", "CarAct",
         (SELECT count(*)::int FROM "ProductoCaracteristica" pc WHERE pc."ProCarCarId" = k."CarId") AS usos
       FROM "Caracteristica" k ${todas ? '' : 'WHERE k."CarAct"'} ORDER BY "CarOrd", "CarNom"`);
-    return cats.map(c => ({ ...c, caracteristicas: cars.filter(k => k.categoria_id === c.id) }));
+    // 5B.2: imagen_url = la que se ve (subida → instalación → genérica; «v» cambia al subir otra); imagen_base = sin la subida;
+    // imagen_propia: si tiene una subida (se puede quitar)
+    return cats.map(({ imagen_archivo, ...c }) => ({ ...c, imagen_url: `${logos.urlCategoria(c.id)}?v=${logos.version(imagen_archivo)}`,
+      imagen_base: `${logos.urlCategoria(c.id)}?base=1`, imagen_propia: !!imagen_archivo, caracteristicas: cars.filter(k => k.categoria_id === c.id) }));
   };
 
   // Lista: quien edita categorías ve también las inactivas (?todas=1)
@@ -100,6 +104,21 @@ module.exports = ({ negocio }) => {
     }
     res.json((await listar(true)).find(c => c.id === id));
   });
+
+  // 5B.2: imagen de la categoría (el navegador ya la reduce). Quitarla vuelve a la de instalación o a la genérica.
+  const imagen = quitar => async (req, res) => {
+    const id = idValido(req.params.id);
+    const c = id && await negocio.get('SELECT "CatId", "CatNom" FROM "Categoria" WHERE "CatId" = $1', [id]);
+    if (!c) return res.status(404).json({ error: 'La categoría no existe' });
+    const destino = logos.categoria(id, c.nombre);
+    let detalle = '(la de instalación)';
+    if (quitar) await logos.quitar(negocio, req, destino);
+    else { const out = await logos.guardar(negocio, req, destino); if (out.error) return res.status(out.status).json({ error: out.error }); detalle = out.id; }
+    await negocio.tx(t => auditar(t, req, 'categoria_imagen', id, detalle));
+    res.json((await listar(true)).find(x => x.id === id));
+  };
+  r.put('/:id/imagen', admin, logos.cuerpo, imagen(false));
+  r.delete('/:id/imagen', admin, imagen(true));
 
   r.post('/:id/caracteristicas', admin, async (req, res) => {
     const id = idValido(req.params.id);

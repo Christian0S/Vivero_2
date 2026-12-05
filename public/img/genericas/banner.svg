@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 720" width="1920" height="720" preserveAspectRatio="xMidYMid slice">
+  <!-- Banner genérico (portada del catálogo e Inicio): formas suaves, sin marca -->
+  <defs>
+    <linearGradient id="b" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#2f5d50"/>
+      <stop offset=".55" stop-color="#5b8a72"/>
+      <stop offset="1" stop-color="#a9c8b6"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="720" fill="url(#b)"/>
+  <circle cx="1640" cy="120" r="300" fill="#ffffff" opacity=".14"/>
+  <circle cx="1240" cy="640" r="220" fill="#ffffff" opacity=".10"/>
+  <circle cx="260" cy="-40" r="260" fill="#ffffff" opacity=".06"/>
+  <path d="M0 560C320 480 560 640 900 560s620-180 1020-120v280H0Z" fill="#1f4038" opacity=".35"/>
+  <path d="M0 640C380 580 640 700 1000 640s600-120 920-80v160H0Z" fill="#1f4038" opacity=".45"/>
+</svg>

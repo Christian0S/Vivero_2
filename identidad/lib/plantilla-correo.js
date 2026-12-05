@@ -1,15 +1,9 @@
 // Diseño de los correos del sistema: una sola plantilla para todos (encabezado con logo, contenido, pie de «no responder»).
 // HTML de correo: tablas y estilos en línea (Gmail, Outlook y los celulares ignoran las hojas de estilo y el CSS moderno).
 // Cada correo sale también en texto plano, para los programas que no muestran HTML.
-const fs = require('fs'), path = require('path');
-
 const VERDE = '#237a4d', VERDE_OSCURO = '#1b6040', VERDE_CLARO = '#f0f8f3', BORDE = '#dcf0e3', TEXTO = '#1f2a24', SUAVE = '#5b6b62';
-const LOGO = { cid: 'logo@vivero', nombre: 'logo.png', tipo: 'image/png' };
-let logo;   // se lee una vez; si falta el archivo, el correo sale sin logo
-const imagenLogo = () => {
-  if (logo === undefined) { try { logo = fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'img', 'logo.png')); } catch { logo = null; } }
-  return logo ? [{ ...LOGO, contenido: logo }] : [];
-};
+// El nombre y el logo de la empresa llegan de Parámetros (ver marca.js); el logo va en línea con este cid
+const CID_LOGO = 'logo@empresa';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fuente = "font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
@@ -36,8 +30,8 @@ const B = {
 };
 
 // Página completa del correo
-function pagina({ vivero, titulo, resumen, bloques, enlace }) {
-  const tieneLogo = imagenLogo().length > 0, anio = new Date().getFullYear();
+function pagina({ empresa, conLogo, titulo, resumen, bloques, enlace }) {
+  const anio = new Date().getFullYear();
   return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light"><title>${esc(titulo)}</title></head>
 <body style="margin:0;padding:0;background:#eef3ef">
@@ -46,8 +40,8 @@ function pagina({ vivero, titulo, resumen, bloques, enlace }) {
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:680px;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #dde7e0">
     <tr><td style="background:${VERDE};padding:16px 26px">
       <table role="presentation" cellpadding="0" cellspacing="0"><tr>
-        ${tieneLogo ? `<td style="padding-right:14px;vertical-align:middle"><img src="cid:${LOGO.cid}" width="40" height="40" alt="" style="display:block;border-radius:8px;background:#ffffff"></td>` : ''}
-        <td style="vertical-align:middle;${fuente};color:#ffffff"><div style="font-size:17px;font-weight:700">${esc(vivero)}</div>
+        ${conLogo ? `<td style="padding-right:14px;vertical-align:middle"><img src="cid:${CID_LOGO}" width="40" height="40" alt="" style="display:block;border-radius:8px;background:#ffffff;object-fit:contain"></td>` : ''}
+        <td style="vertical-align:middle;${fuente};color:#ffffff"><div style="font-size:17px;font-weight:700">${esc(empresa)}</div>
           <div style="font-size:12px;opacity:.9">Sistema de gestión</div></td></tr></table>
     </td></tr>
     <tr><td style="padding:26px 26px 8px">
@@ -61,9 +55,9 @@ function pagina({ vivero, titulo, resumen, bloques, enlace }) {
     <tr><td style="background:#f6f8f7;border-top:1px solid #e3ebe6;padding:16px 26px;${fuente};font-size:11px;line-height:1.55;color:${SUAVE}">
       <strong style="color:${TEXTO}">Este es un mensaje automático, por favor no lo respondas.</strong> Nadie revisa este buzón.
       Si necesitas ayuda, comunícate con el administrador.<br><br>
-      ${esc(vivero)} nunca te pedirá tu contraseña por correo, teléfono ni WhatsApp.<br>
-      Recibes este correo porque tienes una cuenta en el sistema de ${esc(vivero)}.<br><br>
-      © ${anio} ${esc(vivero)}
+      ${esc(empresa)} nunca te pedirá tu contraseña por correo, teléfono ni WhatsApp.<br>
+      Recibes este correo porque tienes una cuenta en el sistema de ${esc(empresa)}.<br><br>
+      © ${anio} ${esc(empresa)}
     </td></tr>
   </table>
 </td></tr></table>
@@ -71,8 +65,8 @@ function pagina({ vivero, titulo, resumen, bloques, enlace }) {
 }
 
 // Pie del texto plano (mismo contenido que el del HTML)
-const pieTexto = vivero => '\n\n— — —\nEste es un mensaje automático, por favor no lo respondas: nadie revisa este buzón.\n'
+const pieTexto = empresa => '\n\n— — —\nEste es un mensaje automático, por favor no lo respondas: nadie revisa este buzón.\n'
   + 'Si necesitas ayuda, comunícate con el administrador.\n'
-  + `${vivero} nunca te pedirá tu contraseña por correo, teléfono ni WhatsApp.\n© ${new Date().getFullYear()} ${vivero}`;
+  + `${empresa} nunca te pedirá tu contraseña por correo, teléfono ni WhatsApp.\n© ${new Date().getFullYear()} ${empresa}`;
 
-module.exports = { B, pagina, pieTexto, imagenLogo, esc };
+module.exports = { B, pagina, pieTexto, esc, CID_LOGO };

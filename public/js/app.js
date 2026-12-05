@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import { esc, icon, toast, dialogo, avatar, BOTON_TEMA, watchImages, settleImages, skKpis, skBlocks, skHead, salirDePagina, salirDePaginaSilencioso, ojosClave } from './ui.js';
+import { aplicarMarca } from './marca.js';
 
 // Un solo menú para todos los roles, agrupado por secciones (g). Las pantallas reales se muestran según PERMISOS; las "pronto",
 // según rol. Una sección sin opciones visibles no se muestra.
@@ -18,6 +19,7 @@ const NAV = [
   { g: 'config', r: 'repositorios', t: 'Repositorios', i: 'folder', perm: 'repositorios.admin' },
   { g: 'control', r: 'auditoria', t: 'Auditoría', i: 'clipboard', soon: 1, roles: ['administrador', 'gerente'] },
   { g: 'empresa', r: 'mi-empresa', t: 'Mi empresa', i: 'truck', perm: 'proveedor.editar_propio', roles: ['proveedor'] },
+  { g: 'empresa', r: 'perfil', t: 'Persona de contacto', i: 'users', roles: ['proveedor'] },   // la cuenta es de la empresa; el perfil es de quien la atiende
   { g: 'empresa', r: 'pedidos', t: 'Mis pedidos', i: 'cart', soon: 1, roles: ['proveedor'] },
   { g: 'empresa', r: 'cotizaciones', t: 'Cotizaciones', i: 'file', soon: 1, roles: ['proveedor'] },
 ];const PAGES = {
@@ -36,8 +38,8 @@ const SOON = {
   ordenes: ['Órdenes de compra', 'Un solo flujo reemplaza los cuatro listados del prototipo: solicitar, cotizar con varios proveedores, comparar, aceptar, recibir y validar, y calificar. Cada orden cambia de estado en vez de copiarse a otra lista.'],
   empleados: ['Empleados', 'Alta, edición y baja lógica del personal, con su hoja de vida y sus permisos por rol.'],
   auditoria: ['Auditoría', 'Quién cambió qué y cuándo, con un catálogo corto de acciones (crear, editar, cotizar, aceptar, validar, calificar).'],
-  pedidos: ['Mis pedidos', 'Las órdenes que te asignó el vivero, con su estado, fecha de entrega y la confirmación de despacho.'],
-  cotizaciones: ['Cotizaciones', 'Responde las solicitudes del vivero con precios y plazos, y consulta cuáles fueron aceptadas o rechazadas y por qué.'],
+  pedidos: ['Mis pedidos', 'Las órdenes de compra que recibes, con su estado, fecha de entrega y la confirmación de despacho.'],
+  cotizaciones: ['Cotizaciones', 'Responde las solicitudes de cotización con precios y plazos, y consulta cuáles fueron aceptadas o rechazadas y por qué.'],
 };
 const ROL = { administrador: 'Administrador', gerente: 'Gerente', empleado: 'Empleado', proveedor: 'Proveedor' };
 
@@ -59,11 +61,14 @@ function abrirSeccion(grupo, abierta) {
   grupo.querySelector('.nav-seccion').setAttribute('aria-expanded', String(abierta));
 }
 
+// 5B.4: la cuenta del titular de una empresa proveedora ve «Titular» (sus datos son los del dueño, no los del contacto)
+const esTitular = () => user?.empresa?.tipo === 'titular';
+
 function shell() {
   const cerradas = leerCerradas();
-  const enlace = n => `<a href="#/${n.r}" data-r="${n.r}">${icon(n.i)}<span>${esc(n.t)}</span>${n.soon ? '<span class="soon">Pronto</span>' : ''}</a>`;
+  const enlace = n => `<a href="#/${n.r}" data-r="${n.r}">${icon(n.i)}<span>${esc(n.r === 'perfil' && esTitular() ? 'Titular' : n.t)}</span>${n.soon ? '<span class="soon">Pronto</span>' : ''}</a>`;
   $('#sidebar').innerHTML = `
-    <div class="brand"><img src="/img/logo.png" alt=""><span>Vivero Las Magnolias<small>Gestión de proveedores</small></span></div>
+    <div class="brand"><img src="/api/catalogo/logo" alt="" data-marca-logo><span><span data-marca-nombre></span><small>Gestión de proveedores</small></span></div>
     <nav class="nav" aria-label="Principal">${Object.keys(SECCIONES).map(g => {
       const items = visibles.filter(n => n.g === g);
       if (!items.length) return '';
@@ -98,11 +103,11 @@ function cabecera() {
     <div class="dd"><button class="btn icon" id="btn-notif" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Notificaciones">${icon('bell')}<span class="dot" id="notif-n" hidden></span></button>
       <div class="dd-panel" id="panel-notif" hidden><div class="dd-head"><strong>Notificaciones</strong></div><div id="notif-lista"></div></div></div>
     ${BOTON_TEMA}
-    <div class="dd"><button class="user-btn" id="btn-user" type="button" aria-haspopup="true" aria-expanded="false">${avatar(user.nombreCorto, user.fotoUrl)}
+    <div class="dd"><button class="user-btn" id="btn-user" type="button" aria-haspopup="true" aria-expanded="false">${avatar(user.nombreCorto, user.fotoUrl, user.empresa ? 'logo' : '')}
         <span class="user-btn-txt"><strong>${esc(user.nombreCorto)}</strong><small>${esc(rol)}</small></span>${icon('chevron')}</button>
       <div class="dd-panel" id="panel-user" hidden>
         <div class="dd-head"><strong>${esc(user.nombreCorto)}</strong><small class="muted" style="display:block">${esc(user.email)}</small></div>
-        <a class="dd-item" href="#/perfil">Mi perfil</a>
+        <a class="dd-item" href="#/perfil">${user.rol !== 'proveedor' ? 'Mi perfil' : esTitular() ? 'Titular' : 'Persona de contacto'}</a>
         <button class="dd-item dd-sep" id="logout" type="button">Cerrar sesión</button></div></div>`;
   menu('btn-user', 'panel-user'); menu('btn-notif', 'panel-notif', notificaciones);
   $('#logout').onclick = async () => { cerrarMenus(); if (await salirDePagina()) salir(); };   // con cambios sin guardar, pregunta primero
@@ -112,11 +117,30 @@ async function notificaciones() {
   try {
     const n = await api('/notificaciones'), dot = $('#notif-n'), lista = $('#notif-lista');
     if (!dot) return;
-    dot.hidden = n.total === 0; dot.textContent = n.total;
-    lista.innerHTML = n.items.length
-      ? n.items.map(i => `<a class="dd-item" href="${esc(i.enlace)}"><span><strong>${esc(i.titulo)}</strong><small>${esc(i.detalle)}</small></span></a>`).join('')
+    // Los avisos «descartables» (p. ej. contraseña cambiada) se pueden quitar. 5B.8: lo recuerda la base (vale en cualquier equipo
+    // y queda la traza); el servidor ya no envía los quitados
+    const items = n.items;
+    dot.hidden = items.length === 0; dot.textContent = items.length;
+    // Cada aviso es una tarjeta (con un color según su clase); los descartables llevan la «×» roja y también se quitan al abrirlos
+    lista.innerHTML = items.length
+      ? `<div class="notif-tarjetas">${items.map(i => `<div class="notif-card notif-${esc(i.tipo)}"><a href="${esc(i.enlace)}" ${i.descartable ? `data-abrir="${esc(i.id)}"` : ''}>
+          <strong>${esc(i.titulo)}</strong><small>${esc(i.detalle)}</small></a>
+          ${i.descartable ? `<button class="notif-x" type="button" data-descartar="${esc(i.id)}" data-tip="Eliminar" aria-label="Eliminar el aviso «${esc(i.titulo)}»">${icon('cerrar')}</button>` : ''}</div>`).join('')}</div>`
       : '<div class="notif-vacia">Todo al día ✓</div>';
-    lista.querySelectorAll('a').forEach(a => a.addEventListener('click', cerrarMenus));
+    // Se quita de la vista al momento y se guarda en el servidor; si no responde, se avisa y el aviso vuelve a salir
+    const descartar = id => {
+      lista.querySelector(`[data-descartar="${CSS.escape(id)}"]`)?.closest('.notif-card')?.remove();
+      const quedan = lista.querySelectorAll('.notif-card').length;
+      dot.hidden = quedan === 0; dot.textContent = quedan;
+      if (!quedan) lista.innerHTML = '<div class="notif-vacia">Todo al día ✓</div>';
+      return api('/notificaciones/quitar', { method: 'POST', body: { id } }).catch(ex => toast(`No se pudo quitar el aviso: ${ex.message}`, 'error'));
+    };
+    try { localStorage.removeItem(`notif-vistas:${user.id}`); } catch { /* lo de antes (5B.5) ya no se usa */ }
+    lista.querySelectorAll('a').forEach(a => a.addEventListener('click', () => {
+      if (a.dataset.abrir) descartar(a.dataset.abrir);   // ya lo vio: al abrirlo se quita
+      cerrarMenus();
+    }));
+    lista.querySelectorAll('[data-descartar]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); descartar(b.dataset.descartar); }));
   } catch { /* la campana no debe romper la pantalla */ }
 }
 
@@ -143,8 +167,8 @@ function exigirCambioDeClave() {
       if (btn.disabled) return;   // doble clic: ya se está cambiando
       btn.disabled = true; btn.textContent = 'Cambiando…';
       try {
-        await api('/auth/cambiar-clave', { method: 'POST', body: { actual: d.querySelector('#c-act').value, nueva } });
-        user = await api('/me'); d.close(); toast('Contraseña actualizada'); resolve();
+        const r =await api('/auth/cambiar-clave', { method: 'POST', body: { actual: d.querySelector('#c-act').value, nueva } });
+        user = await api('/me'); d.close(); toast(r.correo === 'enviado' ? 'Contraseña creada. Te enviamos un aviso a tu correo.' : 'Contraseña creada'); resolve();
       } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; btn.textContent = txt; }
     });
   });
@@ -163,7 +187,7 @@ async function route() {
 
   if (!PAGES[name]) {
     const [t, d] = SOON[name] || [name, ''];
-    document.title = `${t} · Vivero Las Magnolias`;
+    aplicarMarca(t);
     main.innerHTML = `<div class="page-head"><div><h1>${esc(t)}</h1></div></div>
       <div class="card empty"><h2>Este módulo llega en la siguiente fase</h2><p>${esc(d)}</p></div>`;
     return;
@@ -172,7 +196,8 @@ async function route() {
   try {
     const mod = await PAGES[name]();
     if (my !== token) return;
-    document.title = `${mod.title} · Vivero Las Magnolias`;
+    const titulo = typeof mod.title === 'function' ? mod.title(user) : mod.title;
+    aplicarMarca(titulo);   // pestaña: «Pantalla · Empresa» (el nombre sale de Parámetros)
     await mod.render(main, { user, params: new URLSearchParams(qs || ''), alive: () => my === token });
     if (my === token) settleImages(main);
   } catch (e) {
@@ -194,9 +219,12 @@ async function route() {
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { cerrarMenus(); document.body.classList.remove('nav-open'); } });
   // Las pantallas avisan cuando cambia el perfil (foto, nombre) para repintar el encabezado
   window.addEventListener('perfil:cambio', async () => { try { user = await api('/me'); cabecera(); } catch { /* se reintenta en la siguiente acción */ } });
+  // Parámetros avisa cuando cambian el nombre o el logo de la empresa
+  window.addEventListener('marca:cambio', () => aplicarMarca(undefined, true));
   try { user = await api('/me'); } catch { return; }   // 401 ya redirige al inicio de sesión
   visibles = calcularVisibles();
-  shell(); cabecera(); notificaciones(); setInterval(notificaciones, 5 * 60 * 1000);
+  shell(); aplicarMarca(); cabecera(); notificaciones(); setInterval(notificaciones, 5 * 60 * 1000);
+  window.addEventListener('notificaciones:cambio', notificaciones);   // p. ej. tras cambiar la contraseña, el aviso sale enseguida
   if (user.debeCambiarClave) await exigirCambioDeClave();
   // Cambios sin guardar en la página actual: antes de cambiar de sección se pregunta con la ventana del sistema.
   // Mientras se responde, la dirección vuelve a la pantalla actual; si acepta salir, se va al destino.

@@ -1,6 +1,6 @@
 // Envío de correos por SMTP, sin librerías externas (solo net/tls de Node). Sirve para Gmail u otro servidor:
 //   SMTP_HOST=smtp.gmail.com  SMTP_PUERTO=465 (TLS directo) o 587 (STARTTLS)  SMTP_USUARIO=cuenta  SMTP_CLAVE=clave de aplicación
-//   SMTP_REMITENTE="Vivero Las Magnolias <cuenta@gmail.com>"
+//   SMTP_REMITENTE="Mi Empresa <cuenta@gmail.com>"
 // Si no está configurado, no falla: devuelve { estado: 'no_configurado' } y el sistema sigue (el administrador ve la clave).
 const net = require('net'), tls = require('tls'), crypto = require('crypto');
 
@@ -118,7 +118,7 @@ function explicar({ estado, detalle = '' }) {
   if (/ENOTFOUND|EAI_AGAIN/.test(detalle)) return 'No se encontró el servidor de correo: revisa SMTP_HOST (en Gmail, smtp.gmail.com) y la conexión a internet.';
   if (/ECONNREFUSED|ECONNRESET|ETIMEDOUT|tiempo de espera/i.test(detalle)) return 'El servidor de correo no respondió: revisa SMTP_HOST, SMTP_PUERTO (465 o 587) y que el servidor tenga salida a internet.';
   if (/certificate|SSL|TLS|wrong version/i.test(detalle)) return 'Falló la conexión segura con el servidor de correo: revisa SMTP_PUERTO (465 o 587).';
-  if (/remitente/.test(detalle)) return 'SMTP_REMITENTE no es válido: usa el formato Vivero Las Magnolias <cuenta@gmail.com>.';
+  if (/remitente/.test(detalle)) return 'SMTP_REMITENTE no es válido: usa el formato Mi Empresa <cuenta@gmail.com>.';
   if (/destino/.test(detalle)) return 'El correo de destino no es válido.';
   return `No se pudo enviar el correo (${detalle || 'error desconocido'}).`;
 }

@@ -80,7 +80,7 @@ export async function render(root, { user, params, alive }) {
         <p class="form-section">Costo y precio</p>
         <div class="form-3">
           <div class="field"><label for="f-base">Costo unitario</label><input class="input" id="f-base" type="number" inputmode="numeric" min="0" step="1" value="${esc(v.precio_base)}"><span class="hint">Antes de impuestos.</span></div>
-          <div class="field"><label for="f-tra">Transporte por unidad</label><input class="input" id="f-tra" type="number" inputmode="numeric" min="0" step="1" value="${esc(v.costo_transporte ?? 0)}"><span class="hint">Hasta el vivero. 0 si ya viene incluido.</span></div>
+          <div class="field"><label for="f-tra">Transporte por unidad</label><input class="input" id="f-tra" type="number" inputmode="numeric" min="0" step="1" value="${esc(v.costo_transporte ?? 0)}"><span class="hint">Hasta nuestras instalaciones. 0 si ya viene incluido.</span></div>
           <div class="field"><span class="field-label">Costo total</span><output class="valor-calc" id="f-total" for="f-base f-tra">—</output></div>
           <div class="field"><label for="f-gan">Ganancia (%)</label><input class="input" id="f-gan" type="number" inputmode="decimal" min="0" max="1000" step="0.01" value="${esc(v.pct_ganancia)}"><span class="hint" id="f-gan-nota"></span></div>
           <div class="field"><label for="f-iva">IVA (%)</label><input class="input" id="f-iva" type="number" inputmode="decimal" min="0" max="100" step="0.01" value="${esc(v.pct_iva)}"></div>

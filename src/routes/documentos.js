@@ -8,7 +8,7 @@ const repos = require('../repositorios');
 
 const TIPOS = { hoja_vida: 'Hoja de vida', identidad: 'Documento de identidad', certificado_estudio: 'Certificado de estudio',
   certificado_laboral: 'Certificado laboral', contrato: 'Contrato', otro: 'Otro' };
-const MAX_DOCS = 15;   // tamaño y tipos permitidos: repositorio DOC_USUARIO
+const MAX_DOCS = 15;   // tamaño y tipos permitidos: repositorio DOCUSU
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PELIGROSO = /\/(JavaScript|JS|Launch|EmbeddedFile|OpenAction|AA|RichMedia|XFA)\b/;
 
@@ -29,9 +29,9 @@ module.exports = ({ negocio }) => {
     WHERE d."UsuDocCueId" = $1 AND d."UsuDocEliEn" IS NULL ORDER BY d."UsuDocCreEn" DESC`, [cuentaId])
     .then(rows => rows.map(d => ({ ...d, tipoTexto: TIPOS[d.tipo], url: `/api/archivos/${d.archivo_id}` })));
   const existe = id => negocio.get('SELECT 1 FROM "Perfil" WHERE "PerCueId" = $1', [id]);
-  // Subir archivos es solo para el personal del vivero: ni el proveedor sube, ni se le suben documentos a su cuenta
-  const esCuentaProveedor = async id => !!(await negocio.get('SELECT 1 FROM "Proveedor" WHERE "PrvCueId" = $1', [id]));
-  const NO_PROVEEDOR = 'La carga de archivos es solo para el personal del vivero; los proveedores no suben documentos.';
+  // Subir documentos es solo para el personal interno: ni el proveedor sube, ni se le suben documentos a su cuenta
+  const esCuentaProveedor = async id => !!(await negocio.get('SELECT 1 FROM "Proveedor" WHERE $1 IN ("PrvCueId", "PrvTitCueId")', [id]));
+  const NO_PROVEEDOR = 'La carga de documentos es solo para el personal interno; los proveedores no suben documentos.';
 
   r.get('/tipos', (req, res) => res.json(Object.entries(TIPOS).map(([valor, texto]) => ({ valor, texto }))));
 
@@ -54,7 +54,7 @@ module.exports = ({ negocio }) => {
     const buf = req.body;
     if (!Buffer.isBuffer(buf) || !buf.length) return res.status(415).json({ error: 'Ese tipo de archivo no se acepta' });
     const declarado = String(req.get('content-type')).split(';')[0];
-    const repo = await repos.obtener(negocio, 'DOC_USUARIO');
+    const repo = await repos.obtener(negocio, 'DOCUSU');
     const mal = repos.comprobar(repo, buf.length, declarado);
     if (mal) return res.status(mal.status).json({ error: mal.error });
     const pdf = declarado === 'application/pdf' ? detectarPdf(buf) : null;
@@ -71,8 +71,8 @@ module.exports = ({ negocio }) => {
       await negocio.tx(async t => {
         const { n } = await t.get('SELECT count(*)::int n FROM "UsuarioDocumento" WHERE "UsuDocCueId" = $1 AND "UsuDocEliEn" IS NULL', [id]);
         if (n >= MAX_DOCS) throw Object.assign(new Error(`Cada usuario admite hasta ${MAX_DOCS} documentos; quita alguno antes de subir otro`), { servicio: true, status: 409 });
-        const a = await t.get(`INSERT INTO "Archivo"("ArcRepCod", "ArcTip", "ArcRut", "ArcNomOri", "ArcMim", "ArcByt", "ArcSha", "ArcSubPor", "ArcEnt", "ArcEntId")
-          VALUES ('DOC_USUARIO', 'documento_usuario', $1, $2, $3, $4, $5, $6, 'usuario_doc', $7) RETURNING "ArcId"`, [rel, titulo, real.mime, buf.length, almacen.sha256(buf), req.user.id, id]);
+        const a = await t.get(`INSERT INTO "Archivo"("ArcRepCod", "ArcRepSec", "ArcTip", "ArcRut", "ArcNomOri", "ArcMim", "ArcByt", "ArcSha", "ArcSubPor", "ArcEnt", "ArcEntId")
+          VALUES ('DOCUSU', ${Number(repo.secuencia)}, 'documento_usuario', $1, $2, $3, $4, $5, $6, 'usuario_doc', $7) RETURNING "ArcId"`, [rel, titulo, real.mime, buf.length, almacen.sha256(buf), req.user.id, id]);
         const d = await t.get('INSERT INTO "UsuarioDocumento"("UsuDocCueId", "UsuDocArcId", "UsuDocTip", "UsuDocTit", "UsuDocCrePor") VALUES ($1,$2,$3,$4,$5) RETURNING "UsuDocId"', [id, a.id, tipo, titulo, req.user.id]);
         await t.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudDet") VALUES ($1, 'documento_subido', 'usuario', $2)`, [req.user.id, JSON.stringify({ usuario: id, documento: d.id, tipo, titulo })]);
       });

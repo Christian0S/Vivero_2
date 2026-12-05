@@ -1,7 +1,8 @@
 // Parámetros del sistema, por pestañas: una sección a la vez. Los grupos, su orden y las ayudas vienen de la base
 // (columnas orden y ayuda), así un parámetro nuevo aparece en su lugar sin tocar esta pantalla.
 import { api } from '../api.js';
-import { esc, toast, fechaHora, icon } from '../ui.js';
+import { esc, toast, fechaHora, icon, botonIcono, marcarPaginaConCambios } from '../ui.js';
+import { editorLogo } from '../logo-editor.js';
 export const title = 'Parámetros';
 
 const tam = n => (n >= 1048576 ? `${(n / 1048576).toLocaleString('es-CO', { maximumFractionDigits: 1 })} MB` : `${Math.max(0, Math.round(n / 1024)).toLocaleString('es-CO')} KB`);
@@ -13,8 +14,9 @@ const MEMORIA = 'parametros-pestana';
 
 export async function render(root, { user, alive }) {
   const verRepos = user.permisos.includes('repositorios.admin') || user.permisos.includes('parametros.admin');
-  const [lista, repos, correo] = await Promise.all([api('/parametros'), verRepos ? api('/repositorios').then(r => r.repositorios).catch(() => []) : [],
-    api('/admin/correo').catch(() => null)]);   // null: identidad no responde; la pestaña no se muestra
+  const [lista, repos, correo, redesDatos] = await Promise.all([api('/parametros'), verRepos ? api('/repositorios').then(r => r.repositorios.filter(x => !x.eliminado)).catch(() => []) : [],
+    api('/admin/correo').catch(() => null),   // null: identidad no responde; la pestaña no se muestra
+    api('/parametros/redes').catch(() => null)]);   // 5B.3: redes sociales (su propia tabla)
   if (!alive()) return;
   const grupos = [...new Set(lista.map(p => p.grupo))];   // en el orden de la base
   const vacio = p => CONTACTO.includes(p.clave) && p.publico && !String(p.valor).trim();
@@ -22,11 +24,18 @@ export async function render(root, { user, alive }) {
   const faltan = lista.filter(vacio);
   const grupoContacto = faltan[0]?.grupo;
   const reposMal = repos.filter(r => r.estado !== 'ok').length;
-  const pestanas = [...grupos.map(g => ({ id: slug(g), nombre: g, aviso: faltanDe(g) })), ...(correo ? [{ id: 'correo', nombre: 'Correo', aviso: correo.configurado ? 0 : '!' }] : []), ...(repos.length ? [{ id: 'archivos', nombre: 'Archivos', aviso: reposMal }] : [])];
+  // 5B.3: la pestaña de redes va donde estaban sus parámetros (orden 300): antes del primer grupo que empieza después
+  const ordenDe = g => Math.min(...lista.filter(p => p.grupo === g).map(p => p.orden));
+  const deGrupos = grupos.map(g => ({ id: slug(g), nombre: g, aviso: faltanDe(g) }));
+  if (redesDatos) { const i = grupos.findIndex(g => ordenDe(g) > 300); deGrupos.splice(i < 0 ? deGrupos.length : i, 0, { id: 'redes', nombre: 'Redes sociales', aviso: 0 }); }
+  const pestanas = [...deGrupos, ...(correo ? [{ id: 'correo', nombre: 'Correo', aviso: correo.configurado ? 0 : '!' }] : []), ...(repos.length ? [{ id: 'archivos', nombre: 'Archivos', aviso: reposMal }] : [])];
 
   // Ayuda debajo del campo: la de la base y, si es un número con rango, el rango
   const ayuda = p => [p.ayuda, p.minimo !== null || p.maximo !== null ? `Entre ${p.minimo ?? '…'} y ${p.maximo ?? '…'}.` : ''].filter(Boolean).join(' ');
   const campo = p => {
+    // 5B.1: el logo (tipo «imagen») no se escribe: se elige con su botón y se guarda con «Guardar» de la sección (5B.2)
+    if (p.tipo === 'imagen') return `<div class="field ancho" role="group" aria-label="${esc(p.descripcion)}"><span class="field-label">${esc(p.descripcion)}${p.publico ? ` <span class="param-pub" title="Se muestra en el catálogo público">${icon('eye')}</span>` : ''}</span>
+      <div data-imagen="${esc(p.clave)}"></div></div>`;
     const id = `p-${esc(p.clave)}`, comun = `id="${id}" data-clave="${esc(p.clave)}" data-orig="${esc(p.valor)}"`;
     const publico = p.publico ? ` <span class="param-pub" title="Se muestra en el catálogo público">${icon('eye')}<span class="sr-only">Se muestra en el catálogo</span></span>` : '';
     const tipo = { entero: 'inputmode="decimal"', decimal: 'inputmode="decimal"', correo: 'type="email"', url: 'type="url" placeholder="https://"', telefono: 'type="tel"', whatsapp: 'type="tel"' }[p.tipo] || '';
@@ -51,6 +60,15 @@ export async function render(root, { user, alive }) {
           <div class="param-grid">${lista.filter(p => p.grupo === g).map(campo).join('')}</div>
           <div class="dlg-actions"><button class="btn primary" type="submit">Guardar ${esc(g.toLowerCase())}</button></div>
         </form></section>`).join('')}
+      ${redesDatos ? `<section class="param-panel" role="tabpanel" id="panel-redes" aria-labelledby="tab-redes" hidden>
+        <form id="form-redes" novalidate>
+          <p class="muted" style="margin-bottom:1rem">Las redes de la empresa. En el pie del catálogo se ven como íconos, máximo ${redesDatos.maximo}, en este orden.
+            Si no pegas el enlace del perfil, el ícono lleva a la página principal de la red.</p>
+          <ul class="redes-lista"></ul>
+          <div class="redes-agregar"><label class="sr-only" for="red-nueva">Red para agregar</label><select class="input" id="red-nueva"></select>
+            <button class="btn" type="button" id="red-agregar">${icon('plus')} Agregar red</button><span class="hint" id="redes-cuenta" role="status"></span></div>
+          <div class="dlg-actions"><button class="btn primary" type="submit">Guardar redes sociales</button></div>
+        </form></section>` : ''}
       ${correo ? `<section class="param-panel" role="tabpanel" id="panel-correo" aria-labelledby="tab-correo" hidden>
         <p class="muted" style="margin-bottom:1rem">Por este correo le llegan a cada persona su clave temporal y el aviso cuando cambia su contraseña.
           Se configura en el archivo <code>.env</code> del servidor; la clave nunca se muestra aquí.</p>
@@ -106,16 +124,97 @@ export async function render(root, { user, alive }) {
   root.querySelector('[data-ir]')?.addEventListener('click', e => {
     abrir(e.currentTarget.dataset.ir); root.querySelector(`#panel-${e.currentTarget.dataset.ir} .falta .input`)?.focus();
   });
+  // Logo de la empresa: queda pendiente hasta «Guardar»; al guardarlo se actualizan el encabezado y la pestaña (los demás lo ven al recargar)
+  const avisarMarca = () => window.dispatchEvent(new Event('marca:cambio'));
+  // 5B.2: logo (círculo, PNG para los correos), fondo del ingreso y banner (anchos). Sin imagen subida se ve la de instalación.
+  const FORMA = { logo: { forma: 'logo', formato: 'png' }, login: { forma: 'ancha', proporcion: '4 / 3', lado: 1600 }, banner: { forma: 'ancha', proporcion: '8 / 3', lado: 1920 } };
+  const imagenes = lista.filter(x => x.tipo === 'imagen').map(p => {
+    const caja = root.querySelector(`[data-imagen="${p.clave}"]`), nombre = p.clave.split('.').pop();
+    const dir = v => `/api/catalogo/imagen/${nombre}?v=${encodeURIComponent(String(v).split('-').pop().split('.')[0])}`;   // los 8 caracteres al azar del nombre
+    const editor = editorLogo(caja, { ...(FORMA[nombre] || FORMA.banner), nombre: `${p.descripcion} de ${lista.find(x => x.clave === 'empresa.nombre')?.valor || 'la empresa'}`,
+      url: p.valor ? dir(p.valor) : null, base: `/api/catalogo/imagen/${nombre}?base=1`, urlDe: r => (r.valor ? dir(r.valor) : null),
+      ayuda: `${p.ayuda || ''} Mientras no subas ${nombre === 'logo' ? 'uno, se usa el de' : 'una, se usa la de'} instalación.`.trim(),
+      alCambiar: () => { marcarPaginaConCambios(); revisar(caja.closest('form')); } });
+    return { editor, form: caja.closest('form'), nombre };
+  });
+  const logosDe = form => imagenes.filter(x => x.form === form && x.editor.cambio());
+
   let guardada = null; try { guardada = sessionStorage.getItem(MEMORIA); } catch { /* */ }
   abrir(guardada || (grupoContacto ? slug(grupoContacto) : tabs[0].dataset.tab));
 
   // «Guardar» de cada sección deshabilitado mientras ningún valor sea distinto del guardado; la pestaña marca los cambios pendientes
   const revisar = form => {
-    const b = form.querySelector('[type="submit"]'), hay = [...form.querySelectorAll('[data-clave]')].some(i => i.value.trim() !== i.dataset.orig);
+    const b = form.querySelector('[type="submit"]'), hay = [...form.querySelectorAll('[data-clave]')].some(i => i.value.trim() !== i.dataset.orig) || logosDe(form).length > 0;
     b.disabled = !hay; b.title = hay ? '' : 'No hay cambios para guardar';
     root.querySelector(`#tab-${form.closest('.param-panel').id.slice('panel-'.length)} .param-tab-cambios`).hidden = !hay;
   };
   root.querySelectorAll('form[data-grupo]').forEach(f => { revisar(f); f.addEventListener('input', () => revisar(f)); });
+
+  // ── 5B.3: redes sociales sin lista fija. Se edita una copia y se guarda completa con «Guardar redes sociales» ──
+  const formRedes = root.querySelector('#form-redes');
+  if (formRedes) {
+    const ul = formRedes.querySelector('.redes-lista'), sel = formRedes.querySelector('#red-nueva'), agregar = formRedes.querySelector('#red-agregar');
+    const RED = Object.fromEntries(redesDatos.catalogo.map(c => [c.red, c])), MAX = redesDatos.maximo;
+    const copia = d => d.redes.map(r => ({ red: r.red, url: r.url || '', visible: r.visible }));
+    let redes = copia(redesDatos), inicial = JSON.stringify(redes);
+    const visibles = () => redes.filter(r => r.visible).length;
+    const revisarRedes = () => {
+      const hay = JSON.stringify(redes) !== inicial, b = formRedes.querySelector('[type="submit"]');
+      b.disabled = !hay; b.title = hay ? '' : 'No hay cambios para guardar';
+      root.querySelector('#tab-redes .param-tab-cambios').hidden = !hay;
+    };
+    const pintar = () => {
+      const vis = visibles();
+      ul.innerHTML = redes.length ? redes.map((r, i) => { const c = RED[r.red]; return `<li class="red-fila" data-i="${i}">
+          <span class="red-ico">${icon(r.red)}</span>
+          <div class="field"><label for="red-url-${r.red}">${esc(c.nombre)}</label>
+            <input class="input" id="red-url-${r.red}" data-url type="url" maxlength="120" value="${esc(r.url)}" placeholder="${esc(c.base)}">
+            <span class="hint">Enlace del perfil. Vacío: lleva a ${esc(c.base)}</span><span class="field-error" data-err hidden></span></div>
+          <label class="red-ver" title="${!r.visible && vis >= MAX ? `Ya hay ${MAX} en el catálogo: quita una para mostrar esta` : ''}">
+            <input type="checkbox" data-ver ${r.visible ? 'checked' : ''} ${!r.visible && vis >= MAX ? 'disabled' : ''}> Mostrar en el catálogo</label>
+          <div class="acts">${i > 0 ? botonIcono('arriba', 'Subir', 'data-subir', `Subir ${c.nombre}`) : ''}${botonIcono('trash', 'Quitar', 'data-quitar', `Quitar ${c.nombre}`)}</div></li>`; }).join('')
+        : '<li class="muted red-vacia">Aún no hay redes sociales: el catálogo no muestra ninguna. Elige una abajo para agregarla.</li>';
+      const libres = redesDatos.catalogo.filter(c => !redes.some(r => r.red === c.red));
+      sel.innerHTML = libres.length ? `<option value="">Elige una red…</option>${libres.map(c => `<option value="${c.red}">${esc(c.nombre)}</option>`).join('')}` : '<option value="">Ya están todas</option>';
+      sel.disabled = !libres.length; agregar.disabled = !libres.length;
+      formRedes.querySelector('#redes-cuenta').textContent = `En el catálogo: ${vis} de ${MAX}.`;
+      revisarRedes();
+    };
+    const fila = e => Number(e.target.closest('.red-fila')?.dataset.i);
+    formRedes.addEventListener('input', e => { if (e.target.matches('[data-url]')) { redes[fila(e)].url = e.target.value.trim(); revisarRedes(); } });
+    formRedes.addEventListener('change', e => {
+      if (!e.target.matches('[data-ver]')) return;
+      redes[fila(e)].visible = e.target.checked; marcarPaginaConCambios(); pintar();
+      ul.querySelector(`[data-i="${fila(e)}"] [data-ver]`)?.focus();
+    });
+    formRedes.addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.matches('[data-subir]')) { const i = fila(e); [redes[i - 1], redes[i]] = [redes[i], redes[i - 1]]; marcarPaginaConCambios(); pintar(); ul.querySelector(`[data-i="${Math.max(i - 1, 1)}"] [data-subir]`)?.focus(); }
+      else if (b.matches('[data-quitar]')) { redes.splice(fila(e), 1); marcarPaginaConCambios(); pintar(); sel.focus(); }
+      else if (b === agregar) {
+        if (!sel.value) { toast('Elige primero qué red agregar'); sel.focus(); return; }
+        redes.push({ red: sel.value, url: '', visible: visibles() < MAX }); marcarPaginaConCambios(); pintar();
+        ul.querySelector('.red-fila:last-child [data-url]')?.focus();
+      }
+    });
+    formRedes.addEventListener('submit', async e => {
+      e.preventDefault(); e.stopPropagation();
+      if (JSON.stringify(redes) === inicial) { toast('No hay cambios para guardar'); return; }
+      ul.querySelectorAll('[data-err]').forEach(x => { x.hidden = true; });
+      const btn = e.submitter; btn.disabled = true;
+      try {
+        const r = await api('/parametros/redes', { method: 'PUT', body: { redes } });
+        redesDatos.redes = r.redes; redes = copia(r); inicial = JSON.stringify(redes); pintar();
+        toast('Redes sociales guardadas');
+      } catch (ex) {
+        const red = redes.find(x => ex.message.includes(RED[x.red].nombre) && x.url);
+        const err = red && ul.querySelector(`#red-url-${red.red}`)?.closest('.field').querySelector('[data-err]');
+        if (err) { err.textContent = ex.message; err.hidden = false; } else toast(ex.message, 'error');
+        revisarRedes();
+      }
+    });
+    pintar();
+  }
 
   // Correo de prueba: dice en palabras sencillas qué falló (clave rechazada, servidor, sin configurar…)
   root.querySelector('#form-prueba')?.addEventListener('submit', async e => {
@@ -135,17 +234,24 @@ export async function render(root, { user, alive }) {
     const form = e.target.closest('form'), btn = e.submitter;
     if (!form?.matches('form[data-grupo]')) return;
     const campos = [...form.querySelectorAll('[data-clave]')].filter(i => i.value.trim() !== i.dataset.orig);
-    if (!campos.length) { toast('No hay cambios para guardar'); return; }
+    const logos = logosDe(form);
+    if (!campos.length && !logos.length) { toast('No hay cambios para guardar'); return; }
     btn.disabled = true; let ok = 0;
+    for (const { editor, nombre } of logos) {   // primero las imágenes: si una falla, se avisa y queda pendiente para reintentar
+      try { await editor.guardar(`/parametros/imagen/${nombre}`); ok++; if (nombre === 'logo') avisarMarca(); }
+      catch (ex) { toast(`La imagen no se guardó: ${ex.message}`, 'error'); }
+    }
     for (const i of campos) {
       const caja = i.closest('.field'), err = caja.querySelector('[data-err]'); err.hidden = true;
       try {
         const r = await api(`/parametros/${encodeURIComponent(i.dataset.clave)}`, { method: 'PUT', body: { valor: i.value } });
         i.value = i.dataset.orig = r.valor; ok++;
+        if (i.dataset.clave === 'empresa.nombre') avisarMarca();   // el encabezado y la pestaña muestran el nombre nuevo
         if (String(r.valor).trim()) caja.classList.remove('falta');
       } catch (ex) { err.textContent = ex.message; err.hidden = false; }
     }
     revisar(form);
-    if (ok) toast(ok === campos.length ? 'Parámetros guardados' : `Se guardaron ${ok} de ${campos.length}; revisa los marcados`, ok === campos.length ? '' : 'error');
+    const total = campos.length + logos.length;
+    if (ok) toast(ok === total ? 'Parámetros guardados' : `Se guardaron ${ok} de ${total}; revisa los marcados`, ok === total ? '' : 'error');
   });
 }

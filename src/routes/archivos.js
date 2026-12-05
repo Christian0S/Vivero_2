@@ -9,13 +9,17 @@ module.exports = ({ negocio }) => {
   const r = express.Router();
   r.get('/:id', requireAuth(), async (req, res) => {
     if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'Archivo no encontrado' });
-    const a = await negocio.get('SELECT "ArcRut", "ArcMim", "ArcSha", "ArcEnt", "ArcEntId", "ArcEliEn", "ArcNomOri", "ArcRepCod" FROM "Archivo" WHERE "ArcId" = $1', [req.params.id]);
+    const a = await negocio.get('SELECT "ArcRut", "ArcMim", "ArcSha", "ArcEnt", "ArcEntId", "ArcEliEn", "ArcNomOri", "ArcRepSec" FROM "Archivo" WHERE "ArcId" = $1', [req.params.id]);
     if (!a || a.eliminado_en) return res.status(404).json({ error: 'Archivo no encontrado' });
     // Regla por tipo de archivo (se amplía en cada fase): la foto de perfil y los documentos del usuario los ve su dueño
     // y quien administra usuarios; las fotos de producto, quien ve el inventario (también las de productos inactivos)
     const p = req.user.permisos;
+    // El logo de un proveedor lo ve quien consulta proveedores o administra usuarios, y la propia empresa; el de la empresa, cualquiera con sesión
     const permitido = (['perfil', 'usuario_doc'].includes(a.entidad) && (a.entidad_id === req.user.id || p.includes('usuarios.admin')))
-      || (a.entidad === 'producto' && p.includes('inventario.ver'));
+      || (a.entidad === 'producto' && p.includes('inventario.ver'))
+      || a.entidad === 'empresa'
+      || (a.entidad === 'proveedor' && (p.includes('proveedores.ver') || p.includes('usuarios.admin')
+        || !!(await negocio.get('SELECT 1 FROM "Proveedor" WHERE "PrvId"::text = $1 AND $2 IN ("PrvCueId", "PrvTitCueId")', [a.entidad_id, req.user.id]))));
     if (!permitido) return res.status(403).json({ error: 'No tienes permiso para ver este archivo' });
     const etag = `"${a.sha256}"`;
     // Todo lo que no es imagen (PDF, Word, Excel) se DESCARGA; las imágenes se muestran aisladas (sandbox)
@@ -25,7 +29,7 @@ module.exports = ({ negocio }) => {
       'Content-Security-Policy': "default-src 'none'; sandbox",
       'Content-Disposition': imagen ? 'inline' : `attachment; filename="${nombre}"` });
     if (req.get('if-none-match') === etag) return res.status(304).end();
-    almacen.enviar(res, a.ruta, await repos.raizDe(negocio, a.repositorio));
+    almacen.enviar(res, a.ruta, await repos.raizDe(negocio, a.repositorio_sec));
   });
   return r;
 };

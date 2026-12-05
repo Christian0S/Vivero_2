@@ -18,8 +18,8 @@ const SISTEMA = ['PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'HOME', 'USERPRO
 const COMUN = ['PG_HOST', 'PG_PORT', 'NODE_ENV', 'ACCESS_TTL_SECONDS'];
 const POR_SERVICIO = {
   identidad: [...COMUN, 'IDENTIDAD_DB', 'IDENTIDAD_USER', 'IDENTIDAD_PASSWORD', 'JWT_PRIVATE_KEY_FILE', 'JWT_PUBLIC_KEY_FILE', 'APP_ORIGENES', 'APP_PORT',
-    'SMTP_HOST', 'SMTP_PUERTO', 'SMTP_USUARIO', 'SMTP_CLAVE', 'SMTP_REMITENTE', 'VIVERO_NOMBRE'],   // el correo lo envía solo identidad
-  negocio: [...COMUN, 'NEGOCIO_DB', 'NEGOCIO_USER', 'NEGOCIO_PASSWORD', 'JWT_PUBLIC_KEY_FILE', 'IDENTIDAD_URL'],
+    'SMTP_HOST', 'SMTP_PUERTO', 'SMTP_USUARIO', 'SMTP_CLAVE', 'SMTP_REMITENTE'],   // el correo lo envía solo identidad (nombre y logo: de Parámetros)
+  negocio: [...COMUN, 'NEGOCIO_DB', 'NEGOCIO_USER', 'NEGOCIO_PASSWORD', 'JWT_PUBLIC_KEY_FILE', 'IDENTIDAD_URL', 'IMAGENES_SUBIDAS_DIR'],
 };
 // 'extra' permite a las pruebas sobreescribir (puertos, etc.)
 function envPara(servicio, extra = {}) {

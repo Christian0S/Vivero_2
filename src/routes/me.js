@@ -1,5 +1,6 @@
 // Quién soy y mi perfil. Cada usuario edita SOLO lo suyo y con límites: el documento, el cargo, el correo y el rol los define el administrador.
 const express = require('express');
+const logos = require('../logos');
 const { requireAuth } = require('../../compartido/auth');
 const V = require('../../compartido/validaciones');
 const { perfil } = require('../nombres');
@@ -7,6 +8,7 @@ const { col } = require('../../compartido/columnas');
 const P = c => col('negocio', 'perfil', c);
 const almacen = require('../almacen');
 const repos = require('../repositorios');
+const { empresaDeCuenta } = require('../empresas');
 
 const CAMPOS = ['nombre', 'apellidos', 'telefono', 'ciudad', 'direccion'];
 const COLUMNAS = ['nombre', 'apellidos', 'telefono', 'foto_id', 'tipo_doc', 'numero_doc', 'cargo', 'ciudad', 'direccion'].map(P).join(', ');
@@ -17,7 +19,14 @@ module.exports = ({ negocio }) => {
   const auditar = (req, accion, detalle) => negocio.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudDet") VALUES ($1,$2,'perfil',$3)`, [req.user.id, accion, detalle]);
   const responder = async (req, res) => {
     const p = await negocio.get(`SELECT ${COLUMNAS} FROM "Perfil" WHERE "PerCueId" = $1`, [req.user.id]);
-    res.json(perfil({ ...req.user, ...(p || {}), nombre: p?.nombre || '', apellidos: p?.apellidos || '' }));
+    const yo = perfil({ ...req.user, ...(p || {}), nombre: p?.nombre || '', apellidos: p?.apellidos || '' });
+    // 5B.1: la cuenta de un proveedor es la de su EMPRESA: su imagen es el logo de la empresa y el perfil es el de la persona de contacto
+    if (req.user.rol === 'proveedor') {
+      const e = await empresaDeCuenta(negocio, req.user.id);   // 5B.4: cuenta de contacto o del titular
+      yo.empresa = e ? { id: e.id, nombre: e.nombre, logoUrl: logos.urlProveedor(e.logo_archivo), tipo: e.tipo_cuenta } : null;
+      yo.fotoUrl = yo.empresa?.logoUrl || null;
+    }
+    res.json(yo);
   };
 
   r.get('/', responder);
@@ -42,12 +51,12 @@ module.exports = ({ negocio }) => {
   });
 
   // La foto llega como bytes crudos (el navegador ya la reduce a 256 px). El servidor valida tipo real y tamaño.
-  // Tamaño y tipos los define el repositorio FOTO_PERFIL (Parámetros → Repositorios de archivos)
+  // Tamaño y tipos los define el repositorio FOTPER (Parámetros → Repositorios de archivos)
   r.put('/foto', express.raw({ type: ['image/webp', 'image/jpeg', 'image/png'], limit: repos.TECHO }), async (req, res) => {
     const buf = req.body;
     if (!Buffer.isBuffer(buf) || !buf.length) return res.status(415).json({ error: 'Envía una imagen WebP, JPEG o PNG' });
-    if (req.user.rol === 'proveedor') return res.status(403).json({ error: 'La carga de archivos es solo para el personal del vivero.' });
-    const repo = await repos.obtener(negocio, 'FOTO_PERFIL');
+    if (req.user.rol === 'proveedor') return res.status(403).json({ error: 'La carga de archivos es solo para el personal interno. El logo de tu empresa se cambia en Mi empresa.' });
+    const repo = await repos.obtener(negocio, 'FOTPER');
     const mal = repos.comprobar(repo, buf.length, String(req.get('content-type')).split(';')[0]);
     if (mal) return res.status(mal.status).json({ error: mal.error });
     const tipo = almacen.detectarImagen(buf);
@@ -59,8 +68,8 @@ module.exports = ({ negocio }) => {
     try {
       await negocio.tx(async t => {
         const antes = await t.get('SELECT "PerFotId" FROM "Perfil" WHERE "PerCueId" = $1 FOR UPDATE', [req.user.id]);
-        const a = await t.get(`INSERT INTO "Archivo"("ArcRepCod", "ArcTip", "ArcRut", "ArcNomOri", "ArcMim", "ArcByt", "ArcSha", "ArcSubPor", "ArcEnt", "ArcEntId")
-          VALUES ('FOTO_PERFIL', 'foto_perfil', $1, 'foto', $2, $3, $4, $5, 'perfil', $6) RETURNING "ArcId"`, [rel, tipo.mime, buf.length, almacen.sha256(buf), req.user.id, req.user.id]);
+        const a = await t.get(`INSERT INTO "Archivo"("ArcRepCod", "ArcRepSec", "ArcTip", "ArcRut", "ArcNomOri", "ArcMim", "ArcByt", "ArcSha", "ArcSubPor", "ArcEnt", "ArcEntId")
+          VALUES ('FOTPER', ${Number(repo.secuencia)}, 'foto_perfil', $1, 'foto', $2, $3, $4, $5, 'perfil', $6) RETURNING "ArcId"`, [rel, tipo.mime, buf.length, almacen.sha256(buf), req.user.id, req.user.id]);
         await t.run('UPDATE "Perfil" SET "PerFotId" = $1 WHERE "PerCueId" = $2', [a.id, req.user.id]);
         if (antes?.foto_id) { await t.run('UPDATE "Archivo" SET "ArcEliEn" = now(), "ArcEliPor" = $1 WHERE "ArcId" = $2', [req.user.id, antes.foto_id]); vieja = antes.foto_id; }
       });

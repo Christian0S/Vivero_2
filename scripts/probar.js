@@ -18,6 +18,9 @@ fs.rmSync(env.ARCHIVOS_PRUEBAS_DIR, { recursive: true, force: true });
 fs.mkdirSync(env.ARCHIVOS_PRUEBAS_DIR, { recursive: true });
 // Las pruebas nunca envían correos de verdad, aunque el .env tenga el correo configurado (crean cuentas de ejemplo)
 for (const k of ['SMTP_HOST', 'SMTP_USUARIO', 'SMTP_CLAVE', 'SMTP_REMITENTE']) env[k] = '';
+// 5B.6: las imágenes de la empresa, categorías y proveedores van a la carpeta del proyecto; en pruebas, a una temporal
+env.IMAGENES_SUBIDAS_DIR = path.join(path.dirname(env.ARCHIVOS_PRUEBAS_DIR), 'img');
+fs.rmSync(env.IMAGENES_SUBIDAS_DIR, { recursive: true, force: true });
 env.SRM_PRUEBAS = '1';   // el seed de ejemplo solo acepta escribir cuando esto está y la base termina en _test
 
 const pasos = [

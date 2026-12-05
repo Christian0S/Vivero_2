@@ -1,7 +1,9 @@
 import { api } from './api.js';
 import { watchImages, ojosClave } from './ui.js';
+import { aplicarMarca } from './marca.js';
 
 watchImages();
+aplicarMarca('Ingreso del personal');   // nombre y logo de la empresa (Parámetros)
 const form = document.getElementById('form'), err = document.getElementById('err'), btn = document.getElementById('submit');
 const email = document.getElementById('email'), pass = document.getElementById('password');
 

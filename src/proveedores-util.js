@@ -1,5 +1,7 @@
 // Validación y actualización de proveedores, compartida por la edición del gerente y la del propio proveedor.
 const V = require('../compartido/validaciones');
+const D = require('./duplicados');
+const logos = require('./logos');
 const { col } = require('../compartido/columnas');
 const C = c => col('negocio', 'proveedor', c);
 
@@ -10,7 +12,8 @@ const CAMPOS_PROPIO = ['ciudad', 'direccion', 'telefono', 'whatsapp', 'correo'];
 // categorias: [{ id, nombre }] de las que suministra; categoria: la principal (para mostrar en una línea)
 const CATEGORIAS = `(SELECT coalesce(json_agg(json_build_object('id', c2."CatId", 'nombre', c2."CatNom") ORDER BY c2."CatId" = p."PrvCatId" DESC, c2."CatNom"), '[]')
   FROM "ProveedorCategoria" pc JOIN "Categoria" c2 ON c2."CatId" = pc."PrvCatCatId" WHERE pc."PrvCatPrvId" = p."PrvId") AS categorias`;
-const SELECT = `p."PrvId", p."PrvNom", p."PrvTipDoc", p."PrvNumDoc", p."PrvPai", p."PrvCiu", p."PrvDir", p."PrvTel", p."PrvWha", p."PrvCor", p."PrvCatId", c."CatNom" AS categoria, p."PrvAct", ${CATEGORIAS}`;
+const SELECT = `p."PrvId", p."PrvNom", p."PrvTipDoc", p."PrvNumDoc", p."PrvPai", p."PrvCiu", p."PrvDir", p."PrvTel", p."PrvWha", p."PrvCor", p."PrvCatId", c."CatNom" AS categoria, p."PrvAct",
+  '/img/' || p."PrvLogArc" AS logo_url, ${CATEGORIAS}`;
 const FROM = 'FROM "Proveedor" p LEFT JOIN "Categoria" c ON c."CatId" = p."PrvCatId"';
 
 // Devuelve { error } o { datos } con SOLO los campos recibidos ('' = dejar vacío)
@@ -44,6 +47,9 @@ async function validar(negocio, b, permitidos, actual) {
     }
     d.categorias = ids;
   }
+  // 5B: un número nuevo que ya es de otro proveedor no se guarda (409). Al propio proveedor no se le dice cuál empresa.
+  const repetido = await D.bloqueoProveedor(negocio, d, actual, { detalle: permitidos !== CAMPOS_PROPIO });
+  if (repetido) return { error: repetido, status: 409 };
   return { datos: d };
 }
 
@@ -76,4 +82,15 @@ async function actualizar(negocio, req, id, datos) {
     return t.get(`SELECT ${SELECT} ${FROM} WHERE p."PrvId" = $1`, [id]);
   });
 }
-module.exports = { CAMPOS_EDITOR, CAMPOS_PROPIO, CATEGORIAS, SELECT, FROM, C, validar, actualizar };
+// 5B.1: sube (quitar = false) o quita el logo de la empresa proveedora. Devuelve { fila } o { status, error }.
+async function cambiarLogo(negocio, req, id, quitar) {
+  const p = await negocio.get('SELECT "PrvId", "PrvNom" FROM "Proveedor" WHERE "PrvId" = $1', [id]);
+  if (!p) return { status: 404, error: 'El proveedor no existe' };
+  const destino = logos.proveedor(p.id, p.nombre);
+  let detalle = '(sin logo)';
+  if (quitar) await logos.quitar(negocio, req, destino);
+  else { const out = await logos.guardar(negocio, req, destino); if (out.error) return out; detalle = out.id; }
+  await negocio.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudEntId", "AudDet") VALUES ($1, 'proveedor_logo', 'proveedor', $2, $3)`, [req.user.id, id, detalle]);
+  return { fila: await negocio.get(`SELECT ${SELECT} ${FROM} WHERE p."PrvId" = $1`, [id]) };
+}
+module.exports = { CAMPOS_EDITOR, CAMPOS_PROPIO, CATEGORIAS, SELECT, FROM, C, validar, actualizar, cambiarLogo };

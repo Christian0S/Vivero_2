@@ -6,6 +6,7 @@ const { hash, claveTemporal } = require('../lib/password');
 const S = require('../lib/sesiones');
 const { evento } = require('../lib/eventos');
 const avisos = require('../lib/avisos');
+const { equipo } = require('../lib/equipo');
 const { hastaSql, bloqueadoHasta } = require('../lib/bloqueo');
 const correo = require('../../compartido/correo');
 const { requireAuth, requirePermiso } = require('../../compartido/auth');
@@ -14,6 +15,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const r = express.Router();
 r.use(requireAuth({ bearer: true }));
+
+// 5B.5: último cambio de contraseña de la PROPIA cuenta (últimos 7 días), para el aviso de seguridad en la campana
+r.get('/mi-seguridad', async (req, res) => {
+  const e = await db.get(`SELECT "BitSegCreEn", "BitSegAge" FROM "BitacoraSeguridad" WHERE "BitSegCueId" = $1 AND "BitSegTip" = 'clave_cambiada'
+      AND "BitSegCreEn" > now() - interval '7 days' ORDER BY "BitSegCreEn" DESC LIMIT 1`, [req.user.id]);
+  res.json({ claveCambiada: e ? { fecha: e.creado_en, equipo: equipo(e.agente) } : null });
+});
 
 r.get('/cuentas', requirePermiso('usuarios.admin'), async (req, res) =>
   res.json(await db.all(`SELECT "CueId", "CueEma", "CueRolNom", "CueAct", "CueDebCamCla", "CueUltAcc", "CueCreEn", ${hastaSql('lower(c."CueEma")')} AS bloqueado_hasta
@@ -99,6 +107,75 @@ r.post('/cuentas/:id/reset-clave', requirePermiso('usuarios.admin'), async (req,
   await evento(db, req, { cuentaId: id, tipo: 'clave_restablecida', actorId: req.user.id });
   const correo = await avisos.claveTemporal(u.email, clave, false);
   res.json({ claveTemporal: clave, email: u.email, correo: correo.estado });
+});
+
+// 5B.4: nueva persona de contacto de una empresa proveedora. La cuenta (de la empresa) sigue: se cambia el correo si se indica,
+// se da una clave temporal y se cierran las sesiones de quien atendía antes. La clave le llega a la persona nueva y se avisa a
+// quienes administran proveedores y al titular. Lo pide el administrador o el TITULAR de la empresa: en ese caso el negocio
+// confirma el vínculo (vive allá) con el mismo token de quien lo pide.
+const preguntarNegocio = async (req, ruta) => {
+  try {
+    const r = await fetch(`http://127.0.0.1:${process.env.APP_PORT || 3000}/api/interno/${ruta}`,
+      { headers: { Authorization: req.get('authorization') }, signal: AbortSignal.timeout(5000) });
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+};
+const texto = (v, max) => String(v ?? '').trim().slice(0, max);
+// Avisos: quienes administran proveedores (cuentas activas con el permiso; el administrador los tiene todos) y el titular
+async function avisarResponsables(titularId, datos) {
+  const responsables = await db.all(`SELECT DISTINCT c."CueEma" FROM "Cuenta" c LEFT JOIN "RolPermiso" rp ON rp."RolPrmRolNom" = c."CueRolNom" AND rp."RolPrmPrmCod" = 'proveedores.editar'
+    WHERE c."CueAct" AND (c."CueRolNom" = 'administrador' OR rp."RolPrmPrmCod" IS NOT NULL OR c."CueId" = $1)`, [titularId]);
+  const enviados = await Promise.all(responsables.map(x => avisos.contactoCambiado(x.email, datos).catch(() => ({ estado: 'error' }))));
+  return enviados.filter(x => x.estado === 'enviado').length;
+}
+r.post('/cuentas/:id/nuevo-contacto', requirePermiso('usuarios.admin', 'proveedor.cambiar_contacto'), async (req, res) => {
+  const { id } = req.params;
+  if (!UUID.test(id)) return res.status(400).json({ error: 'Identificador inválido' });
+  const b = req.body || {};
+  const esAdmin = req.user.permisos.includes('usuarios.admin');
+  let proveedor = texto(b.empresa, 120), titularId = UUID.test(b.titularId || '') ? b.titularId : null;
+  if (!esAdmin) {
+    const t = await preguntarNegocio(req, `titular-de/${id}`);
+    if (!t) return res.status(403).json({ error: 'Solo el titular de la empresa cambia a su persona de contacto' });
+    proveedor = t.empresa; titularId = t.titularId;
+  }
+  const despues = texto(b.despues, 170);
+  if (!proveedor || !despues) return res.status(400).json({ error: 'Faltan la empresa o el nombre de la persona nueva' });
+  const actual = await db.get('SELECT "CueId", "CueEma", "CueRolNom" FROM "Cuenta" WHERE "CueId" = $1', [id]);
+  if (!actual) return res.status(404).json({ error: 'La cuenta no existe' });
+  if (actual.rol !== 'proveedor') return res.status(400).json({ error: 'Solo se usa en la cuenta de una empresa proveedora' });
+  const email = b.email === undefined || b.email === '' ? actual.email : String(b.email).trim().toLowerCase();
+  if (email !== actual.email && (!EMAIL.test(email) || email.length > 120)) return res.status(400).json({ error: 'El correo no es válido' });
+  const clave = claveTemporal();
+  try { await db.run('UPDATE "Cuenta" SET "CuePas" = $1, "CueDebCamCla" = true, "CueEma" = $2 WHERE "CueId" = $3', [await hash(clave), email, id]); }
+  catch (e) { if (e.code === '23505') return res.status(409).json({ error: 'Ya existe una cuenta con ese correo' }); throw e; }
+  await S.revocarCuenta(db, id);
+  const por = esAdmin ? 'administrador' : 'titular';
+  await evento(db, req, { cuentaId: id, email, tipo: 'contacto_cambiado', actorId: req.user.id,
+    detalle: `${proveedor}; por el ${por}${email !== actual.email ? `; correo ${actual.email}→${email}` : ''}` });
+  const correo = await avisos.contactoNuevo(email, clave, { proveedor, nombre: despues });
+  const avisados = await avisarResponsables(titularId, { proveedor, antes: texto(b.antes, 170), despues, cuenta: email, por });
+  res.json({ email, emailAnterior: actual.email, claveTemporal: clave, correo: correo.estado, por, avisados });
+});
+
+// 5B.4: el TITULAR crea la cuenta de contacto de su empresa cuando aún no la tiene (el negocio confirma las dos cosas).
+// La cuenta nace con rol Proveedor (quien la pide no lo elige); la clave temporal le llega a la persona y se avisa a quienes
+// administran proveedores y al titular. El negocio guarda sus datos y la vincula a la empresa.
+r.post('/cuentas/contacto-empresa', requirePermiso('proveedor.cambiar_contacto'), async (req, res) => {
+  const b = req.body || {};
+  const t = await preguntarNegocio(req, 'empresa-sin-contacto');
+  if (!t) return res.status(403).json({ error: 'Solo el titular de una empresa sin persona de contacto la agrega' });
+  const email = String(b.email || '').trim().toLowerCase(), despues = texto(b.despues, 170);
+  if (!EMAIL.test(email) || email.length > 120) return res.status(400).json({ error: 'Escribe un correo válido para la cuenta de contacto' });
+  if (!despues) return res.status(400).json({ error: 'Falta el nombre de la persona de contacto' });
+  const clave = claveTemporal();
+  let c;
+  try { c = await db.get(`INSERT INTO "Cuenta"("CueEma", "CuePas", "CueRolNom", "CueDebCamCla") VALUES ($1,$2,'proveedor',true) RETURNING "CueId"`, [email, await hash(clave)]); }
+  catch (e) { if (e.code === '23505') return res.status(409).json({ error: 'Ya existe una cuenta con ese correo' }); throw e; }
+  await evento(db, req, { cuentaId: c.id, email, tipo: 'cuenta_creada', actorId: req.user.id, detalle: `rol proveedor; contacto de ${t.empresa}, por el titular` });
+  const correo = await avisos.contactoNuevo(email, clave, { proveedor: t.empresa, nombre: despues });
+  const avisados = await avisarResponsables(t.titularId, { proveedor: t.empresa, antes: '', despues, cuenta: email, por: 'titular' });
+  res.status(201).json({ id: c.id, email, claveTemporal: clave, correo: correo.estado, por: 'titular', avisados });
 });
 
 // Matriz de permisos: quién puede ver (usuarios.admin o permisos.admin) y quién puede cambiar (permisos.admin)

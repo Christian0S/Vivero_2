@@ -17,27 +17,30 @@ const NO_ACEPTADOS = { doc: 'Word antiguo (doc)', xls: 'Excel antiguo (xls)', do
 const TECHO = 20 * 1024 * 1024;   // límite duro de lectura del cuerpo; el de cada repositorio es menor o igual
 let cache = null, leido = 0;
 
-async function todos(db) {
+// cache.activos: el repositorio ACTIVO de cada código (recibe lo nuevo); cache.todos: todos por secuencia (para leer lo guardado)
+async function cargar(db) {
   if (!cache || Date.now() - leido > 30000) {
-    cache = new Map((await db.all('SELECT * FROM "Repositorio" ORDER BY "RepSec"')).map(r => [r.codigo, r]));
+    const filas = await db.all('SELECT * FROM "Repositorio" ORDER BY "RepSec"');
+    cache = { activos: new Map(filas.filter(r => !r.eliminado_en).map(r => [r.codigo, r])), todos: new Map(filas.map(r => [r.secuencia, r])) };
     leido = Date.now();
   }
   return cache;
 }
+const todos = async db => (await cargar(db)).activos;
 const olvidar = () => { cache = null; };
 // Sin escapes: un archivo solo se guarda, lee o borra si su repositorio EXISTE, TIENE ubicación y esa carpeta ESTÁ disponible.
 // No hay almacén por defecto ni ruta escrita en el código; si falta algo, no se toca el disco y el error dice qué configurar.
 const noDisponible = mensaje => Object.assign(new Error(mensaje), { servicio: true, status: 503 });
 async function obtener(db, codigo) {
   const r = (await todos(db)).get(codigo);
-  if (!r) throw noDisponible(`No existe el repositorio ${codigo}. El administrador debe crearlo en Repositorios.`);
+  if (!r) throw noDisponible(`No hay un repositorio activo con el código ${codigo}. El administrador debe crearlo en Repositorios.`);
   return r;
 }
 // Sistema operativo del servidor que guarda los archivos (Windows o Linux). NO limita lo que se escribe en el repositorio:
 // solo se usa al crear o usar las carpetas, para adaptar el separador y no tocar el disco con una ruta de otro sistema.
 const WINDOWS = process.platform === 'win32';
 // El ejemplo no usa letras de unidad: en un hosting no hay acceso a los discos, se usa una carpeta de red o un volumen montado
-const SERVIDOR = WINDOWS ? { so: 'Windows', ejemplo: '\\\\servidor\\vivero\\archivos' } : { so: 'Linux', ejemplo: '/srv/vivero/archivos' };
+const SERVIDOR = WINDOWS ? { so: 'Windows', ejemplo: '\\\\servidor\\empresa\\archivos' } : { so: 'Linux', ejemplo: '/srv/empresa/archivos' };
 // Formato de una ubicación según cómo empieza: unidad (D:\ o D:/) o red (\\servidor\carpeta) = Windows; / = Linux
 function formatoDe(u) {
   u = String(u || '').trim();
@@ -66,9 +69,12 @@ function raiz(repo) {
     return r;
   } catch (e) { throw noDisponible(`No se pudo guardar: no se pudo crear o usar la ubicación del repositorio «${repo.nombre}» (${e.code || e.message}). Revisa que el disco o volumen esté disponible.`); }
 }
-// Para LEER o BORRAR: no crea nada; si el archivo no está, la descarga responde 404
-async function raizDe(db, codigo) {
-  const repo = await obtener(db, codigo); sinUbicacion(repo);
+// Para LEER o BORRAR: no crea nada; si el archivo no está, la descarga responde 404.
+// Se lee del repositorio donde QUEDÓ guardado el archivo (su secuencia), aunque ese repositorio ya esté eliminado.
+async function raizDe(db, secuencia) {
+  const repo = (await cargar(db)).todos.get(Number(secuencia));
+  if (!repo) throw noDisponible('No existe el repositorio donde se guardó este archivo.');
+  sinUbicacion(repo);
   try { return rutaServidor(repo.ubicacion); } catch (e) { throw noDisponible(`No se puede leer el repositorio «${repo.nombre}»: ${e.message}`); }
 }
 // Para listar, sin tocar el disco: «ok» si la carpeta existe o se puede crear (lo más cercano que existe es una carpeta)
@@ -112,9 +118,9 @@ function detectarOffice(b, mime) {
 async function purgar(db, ids) {
   const lista = (ids || []).filter(Boolean);
   if (!lista.length) return 0;
-  const filas = await db.all('SELECT "ArcId", "ArcRut", "ArcRepCod" FROM "Archivo" WHERE "ArcId" = ANY($1::uuid[]) AND "ArcEliEn" IS NOT NULL AND "ArcBorEn" IS NULL', [lista]);
+  const filas = await db.all('SELECT "ArcId", "ArcRut", "ArcRepSec" FROM "Archivo" WHERE "ArcId" = ANY($1::uuid[]) AND "ArcEliEn" IS NOT NULL AND "ArcBorEn" IS NULL', [lista]);
   for (const a of filas) {
-    try { almacen.borrar(a.ruta, await raizDe(db, a.repositorio)); } catch (e) { console.error('No se pudo borrar', a.ruta, e.message); continue; }
+    try { almacen.borrar(a.ruta, await raizDe(db, a.repositorio_sec)); } catch (e) { console.error('No se pudo borrar', a.ruta, e.message); continue; }
     await db.run('UPDATE "Archivo" SET "ArcBorEn" = now() WHERE "ArcId" = $1', [a.id]);
   }
   return filas.length;
@@ -128,7 +134,7 @@ function validar(b, antes) {
   const nuevo = !antes;
   const permitidos = ['nombre', 'ubicacion', 'carpeta', 'max_kb', 'tipos', 'descripcion', ...(nuevo ? ['codigo'] : [])];
   const extra = Object.keys(b).filter(k => !permitidos.includes(k));
-  if (extra.length) return { error: extra.includes('codigo') ? 'El código no se cambia: es la llave con la que el sistema y cada archivo encuentran su repositorio' : `Campo no permitido: ${extra.join(', ')}` };
+  if (extra.length) return { error: extra.includes('codigo') ? 'El código no se cambia: es la clase de archivo con la que el sistema encuentra su repositorio' : `Campo no permitido: ${extra.join(', ')}` };
   if (nuevo) {
     const falta = OBLIGATORIOS_NUEVO.find(k => b[k] === undefined || b[k] === null || String(b[k]).trim() === '');
     if (falta) return { error: `Falta ${{ codigo: 'el código', nombre: 'el nombre', ubicacion: 'la ubicación', carpeta: 'la carpeta', max_kb: 'el tamaño máximo', tipos: 'los tipos permitidos' }[falta]}` };
@@ -137,14 +143,14 @@ function validar(b, antes) {
   const d = {};
   if (nuevo) {
     const c = String(b.codigo).trim().toUpperCase();
-    if (!/^[A-Z][A-Z0-9_]{1,29}$/.test(c)) return { error: 'El código va en mayúsculas, empieza con letra y admite números y guion bajo (ej. FACTURAS_PROVEEDOR), de 2 a 30 caracteres' };
+    if (!/^[A-Z]{2,6}$/.test(c)) return { error: 'El código lleva de 2 a 6 letras, sin números ni espacios (ej. FACPRV)' };
     d.codigo = c; d.tipos_posibles = antes.tipos_posibles;
   }
   if ('nombre' in b) { const n = typeof b.nombre === 'string' ? b.nombre.trim() : ''; if (n.length < 3 || n.length > 60) return { error: 'El nombre debe tener entre 3 y 60 caracteres' }; d.nombre = n; }
   if ('descripcion' in b) { const t = typeof b.descripcion === 'string' ? b.descripcion.trim() : ''; if (t.length > 200) return { error: 'La descripción admite hasta 200 caracteres' }; d.descripcion = t || null; }
   if ('carpeta' in b) {
     const c = String(b.carpeta || '').trim().toLowerCase().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-    if (!/^[a-z0-9_-]+(\/[a-z0-9_-]+)*$/.test(c) || c.length > 80) return { error: 'La carpeta solo admite minúsculas, números, guion y guion bajo, separadas por / (ej. documentos o vivero/documentos)' };
+    if (!/^[a-z0-9_-]+(\/[a-z0-9_-]+)*$/.test(c) || c.length > 80) return { error: 'La carpeta solo admite minúsculas, números, guion y guion bajo, separadas por / (ej. documentos o empresa/documentos)' };
     d.carpeta = c;
   }
   if ('ubicacion' in b) {
@@ -154,7 +160,7 @@ function validar(b, antes) {
     const u = String(b.ubicacion || '').trim();
     if (!u) return { error: 'La ubicación es obligatoria: escribe la carpeta del servidor donde se guardan estos archivos' };
     const so = formatoDe(u);
-    if (!so || u.length > 260 || /[<>"|?*]/.test(u.replace(/^[A-Za-z]:/, ''))) return { error: 'La ubicación debe ser una ruta completa, por ejemplo D:\\ArchivosVivero (Windows) o /srv/vivero/archivos (Linux)' };
+    if (!so || u.length > 260 || /[<>"|?*]/.test(u.replace(/^[A-Za-z]:/, ''))) return { error: 'La ubicación debe ser una ruta completa, por ejemplo D:\\ArchivosEmpresa (Windows) o /srv/empresa/archivos (Linux)' };
     const abs = normalizar(u, so), p = modulo(so);
     if (abs === p.parse(abs).root || (so === 'Windows' && /^\\\\[^\\]+\\?$/.test(abs))) return { error: 'La ubicación no puede ser la raíz de un disco: usa una carpeta propia' };
     if (so === SERVIDOR.so) {   // la carpeta del programa solo existe en este servidor
@@ -229,7 +235,7 @@ function probarUbicacion(ubicacion) {
 async function trasladar(db, antes, despues) {
   const cambiaCarpeta = despues.carpeta !== antes.carpeta;
   if (antes.ubicacion === despues.ubicacion && !cambiaCarpeta) return { movidos: [], deshacer: () => {} };
-  const filas = await db.all('SELECT "ArcId", "ArcRut", "ArcSha" FROM "Archivo" WHERE "ArcRepCod" = $1 AND "ArcBorEn" IS NULL', [antes.codigo]);
+  const filas = await db.all('SELECT "ArcId", "ArcRut", "ArcSha" FROM "Archivo" WHERE "ArcRepSec" = $1 AND "ArcBorEn" IS NULL', [antes.secuencia]);
   // Sin archivos no hay nada que mover: se guarda la configuración (las carpetas se crean al primer archivo)
   if (!filas.length) { try { prepararUbicacion(rutaServidor(despues.ubicacion)); } catch { /* otro sistema o aún no disponible */ } return { movidos: [], deshacer: () => {} }; }
   let rOld = null, rNew;

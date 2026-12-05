@@ -34,7 +34,17 @@ const ins = async (cl, sql, p) => Object.values((await cl.query(sql + ' RETURNIN
     await neg.query('UPDATE "Repositorio" SET "RepUbi" = $1', [process.env.ARCHIVOS_PRUEBAS_DIR]);
     await idc.query('TRUNCATE "BitacoraSeguridad", "Sesion", "Cuenta" RESTART IDENTITY CASCADE');
     await neg.query('UPDATE "Categoria" SET "CatActPor" = NULL');   // las categorías se conservan; los usuarios no
-    await neg.query('TRUNCATE "Auditoria", "CalificacionProveedor", "OrdenCompraDetalle", "OrdenCompra", "ProductoCaracteristica", "ProductoFoto", "UsuarioDocumento", "Producto", "ProveedorCategoria", "Proveedor", "Archivo", "Perfil" RESTART IDENTITY');
+    // Perfil (que se vacía con DELETE) referencia a Archivo: primero se sueltan las referencias a archivos y luego se vacía lo demás
+    await neg.query('UPDATE "Categoria" SET "CatImaArc" = NULL');   // 5B.6: las imágenes subidas de categorías
+    await neg.query('TRUNCATE "ProductoFoto", "UsuarioDocumento"');
+    await neg.query('UPDATE "Perfil" SET "PerFotId" = NULL');
+    await neg.query('DELETE FROM "Archivo"');
+    await neg.query('TRUNCATE "Auditoria", "NotificacionQuitada", "CalificacionProveedor", "OrdenCompraDetalle", "OrdenCompra", "ProductoCaracteristica", "ProductoFoto", "UsuarioDocumento", "Producto", "ProveedorCategoria", "ProveedorContacto", "Proveedor" RESTART IDENTITY');
+    await neg.query('DELETE FROM "Perfil"');   // Archivo (que no se vacía con TRUNCATE) lo referencia
+    await neg.query(`UPDATE "Parametro" SET "ParVal" = '' WHERE "ParTip" = 'imagen'`);   // logo, fondo y banner: sus archivos se acaban de vaciar
+    // 5B.3: redes de demostración, sin enlace propio (el ícono lleva a la página principal de cada red)
+    await neg.query('DELETE FROM "RedSocial"');
+    await neg.query(`INSERT INTO "RedSocial" ("RedTip", "RedVis", "RedOrd") VALUES ('instagram', true, 1), ('facebook', true, 2), ('tiktok', true, 3)`);
 
     // Cuentas (identidad) y perfiles (negocio) con el mismo id
     const uid = {};
@@ -49,9 +59,9 @@ const ins = async (cl, sql, p) => Object.values((await cl.query(sql + ' RETURNIN
     for (const n of new Set([...J('productos.json'), ...J('proveedores.json')].map(x => x.category)))
       // las categorías (y sus características) las crean las migraciones: se reutilizan, no se duplican
     {
-      const fila = (await neg.query('SELECT "CatId" AS id, "CatImaUrl" AS imagen FROM "Categoria" WHERE "CatNom" = $1', [n])).rows[0];
+      const fila = (await neg.query('SELECT "CatId" AS id FROM "Categoria" WHERE "CatNom" = $1', [n])).rows[0];
       cat[n] = fila?.id ?? await ins(neg, 'INSERT INTO "Categoria"("CatNom") VALUES ($1)', [n]);
-      imgCat[n] = fila?.imagen ?? null;
+      imgCat[n] = `/api/catalogo/categorias/${cat[n]}/imagen`;   // 5B.2: la de su categoría, por su dirección fija
     }
 
     const pid = {}, pidNombre = {}, primeroDeCat = {}, provPorCat = {}, legacyCalif = {}, provCat = {};
@@ -96,6 +106,9 @@ const ins = async (cl, sql, p) => Object.values((await cl.query(sql + ' RETURNIN
     // La cuenta "proveedor" del demo queda enlazada al proveedor con más órdenes
     const miProv = Object.keys(cuenta).sort((a, b) => cuenta[b] - cuenta[a])[0];
     await neg.query('UPDATE "Proveedor" SET "PrvCueId" = $1 WHERE "PrvId" = $2', [uid.proveedor, Number(miProv)]);
+    // 5B.4: su persona de contacto abre el historial de la empresa
+    await neg.query(`INSERT INTO "ProveedorContacto"("PrvConPrvId", "PrvConTip", "PrvConCueId", "PrvConNom", "PrvConApe", "PrvConTel")
+      SELECT $1, 'contacto', "PerCueId", "PerNom", "PerApe", "PerTel" FROM "Perfil" WHERE "PerCueId" = $2`, [Number(miProv), uid.proveedor]);
 
     for (const h of J('historialDecambios.json'))
       await neg.query('INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudDet", "AudCreEn") VALUES ($1,$2,$3,COALESCE($4::timestamptz, now()))',

@@ -2,6 +2,7 @@
 import { api } from './api.js';
 import { esc, money, img, norm, debounce, watchImages, settleImages, dialogo, listaCaracteristicas, icon, fmtTel } from './ui.js';
 import { galeria } from './galeria.js';
+import { aplicarMarca, infoEmpresa } from './marca.js';
 
 watchImages();
 const DISP = { disponible: ['Disponible', 'ok'], pocas: ['Últimas unidades', 'warn'], agotado: ['Agotado', 'danger'] };
@@ -9,14 +10,13 @@ const list = document.getElementById('list'), count = document.getElementById('c
 const st = { q: '', cat: '' };
 let info = {};
 
-// ── Contacto del vivero (lo define el administrador en Parámetros: datos de la empresa y redes sociales) ──
+// ── Contacto de la empresa (lo define el administrador en Parámetros: datos de la empresa y redes sociales) ──
 // Se muestra en el encabezado (WhatsApp y «Contacto»), en el banner y en el pie de página, que lo reúne todo.
 // Un dato vacío simplemente no aparece (tampoco su columna).
-const REDES = [['instagram', 'Instagram'], ['facebook', 'Facebook'], ['tiktok', 'TikTok']];
 const wa = (texto) => info.whatsapp ? `https://wa.me/${info.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(texto)}` : null;
 const telHref = t => `tel:${String(t).replace(/[^\d+]/g, '')}`;
 function pintarContacto() {
-  const nombre = info.nombre || 'Vivero Las Magnolias';
+  const nombre = info.nombre || '';
   const enlace = wa(`Hola ${nombre}, quiero consultar por los productos del catálogo.`);
   const lugar = [info.direccion, info.ciudad].filter(Boolean).join(', ');
   const mapa = lugar && `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${nombre}, ${lugar}`)}`;
@@ -35,9 +35,9 @@ function pintarContacto() {
     info.correo && tarjeta('mail', 'Correo', esc(info.correo), `mailto:${info.correo}`),
     lugar && tarjeta('pin', 'Cómo llegar', esc(lugar), mapa, fuera),
   ].filter(Boolean);   // el horario no es una acción: va como texto junto a la marca
-  // solo se enlazan perfiles https de la propia red (el servidor ya lo valida al guardarlos)
-  const redes = REDES.filter(([k]) => /^https:\/\//.test(info[k] || ''))
-    .map(([k, t]) => `<a class="pie-red" href="${esc(info[k])}" ${fuera} aria-label="${t} de ${esc(nombre)}" title="${t}">${icon(k)}</a>`);
+  // 5B.3: las redes que eligió el administrador (máximo tres); el servidor ya validó cada enlace. Sin enlace propio, la página principal de la red.
+  const redes = (info.redes || []).slice(0, 3).filter(r => r.url?.startsWith('https://'))
+    .map(r => `<a class="pie-red" href="${esc(r.url)}" ${fuera} aria-label="${esc(r.nombre)} de ${esc(nombre)}" title="${esc(r.nombre)}">${icon(r.red)}</a>`);
 
   // Banner: lo más importante a la vista apenas se abre el catálogo
   const hayContacto = tarjetas.length > 0;
@@ -50,16 +50,17 @@ function pintarContacto() {
 
   // Pie de página a todo el ancho: la marca y las redes a la izquierda; las tarjetas de contacto en fila a la derecha
   document.getElementById('pie').innerHTML = `<div class="pie-in">
-      <div class="pie-marca"><div class="pie-nombre"><img src="/img/logo.png" alt=""><strong>${esc(nombre)}</strong></div>
+      <div class="pie-marca"><div class="pie-nombre"><img src="${esc(info.logo || '/api/catalogo/logo')}" alt=""><strong>${esc(nombre)}</strong></div>
         <p>Pregúntanos por disponibilidad, precios por cantidad o pedidos especiales.</p>
         ${info.horario ? `<p class="pie-horario">${icon('clock')}<span>${esc(info.horario)}</span></p>` : ''}
         ${redes.length ? `<div class="pie-redes">${redes.join('')}</div>` : ''}</div>
       ${hayContacto ? `<div class="pie-tarjetas">${tarjetas.join('')}</div>` : ''}
     </div>
-    <div class="pie-base"><p>© ${new Date().getFullYear()} ${esc(nombre)} · La disponibilidad puede cambiar durante el día.</p></div>`;
+    <div class="pie-base"><p>© ${new Date().getFullYear()}${nombre ? ` ${esc(nombre)}` : ''} · La disponibilidad puede cambiar durante el día.</p></div>`;
 }
 const infoLista = (async () => {
-  try { info = await api('/catalogo/info'); } catch { /* el catálogo funciona sin estos datos */ }
+  aplicarMarca('Catálogo');   // nombre y logo en el encabezado y la pestaña
+  info = await infoEmpresa();   // si falla llega vacío: el catálogo funciona sin estos datos
   pintarContacto();
   // Presentación bajo el título: la escribe el administrador en Parámetros (ninguna categoría queda escrita en el código)
   const pres = document.getElementById('hero-presentacion');
@@ -98,7 +99,7 @@ async function detalle(id) {
   if (cats.length) {
     await infoLista;
     const lista = new Intl.ListFormat('es', { type: 'conjunction' }).format(cats);
-    document.querySelector('meta[name="description"]').content = `${lista} disponibles en ${info.nombre || 'Vivero Las Magnolias'}.`;
+    document.querySelector('meta[name="description"]').content = `${lista} disponibles${info.nombre ? ` en ${info.nombre}` : ''}.`;
     // ejemplo del buscador: las tres categorías con más productos
     const top = categorias.length ? [...categorias].sort((a, b) => b.productos - a.productos).map(c => c.nombre) : cats;
     document.getElementById('q').placeholder = `Buscar ${top.slice(0, 3).map(c => c.toLowerCase()).join(', ')}…`;

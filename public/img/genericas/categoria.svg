@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600" preserveAspectRatio="xMidYMid slice">
+  <!-- Imagen genérica de categoría (o de producto sin foto): un marco de imagen, sin marca -->
+  <rect width="800" height="600" fill="#e6eee9"/>
+  <circle cx="660" cy="80" r="180" fill="#ffffff" opacity=".5"/>
+  <g transform="translate(270 190)" fill="none" stroke="#7a9a8a" stroke-width="14" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="0" y="0" width="260" height="210" rx="28"/>
+    <circle cx="80" cy="70" r="24"/>
+    <path d="M18 186l74-74 52 52 40-40 62 62"/>
+  </g>
+</svg>

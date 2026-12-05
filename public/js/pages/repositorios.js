@@ -1,8 +1,10 @@
 // Repositorios de archivos: dónde vive cada clase de archivo, cuánto puede pesar y qué tipos acepta. Solo el administrador.
 // La ubicación es obligatoria (no hay almacén por defecto): un repositorio sin ubicación disponible no guarda nada.
 // El código se escribe al crearlo y después no se cambia. Si cambia la ubicación o la carpeta, el servidor mueve los archivos.
+// 5B.7: código de máximo 6 letras (la clase de archivo). Eliminar no borra nada: el repositorio queda «eliminado», sus archivos
+// se siguen leyendo de allí y otro repositorio con el mismo código recibe lo nuevo («Crear reemplazo»).
 import { api } from '../api.js';
-import { esc, dialogo, toast, botonIcono, guardarSoloConCambios } from '../ui.js';
+import { esc, dialogo, toast, confirmar, fechaHora, botonIcono, guardarSoloConCambios } from '../ui.js';
 export const title = 'Repositorios';
 
 const tam = n => (n >= 1048576 ? `${(n / 1048576).toLocaleString('es-CO', { maximumFractionDigits: 1 })} MB` : `${Math.max(0, Math.round(n / 1024)).toLocaleString('es-CO')} KB`);
@@ -16,7 +18,7 @@ const ESTADO = {
 export async function render(root, { alive }) {
   const info = await api('/repositorios');
   if (!alive()) return;
-  const srv = info.servidor || { so: 'desconocido', ejemplo: '/srv/vivero/archivos' };   // la página abre aunque falte el dato
+  const srv = info.servidor || { so: 'desconocido', ejemplo: '/srv/empresa/archivos' };   // la página abre aunque falte el dato
   // Prueba real: el servidor crea una carpeta, escribe, lee y borra en esa ubicación (puede estar en otro equipo o volumen)
   const probar = ubicacion => api('/repositorios/probar', { method: 'POST', body: { ubicacion } });
   const resultado = p => `<div class="notice ${p.ok ? 'ok' : 'warn'} prueba-ubi" role="status"><strong>${esc(p.mensaje)}</strong>
@@ -25,48 +27,69 @@ export async function render(root, { alive }) {
       <p>Dónde se guarda cada clase de archivo, cuánto puede pesar y qué tipos acepta.</p></div>
       <button class="btn primary" id="nuevo" type="button">Nuevo repositorio</button></div>
     <div id="aviso"></div>
+    <div class="toolbar"><div class="chips" role="group" aria-label="Mostrar repositorios">${[['activos', 'Activos'], ['eliminados', 'Eliminados'], ['todos', 'Todos']].map(([v, t]) =>
+      `<button class="chip" type="button" data-estado="${v}" aria-pressed="${v === 'activos'}">${t}</button>`).join('')}</div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th>
       <th>Sec.</th><th>Código</th><th>Nombre</th><th>Ubicación</th><th>Carpeta</th><th>Máximo</th><th>Tipos</th><th>Uso</th></tr></thead><tbody id="rows"></tbody></table></div></div>
     <p class="hint" style="margin-top:.8rem">Cada repositorio necesita su ubicación: si no la tiene o no está disponible, no se guarda ningún archivo en él.
       Conviene que los archivos vivan fuera de la carpeta del programa, en otro disco o volumen. El sistema crea las carpetas que falten.
       Servidor del programa: <strong>${esc(srv.so)}</strong>. Con el botón de prueba de cada fila se verifica que la ubicación responda de verdad.</p>`;
   const rows = root.querySelector('#rows');
+  let filtro = 'activos';
+  root.querySelector('.toolbar .chips').addEventListener('click', e => {
+    const c = e.target.closest('[data-estado]'); if (!c) return;
+    filtro = c.dataset.estado; root.querySelectorAll('[data-estado]').forEach(x => x.setAttribute('aria-pressed', String(x === c))); draw();
+  });
+  const hayActivo = codigo => info.repositorios.some(x => x.codigo === codigo && !x.eliminado);
   const draw = () => {
-    const malos = info.repositorios.filter(r => r.estado !== 'ok');
-    root.querySelector('#aviso').innerHTML = malos.length ? `<div class="notice warn" style="margin-bottom:1rem">No se pueden guardar archivos en: ${malos.map(r => `<strong>${esc(r.nombre)}</strong>`).join(', ')}. Revisa su ubicación.</div>` : '';
-    rows.innerHTML = info.repositorios.map(r => `<tr data-codigo="${esc(r.codigo)}">
-      <td class="acts-col"><div class="acts">${botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar el repositorio ${r.nombre}`)}
+    const malos = info.repositorios.filter(r => !r.eliminado && r.estado !== 'ok');
+    // un código sin repositorio activo: los archivos nuevos de esa clase no se pueden guardar hasta crear su reemplazo
+    const sinActivo = [...new Set(info.repositorios.filter(r => r.eliminado && !hayActivo(r.codigo)).map(r => r.codigo))];
+    root.querySelector('#aviso').innerHTML = [
+      malos.length && `<div class="notice warn" style="margin-bottom:1rem">No se pueden guardar archivos en: ${malos.map(r => `<strong>${esc(r.nombre)}</strong>`).join(', ')}. Revisa su ubicación.</div>`,
+      sinActivo.length && `<div class="notice warn" style="margin-bottom:1rem">Sin repositorio activo: ${sinActivo.map(c => `<code>${esc(c)}</code>`).join(', ')}. Los archivos nuevos de esa clase no se pueden guardar: usa «Crear reemplazo» en Eliminados.</div>`,
+    ].filter(Boolean).join('');
+    const n = info.repositorios.filter(r => r.eliminado).length;
+    root.querySelector('[data-estado="eliminados"]').textContent = `Eliminados${n ? ` (${n})` : ''}`;
+    const ver = info.repositorios.filter(r => filtro === 'todos' || r.eliminado === (filtro === 'eliminados'));
+    rows.innerHTML = ver.map(r => `<tr data-sec="${r.secuencia}" class="${r.eliminado ? 'fila-eliminada' : ''}">
+      <td class="acts-col"><div class="acts">${r.eliminado
+        ? `${hayActivo(r.codigo) ? '' : `${botonIcono('plus', 'Crear reemplazo', 'data-acc="reemplazo"', `Crear un repositorio nuevo con el código ${r.codigo}`)}${botonIcono('upload', 'Restaurar', 'data-acc="restaurar"', `Restaurar el repositorio ${r.nombre}`)}`}`
+        : `${botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar el repositorio ${r.nombre}`)}${botonIcono('trash', 'Eliminar', 'data-acc="eliminar"', `Eliminar el repositorio ${r.nombre}`)}`}
         ${r.ubicacion ? botonIcono('shield', 'Probar ubicación', 'data-acc="probar"', `Probar la ubicación del repositorio ${r.nombre}`) : ''}</div></td>
-      <td>${r.secuencia}</td><td><code>${esc(r.codigo)}</code></td><td><strong>${esc(r.nombre)}</strong>${r.descripcion ? `<small class="muted" style="display:block">${esc(r.descripcion)}</small>` : ''}</td>
-      <td>${r.ubicacion ? `<code>${esc(r.ubicacion)}</code> ` : ''}${ESTADO[r.estado] || ''}</td>
+      <td>${r.secuencia}</td><td><code>${esc(r.codigo)}</code></td><td><strong>${esc(r.nombre)}</strong>${r.eliminado ? ` <span class="badge danger" title="Eliminado el ${esc(fechaHora(r.eliminado_en))}">Eliminado</span>` : ''}${r.descripcion ? `<small class="muted" style="display:block">${esc(r.descripcion)}</small>` : ''}</td>
+      <td>${r.ubicacion ? `<code>${esc(r.ubicacion)}</code> ` : ''}${r.eliminado ? '' : ESTADO[r.estado] || ''}</td>
       <td><code>${esc(r.carpeta)}</code></td><td>${tam(r.max_bytes)}</td><td>${esc(r.tipos.join(', '))}</td>
-      <td>${r.archivos.toLocaleString('es-CO')} archivo(s) · ${tam(r.bytes_usados)}</td></tr>`).join('');
+      <td>${r.archivos.toLocaleString('es-CO')} archivo(s) · ${tam(r.bytes_usados)}</td></tr>`).join('')
+      || `<tr><td colspan="9" class="empty">${filtro === 'eliminados' ? 'No hay repositorios eliminados.' : 'Sin repositorios.'}</td></tr>`;
   };
 
-  // r = null -> nuevo repositorio
-  function formulario(r) {
-    const nuevo = !r, posibles = nuevo ? info.formatos : r.tipos_posibles;
-    const d = dialogo(`<h2>${nuevo ? 'Nuevo repositorio' : 'Editar repositorio'}</h2>
+  // r = null -> nuevo repositorio; base = repositorio eliminado que se reemplaza (se copian su código y su configuración)
+  function formulario(r, base = null) {
+    const nuevo = !r, posibles = nuevo ? info.formatos : r.tipos_posibles, v = r || base;
+    const d = dialogo(`<h2>${base ? `Reemplazo de ${esc(base.codigo)}` : nuevo ? 'Nuevo repositorio' : 'Editar repositorio'}</h2>
       ${nuevo ? '' : `<p class="muted" style="margin-top:.2rem">Código <code>${esc(r.codigo)}</code> · lo usa el sistema para encontrarlo; no se cambia.</p>`}
+      ${base ? `<p class="muted" style="margin-top:.2rem">Los archivos nuevos de <code>${esc(base.codigo)}</code> se guardarán aquí. Los ${base.archivos} archivo(s) que ya están en
+        <code>${esc(base.ubicacion || '')}</code> se quedan allí y se siguen consultando. Escribe la <strong>nueva ubicación</strong>.</p>` : ''}
       <form class="form-grid" novalidate style="margin-top:1rem"><div class="form-error" role="alert" hidden></div>
-        ${nuevo ? `<div class="field"><label for="r-cod">Código</label><input class="input" id="r-cod" maxlength="30" autocapitalize="characters" placeholder="FACTURAS_PROVEEDOR">
-          <span class="hint">Mayúsculas, números y guion bajo. <strong>No se puede cambiar después.</strong></span></div>` : ''}
-        <div class="field"><label for="r-nom">Nombre</label><input class="input" id="r-nom" maxlength="60" value="${esc(r?.nombre || '')}"></div>
+        ${nuevo ? `<div class="field"><label for="r-cod">Código</label><input class="input" id="r-cod" maxlength="6" autocapitalize="characters" placeholder="FACPRV" value="${esc(base?.codigo || '')}" ${base ? 'readonly' : ''}>
+          <span class="hint">De 2 a 6 letras. Es la clase de archivo: si eliminas un repositorio, el que crees con el mismo código toma su lugar. <strong>No se puede cambiar después.</strong></span></div>` : ''}
+        <div class="field"><label for="r-nom">Nombre</label><input class="input" id="r-nom" maxlength="60" value="${esc(v?.nombre || '')}"></div>
         <div class="field"><label for="r-ubi">Ubicación (carpeta raíz donde se guardan los archivos)</label>
           <div class="con-boton"><input class="input" id="r-ubi" maxlength="260" value="${esc(r?.ubicacion || '')}" placeholder="${esc(srv.ejemplo)}">
             <button class="btn" type="button" id="r-probar">Probar</button></div>
-          <span class="hint">Obligatoria. Ruta completa de una carpeta propia, fuera del programa: por ejemplo <code>/srv/vivero/archivos</code> o una carpeta de red <code>\\\\servidor\\vivero\\archivos</code>.
+          <span class="hint">Obligatoria. Ruta completa de una carpeta propia, fuera del programa: por ejemplo <code>/srv/empresa/archivos</code> o una carpeta de red <code>\\\\servidor\\empresa\\archivos</code>.
             El separador se ajusta al servidor (${esc(srv.so)}) y las carpetas que falten se crean solas. Usa <strong>Probar</strong> para verificar que responde.</span>
           <div id="r-prueba"></div></div>
-        <div class="field"><label for="r-car">Carpeta</label><input class="input" id="r-car" maxlength="80" value="${esc(r?.carpeta || '')}">
-          <span class="hint">Dentro de la ubicación. Minúsculas, números, - y _; subcarpetas con / (ej. <code>vivero/documentos</code>).</span></div>
+        <div class="field"><label for="r-car">Carpeta</label><input class="input" id="r-car" maxlength="80" value="${esc(v?.carpeta || '')}">
+          <span class="hint">Dentro de la ubicación. Minúsculas, números, - y _; subcarpetas con / (ej. <code>empresa/documentos</code>).</span></div>
         <div class="form-2">
-          <div class="field"><label for="r-max">Tamaño máximo por archivo (KB)</label><input class="input" id="r-max" inputmode="numeric" value="${r ? Math.round(r.max_bytes / 1024) : ''}">
+          <div class="field"><label for="r-max">Tamaño máximo por archivo (KB)</label><input class="input" id="r-max" inputmode="numeric" value="${v ? Math.round(v.max_bytes / 1024) : ''}">
             <span class="hint">Entre 10 y 20.480 KB (20 MB).</span></div>
-          <div class="field"><label for="r-tip">Tipos permitidos</label><input class="input" id="r-tip" value="${esc(r?.tipos.join(', ') || '')}">
+          <div class="field"><label for="r-tip">Tipos permitidos</label><input class="input" id="r-tip" value="${esc(v?.tipos.join(', ') || '')}">
             <span class="hint">Separados por coma. Aquí se admiten: ${esc(posibles.join(', '))}.</span></div>
         </div>
-        <div class="field"><label for="r-des">Descripción <span class="muted">(opcional)</span></label><input class="input" id="r-des" maxlength="200" value="${esc(r?.descripcion || '')}"></div>
+        <div class="field"><label for="r-des">Descripción <span class="muted">(opcional)</span></label><input class="input" id="r-des" maxlength="200" value="${esc(r?.descripcion || (base && !/^Ya no se usa/.test(base.descripcion || '') ? base.descripcion : '') || '')}"></div>
         <p class="foto-nota" id="r-aviso" hidden></p>
         <div class="dlg-actions"><button class="btn" type="button" data-cancel>Cancelar</button><button class="btn primary" type="submit">${nuevo ? 'Crear repositorio' : 'Guardar cambios'}</button></div>
       </form>`, { clase: 'wide' });
@@ -78,7 +101,7 @@ export async function render(root, { alive }) {
         $('#r-aviso').textContent = `Al guardar se moverán los ${r.archivos} archivo(s) de este repositorio al nuevo lugar. Si algo falla, quedan donde estaban.`;
       };
       $('#r-ubi').addEventListener('input', avisar); $('#r-car').addEventListener('input', avisar);
-    } else $('#r-cod').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/\s+/g, '_'); });
+    } else $('#r-cod').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().normalize('NFD').replace(/[^A-Z]/g, '').slice(0, 6); });
     $('form').addEventListener('input', e => { err.hidden = true; if (e.target.id === 'r-ubi') $('#r-prueba').innerHTML = ''; });
     $('#r-probar').onclick = async () => {
       const b = $('#r-probar'), u = $('#r-ubi').value.trim();
@@ -96,19 +119,35 @@ export async function render(root, { alive }) {
         max_kb: Number($('#r-max').value.replace(/\D/g, '')) || 0, tipos: $('#r-tip').value, descripcion: $('#r-des').value };
       if (nuevo) body.codigo = $('#r-cod').value;
       try {
-        const res = await api(nuevo ? '/repositorios' : `/repositorios/${encodeURIComponent(r.codigo)}`, { method: nuevo ? 'POST' : 'PUT', body });
-        info.repositorios = nuevo ? [...info.repositorios, res] : info.repositorios.map(x => (x.codigo === r.codigo ? res : x));
+        const res = await api(nuevo ? '/repositorios' : `/repositorios/${r.secuencia}`, { method: nuevo ? 'POST' : 'PUT', body });
+        info.repositorios = nuevo ? [res, ...info.repositorios] : info.repositorios.map(x => (x.secuencia === r.secuencia ? res : x));
+        if (nuevo && filtro === 'eliminados') root.querySelector('[data-estado="activos"]').click();
         draw(); d.close();
-        toast(nuevo ? 'Repositorio creado' : res.trasladados ? `Repositorio guardado; ${res.trasladados} archivo(s) trasladados` : 'Repositorio guardado');
+        toast(base ? `Reemplazo creado: los archivos nuevos de ${res.codigo} se guardan aquí` : nuevo ? 'Repositorio creado' : res.trasladados ? `Repositorio guardado; ${res.trasladados} archivo(s) trasladados` : 'Repositorio guardado');
       } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; btn.textContent = txt; }
     });
-    $(nuevo ? '#r-cod' : '#r-nom').focus();
+    $(base ? '#r-ubi' : nuevo ? '#r-cod' : '#r-nom').focus();
   }
   root.querySelector('#nuevo').onclick = () => formulario(null);
   rows.addEventListener('click', async e => {
     const b = e.target.closest('[data-acc]'); if (!b) return;
-    const r = info.repositorios.find(x => x.codigo === b.closest('tr').dataset.codigo);
+    const r = info.repositorios.find(x => x.secuencia === Number(b.closest('tr').dataset.sec));
     if (b.dataset.acc === 'editar') return formulario(r);
+    if (b.dataset.acc === 'reemplazo') return formulario(null, r);
+    if (b.dataset.acc === 'eliminar' || b.dataset.acc === 'restaurar') {
+      const eliminar = b.dataset.acc === 'eliminar';
+      const ok = await confirmar(eliminar
+        ? `No se borra nada: sus ${r.archivos} archivo(s) se quedan en ${r.ubicacion || 'su ubicación'} y se siguen consultando. Ya no recibirá archivos nuevos: para que la clase ${r.codigo} siga guardando, crea su reemplazo (mismo código, otra ubicación).`
+        : `Volverá a recibir los archivos nuevos de la clase ${r.codigo}.`,
+      { titulo: eliminar ? `¿Eliminar el repositorio ${r.nombre}?` : `¿Restaurar el repositorio ${r.nombre}?`, aceptar: eliminar ? 'Eliminar' : 'Restaurar', peligro: eliminar });
+      if (!ok) return;
+      try {
+        const res = await api(`/repositorios/${r.secuencia}${eliminar ? '' : '/restaurar'}`, { method: eliminar ? 'DELETE' : 'POST' });
+        info.repositorios = info.repositorios.map(x => (x.secuencia === r.secuencia ? res : x)); draw();
+        toast(eliminar ? `Repositorio eliminado. Sus archivos se siguen consultando.` : 'Repositorio restaurado');
+      } catch (ex) { toast(ex.message, 'error'); }
+      return;
+    }
     b.disabled = true;
     try {
       const p = await probar(r.ubicacion);

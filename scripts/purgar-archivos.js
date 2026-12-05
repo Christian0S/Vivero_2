@@ -13,12 +13,12 @@ cfg.exigir(['PG_ADMIN_PASSWORD', 'NEGOCIO_DB']);
   await c.connect();
   try {
     // cada repositorio vive en su propia ubicación; uno sin ubicación (o con el disco no disponible) se salta: no hay almacén por defecto
-    const reps = (await c.query('SELECT "RepCod" AS codigo, "RepUbi" AS ubicacion, "RepCar" AS carpeta FROM "Repositorio"')).rows
+    const reps = (await c.query('SELECT "RepSec" AS sec, "RepCod" AS codigo, "RepUbi" AS ubicacion, "RepCar" AS carpeta FROM "Repositorio"')).rows
       .filter(r => { const ok = r.ubicacion && fs.existsSync(r.ubicacion); if (!ok) console.warn(`  repositorio ${r.codigo} sin ubicación disponible: se omite`); return ok; });
-    const raices = new Map(reps.map(r => [r.codigo, path.resolve(r.ubicacion)]));
+    const raices = new Map(reps.map(r => [r.sec, path.resolve(r.ubicacion)]))   // 5B.7: por repositorio físico (secuencia);
     // solo se revisan las carpetas de los repositorios (nunca el resto de un disco compartido)
-    const carpetas = new Set(reps.map(r => path.join(raices.get(r.codigo), r.carpeta)));
-    const quitados = (await c.query('SELECT "ArcId" AS id, "ArcRut" AS ruta, "ArcRepCod" AS repositorio FROM "Archivo" WHERE "ArcEliEn" IS NOT NULL AND "ArcBorEn" IS NULL ORDER BY "ArcEliEn"')).rows;
+    const carpetas = new Set(reps.map(r => path.join(raices.get(r.sec), r.carpeta)));
+    const quitados = (await c.query('SELECT "ArcId" AS id, "ArcRut" AS ruta, "ArcRepSec" AS repositorio FROM "Archivo" WHERE "ArcEliEn" IS NOT NULL AND "ArcBorEn" IS NULL ORDER BY "ArcEliEn"')).rows;
     let borrados = 0;
     for (const a of quitados) {
       if (!raices.has(a.repositorio)) continue;
@@ -29,7 +29,7 @@ cfg.exigir(['PG_ADMIN_PASSWORD', 'NEGOCIO_DB']);
     if (borrados) await c.query(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudDet") VALUES (NULL, 'archivos_purgados', 'sistema', $1)`, [JSON.stringify({ archivos: borrados })]);
     console.log(`Archivos quitados borrados del disco: ${borrados}`);
 
-    const conRegistro = new Set((await c.query('SELECT "ArcRut" AS ruta, "ArcRepCod" AS repositorio FROM "Archivo" WHERE "ArcBorEn" IS NULL')).rows.filter(r => raices.has(r.repositorio)).map(r => path.join(raices.get(r.repositorio), r.ruta)));
+    const conRegistro = new Set((await c.query('SELECT "ArcRut" AS ruta, "ArcRepSec" AS repositorio FROM "Archivo" WHERE "ArcBorEn" IS NULL')).rows.filter(r => raices.has(r.repositorio)).map(r => path.join(raices.get(r.repositorio), r.ruta)));
     const huerfanos = [];
     const recorrer = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, e.name);

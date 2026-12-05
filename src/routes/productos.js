@@ -6,14 +6,16 @@ const { requireAuth, requirePermiso } = require('../../compartido/auth');
 const { precioSugerido, gananciaDesdePrecio } = require('../../compartido/precios');
 const almacen = require('../almacen');
 const repos = require('../repositorios');
+const logos = require('../logos');
 
 // Fotos: el navegador manda la grande y la miniatura ya reducidas, en WebP, en un solo envío
 // (primero la miniatura; la cabecera X-Mini-Bytes dice dónde termina). El servidor valida, limpia y guarda.
-// El peso máximo de la foto grande y los tipos los define el repositorio FOTO_PRODUCTO; la miniatura, fija en 80 KB
+// El peso máximo de la foto grande y los tipos los define el repositorio FOTPRO; la miniatura, fija en 80 KB
 const FOTOS = { max: 6, maxMini: 80 * 1024, ladoGrande: 1200, ladoMini: 400 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fallo = (status, message) => Object.assign(new Error(message), { servicio: true, status });
-// La imagen genérica de cada categoría vive en categoria.imagen_url: el catálogo la usa mientras el producto no tenga foto propia.
+// La imagen de respaldo de un producto (sin foto propia) es la de su categoría, por su dirección pública fija (5B.2):
+// al cambiar la imagen de la categoría, cambia en todos sus productos.
 
 // Valores de las características de la categoría (Fase 4C). Recibe { idCaracteristica: valor }; '' o null = quitar el valor.
 // Devuelve { error } o { valores: Map(id -> texto | null) }.
@@ -49,7 +51,7 @@ async function validar(negocio, b, actual) {
   if (nombre.length < 2 || nombre.length > 120) return { error: 'El nombre debe tener entre 2 y 120 caracteres' };
   const descripcion = b.descripcion == null ? '' : b.descripcion;
   if (typeof descripcion !== 'string' || descripcion.length > 500) return { error: 'La descripción admite hasta 500 caracteres' };
-  const categoria = entero(b.categoria_id, 1, 2147483647) && await negocio.get('SELECT "CatNom", "CatImaUrl", "CatAct" FROM "Categoria" WHERE "CatId" = $1', [b.categoria_id]);
+  const categoria = entero(b.categoria_id, 1, 2147483647) && await negocio.get('SELECT "CatNom", "CatAct" FROM "Categoria" WHERE "CatId" = $1', [b.categoria_id]);
   if (!categoria) return { error: 'Elige una categoría válida' };
   if (!categoria.activo && !(actual && actual.categoria_id === b.categoria_id)) return { error: 'Esa categoría está inactiva' };
   if (!entero(b.proveedor_id, 1, 2147483647)) return { error: 'Elige un proveedor válido' };
@@ -82,7 +84,7 @@ async function validar(negocio, b, actual) {
     precio_base: b.precio_base, costo_transporte: transporte, pct_ganancia, pct_iva: b.pct_iva, precio_venta, stock: b.stock, stock_minimo: b.stock_minimo };
   const car = await validarCaracteristicas(negocio, b.categoria_id, b.caracteristicas);
   if (car.error) return { error: car.error };
-  return { datos, imagen: categoria.imagen_url, valores: car.valores };
+  return { datos, imagen: logos.urlCategoria(b.categoria_id), valores: car.valores };
 }
 
 module.exports = ({ negocio }) => {
@@ -218,7 +220,7 @@ module.exports = ({ negocio }) => {
     if (!Buffer.isBuffer(buf) || !buf.length) return res.status(415).json({ error: 'Envía la foto en formato WebP' });
     const nMini = Number(req.get('x-mini-bytes'));
     if (!Number.isInteger(nMini) || nMini <= 0 || nMini >= buf.length) return res.status(400).json({ error: 'Falta la miniatura de la foto' });
-    const repo = await repos.obtener(negocio, 'FOTO_PRODUCTO');
+    const repo = await repos.obtener(negocio, 'FOTPRO');
     const mal = repos.comprobar(repo, buf.length - nMini, 'image/webp');
     if (mal) return res.status(mal.status).json({ error: mal.error });
     if (nMini > FOTOS.maxMini) return res.status(413).json({ error: 'La miniatura es demasiado pesada' });
@@ -249,8 +251,8 @@ module.exports = ({ negocio }) => {
         if (n >= FOTOS.max) throw fallo(409, `Cada producto admite hasta ${FOTOS.max} fotos; quita una antes de subir otra`);
         const principal = n === 0 || reemplazar;
         if (principal) await t.run('UPDATE "ProductoFoto" SET "ProFotPri" = false WHERE "ProFotProId" = $1 AND "ProFotPri"', [id]);
-        const archivo = (ruta, img) => t.get(`INSERT INTO "Archivo"("ArcRepCod", "ArcTip", "ArcRut", "ArcNomOri", "ArcMim", "ArcByt", "ArcSha", "ArcSubPor", "ArcEnt", "ArcEntId")
-          VALUES ('FOTO_PRODUCTO', 'foto_producto', $1, 'foto', 'image/webp', $2, $3, $4, 'producto', $5) RETURNING "ArcId"`, [ruta, img.buf.length, almacen.sha256(img.buf), req.user.id, String(id)]);
+        const archivo = (ruta, img) => t.get(`INSERT INTO "Archivo"("ArcRepCod", "ArcRepSec", "ArcTip", "ArcRut", "ArcNomOri", "ArcMim", "ArcByt", "ArcSha", "ArcSubPor", "ArcEnt", "ArcEntId")
+          VALUES ('FOTPRO', ${Number(repo.secuencia)}, 'foto_producto', $1, 'foto', 'image/webp', $2, $3, $4, 'producto', $5) RETURNING "ArcId"`, [ruta, img.buf.length, almacen.sha256(img.buf), req.user.id, String(id)]);
         const g = await archivo(rutas.grande, grande), m = await archivo(rutas.mini, mini);
         const f = await t.get(`INSERT INTO "ProductoFoto"("ProFotProId", "ProFotGraId", "ProFotMinId", "ProFotAnc", "ProFotAlt", "ProFotPri", "ProFotCrePor")
           VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "ProFotId"`, [id, g.id, m.id, grande.ancho, grande.alto, principal, req.user.id]);

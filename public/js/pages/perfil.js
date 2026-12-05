@@ -1,39 +1,33 @@
 import { api } from '../api.js';
 import { esc, avatar, toast, fmtTel, botonIcono, marcarPaginaConCambios, marcarPaginaGuardada, ojosClave, guardarSoloConCambios } from '../ui.js';
 import { seccionDocumentos } from '../documentos.js';
-export const title = 'Mi perfil';
+import { reducirImagen } from '../imagen.js';
+// 5B.1: la cuenta de un proveedor es la de su EMPRESA; su «perfil» es el de la persona que hoy la atiende
+export const title = u => (u?.rol !== 'proveedor' ? 'Mi perfil' : u?.empresa?.tipo === 'titular' ? 'Titular' : 'Persona de contacto');
 const ROL = { administrador: 'Administrador', gerente: 'Gerente', empleado: 'Empleado', proveedor: 'Proveedor' };
 
 // La foto se reduce en el navegador (cuadrada de 256 px): se sube liviana y el servidor solo valida y guarda
-async function reducir(file) {
-  if (file.size > 15 * 1024 * 1024) throw new Error('La imagen es demasiado grande (máximo 15 MB)');
-  let bmp;
-  try { bmp = await createImageBitmap(file); } catch { throw new Error('No se pudo leer esa imagen. Prueba con JPG, PNG o WebP'); }
-  const lado = Math.min(bmp.width, bmp.height), c = document.createElement('canvas');
-  c.width = c.height = 256;
-  c.getContext('2d').drawImage(bmp, (bmp.width - lado) / 2, (bmp.height - lado) / 2, lado, lado, 0, 0, 256, 256);
-  for (const tipo of ['image/webp', 'image/jpeg']) {
-    const blob = await new Promise(r => c.toBlob(r, tipo, 0.85));
-    if (blob && blob.type === tipo) return blob;
-  }
-  throw new Error('No se pudo preparar la imagen');
-}
+const reducir = file => reducirImagen(file, { lado: 256, cuadrada: true });
 
 export async function render(root, { user, alive }) {
   let yo = await api('/me');
-  const puedeSubir = yo.rol !== 'proveedor';   // subir archivos es solo para el personal del vivero
+  const proveedor = yo.rol === 'proveedor', puedeSubir = !proveedor;   // subir archivos es solo para el personal interno
+  const titular = yo.empresa?.tipo === 'titular';   // 5B.4: el titular ve sus propios datos (no los de la persona de contacto)
   if (!alive()) return;
 
   const pintar = () => {
-    root.innerHTML = `<div class="page-head"><div><h1>Mi perfil</h1><p>Tus datos personales y tu seguridad.</p></div></div>
+    const empresa = yo.empresa?.nombre;
+    root.innerHTML = `<div class="page-head"><div><h1>${titular ? 'Titular' : proveedor ? 'Persona de contacto' : 'Mi perfil'}</h1>
+      <p>${titular ? `Tus datos como titular de ${esc(empresa)} y tu seguridad. La persona de contacto se cambia en Mi empresa.` : proveedor ? (empresa ? `Quién atiende por parte de ${esc(empresa)} y tu seguridad.` : 'Quién atiende por parte de tu empresa y tu seguridad.') : 'Tus datos personales y tu seguridad.'}</p></div></div>
     <div class="grid two">
       <section class="card card-pad">
-        <h2 style="margin-bottom:1rem">Datos personales</h2>
-        <div class="dlg-prod perfil-foto"><div class="foto-editable">${avatar(yo.nombreCorto, yo.fotoUrl, 'xl')}
+        <h2 style="margin-bottom:1rem">${titular ? 'Datos del titular' : proveedor ? 'Persona de contacto' : 'Datos personales'}</h2>
+        <div class="dlg-prod perfil-foto"><div class="foto-editable">${avatar(proveedor ? (empresa || yo.nombreCorto) : yo.nombreCorto, yo.fotoUrl, proveedor ? 'xl logo' : 'xl')}
             ${!puedeSubir ? '' : botonIcono('camera', yo.fotoUrl ? 'Cambiar foto' : 'Agregar foto', 'id="foto-elegir"', yo.fotoUrl ? 'Cambiar mi foto' : 'Agregar mi foto')}
             ${puedeSubir && yo.fotoUrl ? botonIcono('trash', 'Quitar foto', 'id="foto-quitar" data-foto="quitar"', 'Quitar mi foto') : ''}
             <input type="file" id="foto-input" accept="image/jpeg,image/png,image/webp" hidden></div>
-          <div><strong>${esc(yo.nombreCorto)}</strong><p class="muted">${puedeSubir ? 'JPG, PNG o WebP. Se recorta en cuadrado.' : 'La foto la gestiona el vivero.'}</p>
+          <div><strong>${esc(yo.nombreCorto)}</strong><p class="muted">${puedeSubir ? 'JPG, PNG o WebP. Se recorta en cuadrado.'
+            : `${empresa ? `${titular ? 'Titular' : 'Contacto'} de ${esc(empresa)}${/[.!?]$/.test(empresa) ? '' : '.'} ` : ''}La imagen de tu empresa se cambia en <a href="#/mi-empresa">Mi empresa</a>.`}</p>
             <p class="foto-nota" id="foto-nota" hidden><span></span> <button type="button" class="btn sm" id="foto-deshacer">Deshacer</button></p></div></div>
         <form id="f-datos" class="form-grid" novalidate>
           <div class="form-error" id="e-datos" role="alert" hidden></div>
@@ -123,7 +117,8 @@ export async function render(root, { user, alive }) {
       if (nueva !== root.querySelector('#k-rep').value) { err.textContent = 'Las contraseñas nuevas no coinciden'; err.hidden = false; return; }
       const btn = e.submitter || e.target.querySelector('[type="submit"]');
       btn.disabled = true; btn.textContent = 'Cambiando…';
-      try { const r = await api('/auth/cambiar-clave', { method: 'POST', body: { actual: root.querySelector('#k-act').value, nueva } }); toast(r.correo === 'enviado' ? 'Contraseña actualizada. Te enviamos un aviso a tu correo.' : 'Contraseña actualizada'); e.target.reset(); }
+      try { const r = await api('/auth/cambiar-clave', { method: 'POST', body: { actual: root.querySelector('#k-act').value, nueva } }); toast(r.correo === 'enviado' ? 'Contraseña actualizada. Te enviamos un aviso a tu correo.' : 'Contraseña actualizada'); e.target.reset();
+        window.dispatchEvent(new Event('notificaciones:cambio')); }
       catch (ex) { err.textContent = ex.message; err.hidden = false; }
       finally { btn.textContent = 'Cambiar contraseña'; clave.revisar(); }
     });

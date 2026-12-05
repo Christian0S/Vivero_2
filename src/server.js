@@ -47,6 +47,8 @@ const { verificarOrigen } = require('../compartido/auth');
   app.use('/api/catalogo', require('./routes/catalogo')(db));   // público
   app.use('/api/proveedores', require('./routes/proveedores')(db));
   app.use('/api/mi-proveedor', require('./routes/mi-proveedor')(db));
+  app.use('/api/interno', require('./routes/interno')(db));   // 5B.4: confirmaciones que pide el servicio de identidad
+  app.use('/api/telefonos', require('./routes/telefonos')(db));
   app.use('/api/productos', require('./routes/productos')(db));
   app.use('/api/categorias', require('./routes/categorias')(db));
   app.use('/api/dashboard', require('./routes/dashboard')(db));
@@ -56,6 +58,8 @@ const { verificarOrigen } = require('../compartido/auth');
   // En desarrollo (y para el logo siempre) el navegador revalida con ETag: si cambias una imagen, se ve al recargar.
   // En producción las demás imágenes se guardan 7 días.
   const DEV = process.env.NODE_ENV !== 'production';
+  // 5B.6: en pruebas las imágenes subidas viven en una carpeta temporal (ver src/logos.js)
+  if (process.env.IMAGENES_SUBIDAS_DIR) app.use('/img', express.static(process.env.IMAGENES_SUBIDAS_DIR, { setHeaders: res => res.set('Cache-Control', 'no-cache') }));
   app.use('/img', express.static(path.join(pub, 'img'), {
     setHeaders: (res, file) => res.set('Cache-Control', DEV || /logo/i.test(file) ? 'no-cache' : 'public, max-age=604800'),
   }));

@@ -1,9 +1,10 @@
 // Prepara la base REAL para empezar a trabajar, sin datos de ejemplo:
-//   - las 4 categorías del vivero (con su imagen genérica para el catálogo)
+//   - las 4 categorías iniciales (con su imagen genérica para el catálogo)
 //   - UNA cuenta de administrador con clave temporal (se obliga a cambiarla al entrar)
 // Uso:  npm run db:inicio -- tu@correo.com
 //       npm run db:inicio -- tu@correo.com --vaciar   (borra TODO lo que haya en la base: productos, proveedores, usuarios; los archivos de los repositorios se revisan con purgar-archivos)
 // Sin --vaciar, solo funciona si la base todavía no tiene usuarios (para no pisar datos reales por error).
+const fs = require('fs'), path = require('path');
 const readline = require('readline');
 const { Client } = require('pg');
 const cfg = require('../src/config');
@@ -37,12 +38,15 @@ const preguntar = q => new Promise(r => { const i = readline.createInterface({ i
     if (vaciar) {
       await neg.query('UPDATE "Categoria" SET "CatActPor" = NULL');   // las categorías se conservan; los usuarios no
       await idc.query('TRUNCATE "BitacoraSeguridad", "Sesion", "Cuenta" RESTART IDENTITY CASCADE');
-      await neg.query('TRUNCATE "Auditoria", "CalificacionProveedor", "OrdenCompraDetalle", "OrdenCompra", "ProductoCaracteristica", "ProductoFoto", "UsuarioDocumento", "Producto", "ProveedorCategoria", "Proveedor", "Archivo", "Perfil" RESTART IDENTITY');
+      await neg.query('TRUNCATE "Auditoria", "NotificacionQuitada", "CalificacionProveedor", "OrdenCompraDetalle", "OrdenCompra", "ProductoCaracteristica", "ProductoFoto", "UsuarioDocumento", "Producto", "ProveedorCategoria", "Proveedor", "Archivo", "Perfil" RESTART IDENTITY');
+      await neg.query(`UPDATE "Parametro" SET "ParVal" = '' WHERE "ParTip" = 'imagen'`);   // 5B.6: imágenes subidas de la empresa y de categorías
+      await neg.query('UPDATE "Categoria" SET "CatImaArc" = NULL');
+      for (const t of ['identidad', 'categorias', 'proveedores']) fs.rmSync(path.join(__dirname, '..', 'public', 'img', t, 'subidas'), { recursive: true, force: true });
     }
     const clave = claveTemporal();
     const { rows: [c] } = await idc.query(`INSERT INTO "Cuenta"("CueEma", "CuePas", "CueRolNom", "CueDebCamCla") VALUES ($1, $2, 'administrador', true) RETURNING "CueId" AS id`,
       [email, await hashClave(clave)]);
-    await neg.query(`INSERT INTO "Perfil"("PerCueId", "PerNom", "PerApe") VALUES ($1, 'Administrador', 'Vivero')`, [c.id]);
+    await neg.query(`INSERT INTO "Perfil"("PerCueId", "PerNom", "PerApe") VALUES ($1, 'Administrador', 'Principal')`, [c.id]);
     // Las categorías no se escriben aquí: las crea la migración inicial (con imagen y características) y se administran en Categorías
     const { n: nCategorias } = (await neg.query('SELECT count(*)::int AS n FROM "Categoria" WHERE "CatAct"')).rows[0];
     await neg.query(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudDet") VALUES ($1, 'sistema_iniciado', 'sistema', $2)`,

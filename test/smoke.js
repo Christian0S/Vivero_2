@@ -15,7 +15,8 @@ if (![cfg.identidad.database, cfg.negocio.database].every(d => d?.endsWith('_tes
   console.error('Las pruebas solo corren en las bases de prueba (_test). Usa: npm test');
   process.exit(1);
 }
-const ALMACEN = process.env.ARCHIVOS_PRUEBAS_DIR;   // ubicación de los repositorios de prueba (la define npm test y la asigna el seed)
+const ALMACEN = process.env.ARCHIVOS_PRUEBAS_DIR;
+const IMGP = process.env.IMAGENES_SUBIDAS_DIR;   // 5B.6: imágenes de la empresa, categorías y proveedores en pruebas (fuera del proyecto)   // ubicación de los repositorios de prueba (la define npm test y la asigna el seed)
 const ID_PORT = 3098, NG_PORT = 3099, NG = `http://localhost:${NG_PORT}`, CLAVE = 'Vivero2026!';
 const envId = envPara('identidad', { PORT: ID_PORT, APP_PORT: NG_PORT });
 const envNg = envPara('negocio', { PORT: NG_PORT, IDENTIDAD_URL: `http://127.0.0.1:${ID_PORT}` });
@@ -164,6 +165,32 @@ async function comoApp(c, db, sql) {
     check('cambiar clave: la respuesta informa el aviso por correo (sin configurar en pruebas)', cc.json?.correo === 'no_configurado');
     check('cambiar clave válida -> 200 y ya no debe cambiarla', cc.status === 200 && (await pedir(U.jar, '/api/me')).json?.debeCambiarClave === false);
     check('la clave temporal ya no sirve; la nueva sí', (await entrar(emailPrueba, nuevo.json.claveTemporal)).status === 401 && (await entrar(emailPrueba, nueva)).status === 200);
+    // 5B.5: aviso de seguridad en la campana
+    const avisoClave = (await pedir(U.jar, '/api/notificaciones')).json?.items?.find(i => i.tipo === 'clave_cambiada');
+    check('5B.5: tras cambiar la contraseña, la campana trae «Tu contraseña se cambió» (primero, descartable, con fecha y equipo)',
+      !!avisoClave && avisoClave.descartable === true && avisoClave.titulo === 'Tu contraseña se cambió' && avisoClave.enlace === '#/perfil'
+      && /^El \d+ de \S+.* desde .+\. Si no fuiste tú, avísale de inmediato al administrador\.$/.test(avisoClave.detalle) && /^clave_cambiada:\d{4}-/.test(avisoClave.id), avisoClave?.detalle);
+    check('...otra cuenta no recibe ese aviso', !(await pedir(G2.jar, '/api/notificaciones')).json.items.some(i => i.tipo === 'clave_cambiada'));
+    // 5B.8: quitarlo se guarda en la base (vale en cualquier equipo); el cambio de contraseña sigue en la bitácora
+    check('5B.8: solo se pueden quitar los avisos descartables (otro -> 400)', (await pedir(U.jar, '/api/notificaciones/quitar', { method: 'POST', body: { id: 'stock_bajo' } })).status === 400
+      && (await pedir(U.jar, '/api/notificaciones/quitar', { method: 'POST', body: { id: "clave_cambiada:x'; DROP TABLE x" } })).status === 400);
+    const quita = await pedir(U.jar, '/api/notificaciones/quitar', { method: 'POST', body: { id: avisoClave?.id } });
+    check('5B.8: la persona quita el aviso y ya no le sale (aunque entre desde otro equipo)', quita.status === 200
+      && !(await pedir(U.jar, '/api/notificaciones')).json.items.some(i => i.tipo === 'clave_cambiada'));
+    check('5B.8: quitarlo dos veces no falla', (await pedir(U.jar, '/api/notificaciones/quitar', { method: 'POST', body: { id: avisoClave?.id } })).status === 200);
+    check('5B.8: queda la traza de quién lo quitó y el cambio sigue en la bitácora de seguridad',
+      (await ngDb.query('SELECT 1 FROM "NotificacionQuitada" WHERE "NotQuiAvi" = $1 AND "NotQuiEn" IS NOT NULL', [avisoClave?.id])).rowCount === 1
+      && (await idDb.query(`SELECT 1 FROM "BitacoraSeguridad" WHERE "BitSegTip" = 'clave_cambiada' AND "BitSegCueId" = $1`, [nuevo.json.id])).rowCount >= 1);
+    check('5B.8: la traza no se puede borrar ni cambiar desde la app', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "NotificacionQuitada"')).ok
+      && !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE "NotificacionQuitada" SET "NotQuiAvi" = 'x'`)).ok);
+    {
+      const { equipo } = require('../identidad/lib/equipo');
+      check('...el equipo se nombra en palabras sencillas', equipo('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36') === 'Chrome en Windows'
+        && equipo('Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/131.0 Safari/537.36 Edg/131.0') === 'Edge en Windows'
+        && equipo('Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36') === 'Chrome en Android'
+        && equipo('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1') === 'Safari en iPhone o iPad'
+        && equipo('') === 'un equipo desconocido');
+    }
 
     check('el administrador no puede cambiar su propio rol (anti-bloqueo)', (await pedir(A.jar, `/api/admin/usuarios/${miId}`, { method: 'PATCH', body: { rol: 'gerente' } })).status === 400);
     check('el administrador no puede desactivarse a sí mismo', (await pedir(A.jar, `/api/admin/usuarios/${miId}`, { method: 'PATCH', body: { activo: false } })).status === 400);
@@ -179,6 +206,11 @@ async function comoApp(c, db, sql) {
     check('...y las sesiones anteriores quedaron cerradas', (await pedir(U3.jar, '/api/auth/refresh', { method: 'POST' })).status === 401);
     await pedir(A.jar, `/api/admin/usuarios/${nuevo.json.id}`, { method: 'PATCH', body: { activo: false } });
     check('usuario desactivado no puede entrar', (await entrar(emailPrueba, reset.json.claveTemporal)).status === 401);
+    const desact = (await pedir(A.jar, '/api/admin/usuarios')).json.find(u => u.id === nuevo.json.id);
+    check('5B.7: desactivar no borra la cuenta: sigue en la lista, marcada como inactiva y con sus datos', desact?.activo === false && desact.email === emailPrueba && desact.nombreCorto === 'Prueba De la Cruz');
+    check('5B.7: al activarla de nuevo entra con su clave', (await pedir(A.jar, `/api/admin/usuarios/${nuevo.json.id}`, { method: 'PATCH', body: { activo: true } })).status === 200
+      && (await entrar(emailPrueba, reset.json.claveTemporal)).status === 200);
+    await pedir(A.jar, `/api/admin/usuarios/${nuevo.json.id}`, { method: 'PATCH', body: { activo: false } });
 
     console.log('\n── Matriz de permisos ──');
     const mat = await pedir(A.jar, '/api/admin/permisos');
@@ -227,7 +259,7 @@ async function comoApp(c, db, sql) {
     const nuevoP = await P_(G2.jar, 'POST', '', prodBase);
     check('crear sin precio -> 201 con el SUGERIDO del servidor (10.000 × 1,30 × 1,19 = 15.470 -> al mil: 15.000)', nuevoP.status === 201 && nuevoP.json.precio_venta === 15000 && nuevoP.json.pct_ganancia === 30, nuevoP.json?.precio_venta);
     const pid = nuevoP.json?.id;
-    check('un producto nuevo recibe la imagen genérica de su categoría (para el catálogo, mientras no tenga foto)', /^\/img\/cat-[a-z]+\.webp$/.test(nuevoP.json?.imagen_url || ''), nuevoP.json?.imagen_url);
+    check('un producto nuevo recibe la imagen de su categoría (por su dirección fija; para el catálogo, mientras no tenga foto)', nuevoP.json?.imagen_url === `/api/catalogo/categorias/${prodBase.categoria_id}/imagen`, nuevoP.json?.imagen_url);
     check('el producto nuevo aparece en el inventario y en el catálogo público como "pocas unidades"', (await P_(G2.jar, 'GET', '')).json.some(p => p.id === pid) && (await pedir(null, '/api/catalogo')).json.some(p => p.nombre === 'Prueba Helecho' && p.disponibilidad === 'pocas'));
     check('la alerta de stock bajo lo cuenta (+1)', (await pedir(G2.jar, '/api/dashboard')).json.kpis.bajoStock === bajosAntes + 1);
     check('queda registrado quién lo creó y la auditoría', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'producto_creado' AND "AudEntId" = $1`, [pid])).rowCount === 1);
@@ -361,15 +393,25 @@ async function comoApp(c, db, sql) {
       check('una segunda prueba enseguida -> 429 (evita envíos repetidos)', (await pedir(A.jar, '/api/admin/correo/prueba', { method: 'POST', body: {} })).status === 429);
       check('la prueba queda en la bitácora de seguridad', (await idDb.query(`SELECT 1 FROM "BitacoraSeguridad" WHERE "BitSegTip" = 'correo_prueba' AND "BitSegDet" = 'no_configurado'`)).rowCount >= 1);
       {   // 5A.6: diseño de los correos (HTML con logo + texto plano), sin enviar nada
-        const modCorreo = require('../compartido/correo'), original = modCorreo.enviarCorreo, enviados = [];
+        const modCorreo = require('../compartido/correo'), original = modCorreo.enviarCorreo, origConf = modCorreo.configurado, enviados = [];
         modCorreo.enviarCorreo = async m => { enviados.push(m); return { estado: 'enviado' }; };
-        delete require.cache[require.resolve('../identidad/lib/avisos')];
+        modCorreo.configurado = () => true;
+        const appPort = process.env.APP_PORT; process.env.APP_PORT = String(NG_PORT);   // el nombre y el logo los pide al negocio de las pruebas
+        for (const m of ['avisos', 'marca']) delete require.cache[require.resolve(`../identidad/lib/${m}`)];
         const av = require('../identidad/lib/avisos');
         try {
           await av.claveTemporal('a<b>@x.co', 'Clave"<i>', true); await av.claveCambiada('persona@x.co'); await av.prueba('persona@x.co');
-        } finally { modCorreo.enviarCorreo = original; delete require.cache[require.resolve('../identidad/lib/avisos')]; }
+        } finally {
+          modCorreo.enviarCorreo = original; modCorreo.configurado = origConf;
+          if (appPort === undefined) delete process.env.APP_PORT; else process.env.APP_PORT = appPort;
+          for (const m of ['avisos', 'marca']) delete require.cache[require.resolve(`../identidad/lib/${m}`)];
+        }
         check('los 3 avisos salen en HTML y en texto plano, con el logo dentro del correo', enviados.length === 3
-          && enviados.every(m => m.html.includes('cid:logo@vivero') && m.enLinea?.[0]?.contenido?.length > 1000 && m.texto.length > 100));
+          && enviados.every(m => m.html.includes('cid:logo@empresa') && m.enLinea?.[0]?.contenido?.length > 1000 && m.texto.length > 100));
+        // 5B.1: el nombre de la empresa sale de Parámetros (no de una variable ni del código)
+        const nombreEmp = (await ngDb.query(`SELECT "ParVal" AS v FROM "Parametro" WHERE "ParCla" = 'empresa.nombre'`)).rows[0].v;
+        check('el asunto, el encabezado y el pie llevan el nombre de la empresa de Parámetros', !!nombreEmp
+          && enviados.every(m => m.asunto.startsWith(`${nombreEmp}:`) && m.texto.includes(`© ${new Date().getFullYear()} ${nombreEmp}`)), enviados[0]?.asunto);
         check('todos dicen que es automático y que no se responda (en HTML y en texto)', enviados.every(m => /no lo respondas/.test(m.html) && /no lo respondas/.test(m.texto)));
         check('los avisos no nombran un tipo de negocio fijo («del vivero»): solo «el administrador»',
           enviados.every(m => !/del vivero|el vivero/i.test(m.texto + m.html)) && !/el vivero/i.test(fs.readFileSync(path.join(RAIZ, 'public/js/pages/usuarios.js'), 'utf8')));
@@ -378,7 +420,7 @@ async function comoApp(c, db, sql) {
         check('los datos variables se escapan en el HTML (sin etiquetas inyectadas)', !enviados[0].html.includes('<b>@x.co') && !enviados[0].html.includes('<i>') && enviados[0].html.includes('Clave&quot;&lt;i&gt;'));
         const mime = modCorreo.armarMensaje({ remitente: 'V <v@x.co>', deCorreo: 'v@x.co', para: 'a@x.co', asunto: 'Prueba ñ', texto: enviados[1].texto, html: enviados[1].html, enLinea: enviados[1].enLinea });
         check('el mensaje MIME: related > alternative (texto + HTML) + logo, marcado como automático',
-          /multipart\/related[\s\S]*multipart\/alternative[\s\S]*text\/plain[\s\S]*text\/html[\s\S]*image\/png/.test(mime) && /Content-ID: <logo@vivero>/.test(mime)
+          /multipart\/related[\s\S]*multipart\/alternative[\s\S]*text\/plain[\s\S]*text\/html[\s\S]*image\/png/.test(mime) && /Content-ID: <logo@empresa>/.test(mime)
           && /^Auto-Submitted: auto-generated$/m.test(mime) && !/^\./m.test(mime) && mime.split('\r\n').every(l => l.length <= 998));
       }
       const { explicar } = require('../compartido/correo');
@@ -605,40 +647,41 @@ async function comoApp(c, db, sql) {
     console.log('\n── Repositorios de archivos ──');
     const R_ = (jar, metodo, ruta = '', body) => pedir(jar, `/api/repositorios${ruta}`, { method: metodo, body });
     const repLista = await R_(A.jar, 'GET');
-    const repDoc = repLista.json?.repositorios.find(r => r.codigo === 'DOC_USUARIO');
+    const repDoc = repLista.json?.repositorios.find(r => r.codigo === 'DOCUSU');
+    const secDoc = repDoc?.secuencia, secPro = repLista.json?.repositorios.find(r => r.codigo === 'FOTPRO')?.secuencia;
     check('el administrador ve la grilla de repositorios (secuencia, código, carpeta, máximo, tipos)', repLista.status === 200 && repLista.json.repositorios.length === 3 && repDoc.carpeta === 'usuarios' && repDoc.tipos.includes('pdf'));
-    check('el gerente y el empleado NO administran repositorios (403)', (await R_(G2.jar, 'PUT', '/DOC_USUARIO', { nombre: 'X' })).status === 403 && (await R_(E.jar, 'GET')).status === 403);
-    check('tipos «xls» o «doc» se rechazan (pueden traer macros)', /macros/.test((await R_(A.jar, 'PUT', '/DOC_USUARIO', { tipos: 'pdf, xls' })).json?.error || ''));
-    check('un tipo que el sistema no sabe verificar se rechaza', (await R_(A.jar, 'PUT', '/DOC_USUARIO', { tipos: 'pdf, mp3' })).status === 400);
-    check('un tipo que no aplica al repositorio se rechaza (fotos de producto solo WebP)', (await R_(A.jar, 'PUT', '/FOTO_PRODUCTO', { tipos: 'webp, pdf' })).status === 400);
-    const conOffice = await R_(A.jar, 'PUT', '/DOC_USUARIO', { tipos: 'pdf, jpg, png, webp, docx, xlsx' });
+    check('el gerente y el empleado NO administran repositorios (403)', (await R_(G2.jar, 'PUT', `/${secDoc}`, { nombre: 'X' })).status === 403 && (await R_(E.jar, 'GET')).status === 403);
+    check('tipos «xls» o «doc» se rechazan (pueden traer macros)', /macros/.test((await R_(A.jar, 'PUT', `/${secDoc}`, { tipos: 'pdf, xls' })).json?.error || ''));
+    check('un tipo que el sistema no sabe verificar se rechaza', (await R_(A.jar, 'PUT', `/${secDoc}`, { tipos: 'pdf, mp3' })).status === 400);
+    check('un tipo que no aplica al repositorio se rechaza (fotos de producto solo WebP)', (await R_(A.jar, 'PUT', `/${secPro}`, { tipos: 'webp, pdf' })).status === 400);
+    const conOffice = await R_(A.jar, 'PUT', `/${secDoc}`, { tipos: 'pdf, jpg, png, webp, docx, xlsx' });
     check('los tipos se escriben separados por coma (pdf, jpg, docx, xlsx…)', conOffice.status === 200 && conOffice.json.tipos.join() === 'pdf,jpg,png,webp,docx,xlsx', JSON.stringify(conOffice.json?.tipos));
     const MIME_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     const zipCon = txt => Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from(txt.padEnd(200, ' '), 'latin1')]);
     check('se sube un Word (docx) sin macros', (await subirDoc(E.jar, idE, zipCon('[Content_Types].xml word/document.xml'), MIME_DOCX, 'tipo=certificado_laboral&titulo=Certificado')).status === 201);
     check('un Excel con macros (vbaProject.bin) se rechaza', (await subirDoc(E.jar, idE, zipCon('[Content_Types].xml xl/workbook.xml xl/vbaProject.bin'), MIME_XLSX, 'tipo=otro&titulo=Planilla')).status === 400);
     check('un archivo que dice ser Excel pero no lo es se rechaza', (await subirDoc(E.jar, idE, PDF, MIME_XLSX, 'tipo=otro&titulo=Planilla')).status === 400);
-    check('quitar un tipo del repositorio lo deja de aceptar (415)', (await R_(A.jar, 'PUT', '/DOC_USUARIO', { tipos: 'pdf' })).status === 200
+    check('quitar un tipo del repositorio lo deja de aceptar (415)', (await R_(A.jar, 'PUT', `/${secDoc}`, { tipos: 'pdf' })).status === 200
       && (await subirDoc(E.jar, idE, PNG, 'image/png', 'tipo=otro&titulo=Foto')).status === 415);
-    check('el tamaño máximo del repositorio se aplica (413)', (await R_(A.jar, 'PUT', '/DOC_USUARIO', { max_kb: 10 })).status === 200
+    check('el tamaño máximo del repositorio se aplica (413)', (await R_(A.jar, 'PUT', `/${secDoc}`, { max_kb: 10 })).status === 200
       && (await subirDoc(E.jar, idE, Buffer.concat([PDF, Buffer.alloc(20 * 1024)]), 'application/pdf')).status === 413);
-    await R_(A.jar, 'PUT', '/DOC_USUARIO', { max_kb: 5120, tipos: 'pdf, jpg, png, webp' });
-    check('ubicación relativa o dentro del programa -> 400', (await R_(A.jar, 'PUT', '/DOC_USUARIO', { ubicacion: 'archivos' })).status === 400
-      && (await R_(A.jar, 'PUT', '/DOC_USUARIO', { ubicacion: path.join(RAIZ, 'src') })).status === 400);
-    check('carpeta con caracteres no permitidos -> 400', (await R_(A.jar, 'PUT', '/DOC_USUARIO', { carpeta: '../fuera' })).status === 400);
+    await R_(A.jar, 'PUT', `/${secDoc}`, { max_kb: 5120, tipos: 'pdf, jpg, png, webp' });
+    check('ubicación relativa o dentro del programa -> 400', (await R_(A.jar, 'PUT', `/${secDoc}`, { ubicacion: 'archivos' })).status === 400
+      && (await R_(A.jar, 'PUT', `/${secDoc}`, { ubicacion: path.join(RAIZ, 'src') })).status === 400);
+    check('carpeta con caracteres no permitidos -> 400', (await R_(A.jar, 'PUT', `/${secDoc}`, { carpeta: '../fuera' })).status === 400);
     // Mover el repositorio a otra ubicación y carpeta: los archivos viajan y se siguen descargando
     const docsAntes = (await pedir(A.jar, `/api/documentos/usuario/${idE}`)).json;
     const otraUbic = fs.mkdtempSync(path.join(require('os').tmpdir(), 'srm-repo-'));
     // el separador se escribe al revés a propósito: el servidor lo adapta a su sistema operativo
     const alReves = process.platform === 'win32' ? otraUbic.replace(/\\/g, '/') : otraUbic;
-    const mov = await R_(A.jar, 'PUT', '/DOC_USUARIO', { ubicacion: alReves, carpeta: 'vivero/documentos' });
+    const mov = await R_(A.jar, 'PUT', `/${secDoc}`, { ubicacion: alReves, carpeta: 'vivero/documentos' });
     check('la ubicación se guarda con el separador del servidor', mov.json?.ubicacion === path.resolve(otraUbic), mov.json?.ubicacion);
     const rutaMovida = (await ngDb.query('SELECT "ArcRut" FROM "Archivo" WHERE "ArcId" = $1', [docsAntes[0].archivo_id])).rows[0].ruta;
     check('cambiar ubicación y carpeta mueve los archivos y actualiza sus rutas', mov.status === 200 && mov.json.trasladados === docsAntes.length && rutaMovida.startsWith('vivero/documentos/')
       && fs.existsSync(path.join(otraUbic, rutaMovida)), `${mov.status} ${mov.json?.trasladados} ${rutaMovida}`);
     check('...el documento se sigue descargando desde el nuevo lugar', (await bajar(E.jar, docsAntes[0].url)).status === 200);
     check('...y los nuevos se guardan allí', (await subirDoc(E.jar, idE, PDF, 'application/pdf', 'tipo=otro&titulo=Nuevo')).status === 201
-      && (await ngDb.query(`SELECT "ArcRut" FROM "Archivo" WHERE "ArcRepCod" = 'DOC_USUARIO' ORDER BY "ArcCreEn" DESC LIMIT 1`)).rows[0].ruta.startsWith('vivero/documentos/'));
+      && (await ngDb.query(`SELECT "ArcRut" FROM "Archivo" WHERE "ArcRepCod" = 'DOCUSU' ORDER BY "ArcCreEn" DESC LIMIT 1`)).rows[0].ruta.startsWith('vivero/documentos/'));
     check('el traslado queda en la auditoría', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'repositorio_modificado' AND "AudDet" LIKE '%archivos_trasladados%'`)).rowCount >= 1);
     // Sin un repositorio disponible NO se guarda nada (no hay almacén por defecto ni escape)
     const cuentaArc = async () => (await ngDb.query('SELECT count(*)::int AS n FROM "Archivo"')).rows[0].n;
@@ -646,7 +689,7 @@ async function comoApp(c, db, sql) {
     fs.renameSync(otraUbic, apartada);
     // 1) la carpeta no existe: el sistema la crea con todas sus carpetas internas y guarda
     const creaSola = await subirDoc(E.jar, idE, PDF, 'application/pdf', 'tipo=otro&titulo=Carpeta nueva');
-    const rutaNueva = (await ngDb.query(`SELECT "ArcRut" FROM "Archivo" WHERE "ArcRepCod" = 'DOC_USUARIO' ORDER BY "ArcCreEn" DESC LIMIT 1`)).rows[0].ruta;
+    const rutaNueva = (await ngDb.query(`SELECT "ArcRut" FROM "Archivo" WHERE "ArcRepCod" = 'DOCUSU' ORDER BY "ArcCreEn" DESC LIMIT 1`)).rows[0].ruta;
     check('si la ubicación no existe, el sistema la crea con sus carpetas internas y guarda', creaSola.status === 201 && fs.existsSync(path.join(otraUbic, rutaNueva)), `${creaSola.status} ${creaSola.json?.error}`);
     fs.mkdirSync(path.dirname(path.join(apartada, rutaNueva)), { recursive: true });
     fs.renameSync(path.join(otraUbic, rutaNueva), path.join(apartada, rutaNueva));
@@ -656,32 +699,62 @@ async function comoApp(c, db, sql) {
     const arcAntes2 = await cuentaArc();
     const sinDisco = await subirDoc(E.jar, idE, PDF, 'application/pdf', 'tipo=otro&titulo=Sin disco');
     check('si no se puede guardar en la ubicación, la subida falla (503) y no se guarda nada', sinDisco.status === 503 && /No se pudo guardar/.test(sinDisco.json?.error || '') && await cuentaArc() === arcAntes2, `${sinDisco.status} ${sinDisco.json?.error}`);
-    check('...y la grilla lo marca como «no disponible»', (await R_(A.jar, 'GET')).json.repositorios.find(r => r.codigo === 'DOC_USUARIO').estado === 'no_disponible');
+    check('...y la grilla lo marca como «no disponible»', (await R_(A.jar, 'GET')).json.repositorios.find(r => r.codigo === 'DOCUSU').estado === 'no_disponible');
     fs.rmSync(otraUbic, { force: true });
     fs.renameSync(apartada, otraUbic);
     const RUTA_OTRO_SO = process.platform === 'win32' ? '/srv/vivero/archivos' : 'D:\\ArchivosVivero';
-    const aOtroSo = await R_(A.jar, 'PUT', '/DOC_USUARIO', { ubicacion: RUTA_OTRO_SO });
+    const aOtroSo = await R_(A.jar, 'PUT', `/${secDoc}`, { ubicacion: RUTA_OTRO_SO });
     check('con archivos, no se cambia a una ruta de otro sistema operativo (no se podrían mover) -> 409', aOtroSo.status === 409 && /servidor es/.test(aOtroSo.json?.error || ''), JSON.stringify(aOtroSo.json));
     check('la grilla informa el sistema del servidor y su ejemplo de ruta', ['Windows', 'Linux'].includes((await R_(A.jar, 'GET')).json.servidor?.so));
-    check('la ubicación es obligatoria: vaciarla -> 400', (await R_(A.jar, 'PUT', '/DOC_USUARIO', { ubicacion: '' })).status === 400);
-    check('la raíz de un disco no se acepta como ubicación -> 400', (await R_(A.jar, 'PUT', '/DOC_USUARIO', { ubicacion: path.parse(otraUbic).root })).status === 400);
-    const vuelta = await R_(A.jar, 'PUT', '/DOC_USUARIO', { ubicacion: ALMACEN, carpeta: 'usuarios' });
+    check('la ubicación es obligatoria: vaciarla -> 400', (await R_(A.jar, 'PUT', `/${secDoc}`, { ubicacion: '' })).status === 400);
+    check('la raíz de un disco no se acepta como ubicación -> 400', (await R_(A.jar, 'PUT', `/${secDoc}`, { ubicacion: path.parse(otraUbic).root })).status === 400);
+    const vuelta = await R_(A.jar, 'PUT', `/${secDoc}`, { ubicacion: ALMACEN, carpeta: 'usuarios' });
     check('volver a la ubicación anterior trae los archivos de regreso', vuelta.status === 200 && path.resolve(vuelta.json.ubicacion) === path.resolve(ALMACEN) && vuelta.json.estado === 'ok'
       && vuelta.json.trasladados >= docsAntes.length && (await bajar(E.jar, docsAntes[0].url)).status === 200, JSON.stringify(vuelta.json));
     fs.rmSync(otraUbic, { recursive: true, force: true });
     // Crear repositorios nuevos (otra tarea u otra ubicación) sin tocar los existentes; el código queda fijo
     const ubiNueva = fs.mkdtempSync(path.join(require('os').tmpdir(), 'srm-repo-nuevo-'));
-    const nuevoRep = { codigo: 'prueba_nueva', nombre: 'Repositorio de prueba', ubicacion: ubiNueva, carpeta: 'prueba', max_kb: 100, tipos: 'pdf', descripcion: 'Para una tarea futura' };
+    const nuevoRep = { codigo: 'prueba', nombre: 'Repositorio de prueba', ubicacion: ubiNueva, carpeta: 'prueba', max_kb: 100, tipos: 'pdf', descripcion: 'Para una tarea futura' };
     const creado = await R_(A.jar, 'POST', '', nuevoRep);
-    check('el administrador crea un repositorio nuevo con su código (201, en mayúsculas, ubicación lista)', creado.status === 201 && creado.json.codigo === 'PRUEBA_NUEVA' && creado.json.estado === 'ok'
+    check('el administrador crea un repositorio nuevo con su código (201, en mayúsculas, ubicación lista)', creado.status === 201 && creado.json.codigo === 'PRUEBA' && creado.json.estado === 'ok'
       && (await R_(A.jar, 'GET')).json.repositorios.length === 4, JSON.stringify(creado.json));
-    check('...los repositorios existentes no cambian', (await R_(A.jar, 'GET')).json.repositorios.find(r => r.codigo === 'DOC_USUARIO').carpeta === 'usuarios');
-    check('...queda en la auditoría', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'repositorio_creado' AND "AudDet" LIKE '%PRUEBA_NUEVA%'`)).rowCount === 1);
+    check('...los repositorios existentes no cambian', (await R_(A.jar, 'GET')).json.repositorios.find(r => r.codigo === 'DOCUSU').carpeta === 'usuarios');
+    check('...queda en la auditoría', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'repositorio_creado' AND "AudDet" LIKE '%PRUEBA%'`)).rowCount === 1);
     check('código repetido -> 409', (await R_(A.jar, 'POST', '', nuevoRep)).status === 409);
     check('código inválido o sin ubicación -> 400', (await R_(A.jar, 'POST', '', { ...nuevoRep, codigo: '1 malo' })).status === 400
-      && (await R_(A.jar, 'POST', '', { ...nuevoRep, codigo: 'OTRO_MAS', ubicacion: '' })).status === 400);
-    check('el código no se puede cambiar después de crearlo -> 400', /código no se cambia/.test((await R_(A.jar, 'PUT', '/PRUEBA_NUEVA', { codigo: 'OTRO' })).json?.error || ''));
-    check('el gerente no crea repositorios (403)', (await R_(G2.jar, 'POST', '', { ...nuevoRep, codigo: 'DEL_GERENTE' })).status === 403);
+      && (await R_(A.jar, 'POST', '', { ...nuevoRep, codigo: 'OTROS', ubicacion: '' })).status === 400);
+    check('el código no se puede cambiar después de crearlo -> 400', /código no se cambia/.test((await R_(A.jar, 'PUT', `/${creado.json.secuencia}`, { codigo: 'OTRO' })).json?.error || ''));
+    check('el gerente no crea repositorios (403)', (await R_(G2.jar, 'POST', '', { ...nuevoRep, codigo: 'GEREN' })).status === 403);
+    check('5B.7: código de más de 6 letras o con números -> 400', (await R_(A.jar, 'POST', '', { ...nuevoRep, codigo: 'SIETELE' })).status === 400
+      && (await R_(A.jar, 'POST', '', { ...nuevoRep, codigo: 'ABC1' })).status === 400);
+    {   // el disco de DOCUSU «se llenó»: se elimina y se crea otro con el mismo código en otra ubicación
+      const docs0 = (await pedir(A.jar, `/api/documentos/usuario/${idE}`)).json;
+      check('5B.7: el gerente no elimina repositorios (403)', (await R_(G2.jar, 'DELETE', `/${secDoc}`)).status === 403);
+      const elim = await R_(A.jar, 'DELETE', `/${secDoc}`);
+      check('5B.7: eliminar un repositorio no borra nada: queda «eliminado» con sus archivos', elim.status === 200 && elim.json.eliminado === true && elim.json.archivos >= 1, JSON.stringify(elim.json));
+      check('5B.7: ...sus archivos se siguen consultando', docs0.length > 0 && (await bajar(E.jar, docs0[0].url)).status === 200);
+      check('5B.7: ...y sin repositorio activo no se guardan archivos nuevos de esa clase (503 con el motivo)', await (async () => {
+        const x = await subirDoc(E.jar, idE, PDF, 'application/pdf');
+        return x.status === 503 && /repositorio activo con el código DOCUSU/.test(x.json?.error || ''); })());
+      check('5B.7: eliminarlo otra vez -> 409', (await R_(A.jar, 'DELETE', `/${secDoc}`)).status === 409);
+      const ubiReemplazo = fs.mkdtempSync(path.join(require('os').tmpdir(), 'srm-repo-reemplazo-'));
+      const reemp = await R_(A.jar, 'POST', '', { codigo: 'DOCUSU', nombre: 'Documentos de usuarios (disco 2)', ubicacion: ubiReemplazo, carpeta: 'usuarios', max_kb: 5120, tipos: 'pdf, jpg, png, webp' });
+      check('5B.7: se crea el reemplazo con el mismo código', reemp.status === 201 && reemp.json.codigo === 'DOCUSU' && reemp.json.secuencia !== secDoc, JSON.stringify(reemp.json));
+      check('5B.7: solo un repositorio activo por código (otro DOCUSU -> 409)', (await R_(A.jar, 'POST', '', { codigo: 'DOCUSU', nombre: 'Otro más', ubicacion: ubiReemplazo, carpeta: 'otro', max_kb: 100, tipos: 'pdf' })).status === 409);
+      const nuevoDoc = await subirDoc(E.jar, idE, PDF, 'application/pdf');
+      const dondeQuedo = nuevoDoc.status === 201 && (await ngDb.query('SELECT "ArcRepSec" FROM "Archivo" ORDER BY "ArcCreEn" DESC LIMIT 1')).rows[0].repositorio_sec;
+      check('5B.7: lo nuevo se guarda en el reemplazo; lo viejo se sigue leyendo del eliminado', dondeQuedo === reemp.json.secuencia
+        && (await bajar(E.jar, docs0[0].url)).status === 200, JSON.stringify({ s: nuevoDoc.status, e: nuevoDoc.json?.error, dondeQuedo }));
+      check('5B.7: con un activo del mismo código no se restaura el eliminado (409)', (await R_(A.jar, 'POST', `/${secDoc}/restaurar`)).status === 409);
+      await pedir(E.jar, `/api/documentos/${nuevoDoc.json?.id}`, { method: 'DELETE' });
+      await R_(A.jar, 'DELETE', `/${reemp.json.secuencia}`);
+      const rest = await R_(A.jar, 'POST', `/${secDoc}/restaurar`);
+      check('5B.7: restaurar el eliminado (sin otro activo) lo vuelve a usar', rest.status === 200 && rest.json.eliminado === false);
+      const audRep = (await ngDb.query(`SELECT "AudAcc" FROM "Auditoria" WHERE "AudEnt" = 'repositorio' AND "AudAcc" IN ('repositorio_eliminado', 'repositorio_restaurado')`)).rows.map(x => x.accion);
+      check('5B.7: eliminar y restaurar quedan en la auditoría', audRep.filter(a => a === 'repositorio_eliminado').length >= 2 && audRep.includes('repositorio_restaurado'));
+      check('5B.7: la lista trae primero los activos y marca los eliminados', (await R_(A.jar, 'GET')).json.repositorios.some(x => x.eliminado && x.codigo === 'DOCUSU'));
+      fs.rmSync(ubiReemplazo, { recursive: true, force: true });
+    }
     // Prueba real de disponibilidad de una ubicación (puede estar en otro servidor o volumen)
     const dirProbar = path.join(fs.mkdtempSync(path.join(require('os').tmpdir(), 'srm-probar-')), 'nueva', 'interna');
     const prob = await R_(A.jar, 'POST', '/probar', { ubicacion: dirProbar });
@@ -693,11 +766,11 @@ async function comoApp(c, db, sql) {
     check('probar sin ubicación -> 400; el gerente no prueba ubicaciones (403)', (await R_(A.jar, 'POST', '/probar', {})).status === 400
       && (await R_(G2.jar, 'POST', '/probar', { ubicacion: dirProbar })).status === 403);
     // El sistema del servidor no limita el registro: sin archivos, se guarda una ruta de otro sistema y la grilla lo advierte
-    const otroSo = await R_(A.jar, 'PUT', '/PRUEBA_NUEVA', { ubicacion: RUTA_OTRO_SO });
+    const otroSo = await R_(A.jar, 'PUT', `/${creado.json.secuencia}`, { ubicacion: RUTA_OTRO_SO });
     check('sin archivos, una ruta de otro sistema operativo se guarda (con su propio separador) y queda como «otro sistema»', otroSo.status === 200 && otroSo.json.estado === 'otro_sistema'
       && otroSo.json.ubicacion === (process.platform === 'win32' ? '/srv/vivero/archivos' : 'D:\\ArchivosVivero'), JSON.stringify(otroSo.json));
-    await ngDb.query(`UPDATE "Repositorio" SET "RepUbi" = NULL WHERE "RepCod" = 'PRUEBA_NUEVA'`);
-    check('un repositorio sin ubicación aparece como «sin ubicación»', (await R_(A.jar, 'GET')).json.repositorios.find(r => r.codigo === 'PRUEBA_NUEVA').estado === 'sin_ubicacion');
+    await ngDb.query(`UPDATE "Repositorio" SET "RepUbi" = NULL WHERE "RepCod" = 'PRUEBA'`);
+    check('un repositorio sin ubicación aparece como «sin ubicación»', (await R_(A.jar, 'GET')).json.repositorios.find(r => r.codigo === 'PRUEBA').estado === 'sin_ubicacion');
     const avisoRep = (await pedir(A.jar, '/api/notificaciones')).json.items.find(i => i.tipo === 'repositorios');
     check('...y el administrador recibe el aviso para revisarlo', avisoRep && /Repositorio de prueba/.test(avisoRep.detalle) && avisoRep.enlace === '#/repositorios', JSON.stringify(avisoRep));
     check('el gerente no recibe el aviso de repositorios', !(await pedir(G2.jar, '/api/notificaciones')).json.items.some(i => i.tipo === 'repositorios'));
@@ -710,7 +783,7 @@ async function comoApp(c, db, sql) {
     {   // 5A.5B: la pantalla arma las pestañas con el orden y las ayudas que da la base
       const ords = par.json.map(p => p.orden), grupos = [...new Set(par.json.map(p => p.grupo))];
       check('los parámetros llegan ordenados por su orden', ords.every((o, i) => i === 0 || ords[i - 1] <= o), ords.join(','));
-      check('los grupos quedan en el orden previsto', grupos.join('|') === 'Datos del vivero|Contacto|Catálogo|Redes sociales|Inventario|Pedidos|Alertas', grupos.join('|'));
+      check('los grupos quedan en el orden previsto', grupos.join('|') === 'Datos de la empresa|Imagen de la empresa|Contacto|Catálogo|Inventario|Pedidos|Alertas', grupos.join('|'));
       check('cada parámetro trae su ayuda (o null) y una etiqueta corta', par.json.every(p => 'ayuda' in p && p.descripcion.length <= 45), par.json.filter(p => p.descripcion.length > 45).map(p => p.clave).join(','));
       check('los grupos de un parámetro quedan juntos (sin saltos)', grupos.length === par.json.filter((p, i, a) => i === 0 || a[i - 1].grupo !== p.grupo).length);
     }
@@ -724,14 +797,37 @@ async function comoApp(c, db, sql) {
     check('WhatsApp sin indicativo -> 400', (await put('empresa.whatsapp', '3001234567')).status === 400);
     const wa = await put('empresa.whatsapp', '+57 300 123 4567');
     check('WhatsApp con indicativo se guarda compacto', wa.status === 200 && wa.json.valor === '+573001234567');
-    const ig = await put('redes.instagram', 'instagram.com/viveromagnolias');
-    check('red social sin https se completa y se guarda (instagram.com/… -> https://instagram.com/…)', ig.status === 200 && ig.json.valor === 'https://instagram.com/viveromagnolias', ig.json?.valor);
-    check('una red social solo acepta enlaces de su propia red (otro sitio -> 400)', (await put('redes.instagram', 'https://sitio-malo.example/vivero')).status === 400);
-    check('enlace peligroso en una red social -> 400', (await put('redes.facebook', 'javascript:alert(1)')).status === 400 && (await put('redes.facebook', 'http://facebook.com/vivero')).status === 400);
-    check('Facebook con www y TikTok válidos -> 200', (await put('redes.facebook', 'https://www.facebook.com/vivero')).status === 200 && (await put('redes.tiktok', 'https://www.tiktok.com/@vivero')).status === 200);
+    // 5B.3: redes sociales sin lista fija (tabla propia; se guarda la lista completa)
+    const redesAntes = await pedir(A.jar, '/api/parametros/redes');
+    check('5B.3: las redes de la semilla: Instagram, Facebook y TikTok, visibles y sin enlace propio', redesAntes.status === 200
+      && redesAntes.json.redes.map(x => `${x.red}:${x.visible}:${x.url}`).join(',') === 'instagram:true:null,facebook:true:null,tiktok:true:null'
+      && redesAntes.json.maximo === 3 && redesAntes.json.catalogo.length >= 8, JSON.stringify(redesAntes.json?.redes));
+    check('5B.3: ya no son parámetros (redes.*)', !par.json.some(p => p.clave.startsWith('redes.')));
+    const infoBase = await pedir(null, '/api/catalogo/info');
+    check('5B.3: sin enlace propio, el catálogo lleva a la página principal de cada red', infoBase.json?.redes?.map(x => x.url).join(',') === 'https://www.instagram.com/,https://www.facebook.com/,https://www.tiktok.com/'
+      && infoBase.json.redes[0].nombre === 'Instagram' && !('instagram' in infoBase.json), JSON.stringify(infoBase.json?.redes));
+    const putRedes = (redes, jar = A.jar) => pedir(jar, '/api/parametros/redes', { method: 'PUT', body: { redes } });
+    const cuatro = [{ red: 'youtube', url: 'youtube.com/@vivero', visible: true }, { red: 'instagram', url: '', visible: true },
+      { red: 'x', url: 'https://twitter.com/vivero', visible: true }, { red: 'linkedin', url: null, visible: false }];
+    const rgR = await putRedes(cuatro);
+    check('5B.3: guardar la lista: orden nuevo, red nueva y enlace sin https que se completa', rgR.status === 200
+      && rgR.json.redes.map(x => x.red).join(',') === 'youtube,instagram,x,linkedin' && rgR.json.redes[0].url === 'https://youtube.com/@vivero' && rgR.json.redes[1].url === null, JSON.stringify(rgR.json));
+    const infoR = await pedir(null, '/api/catalogo/info');
+    check('5B.3: el catálogo muestra solo las visibles, en su orden', infoR.json.redes.map(x => x.red).join(',') === 'youtube,instagram,x'
+      && infoR.json.redes[1].url === 'https://www.instagram.com/' && infoR.json.redes[2].url === 'https://twitter.com/vivero', JSON.stringify(infoR.json.redes));
+    check('5B.3: más de 3 visibles en el catálogo -> 400', (await putRedes(cuatro.map(x => ({ ...x, visible: true })))).status === 400);
+    check('5B.3: un enlace solo vale para su propia red (otro sitio -> 400)', (await putRedes([{ red: 'instagram', url: 'https://sitio-malo.example/vivero', visible: true }])).status === 400);
+    check('5B.3: enlaces peligrosos -> 400', (await putRedes([{ red: 'facebook', url: 'javascript:alert(1)', visible: true }])).status === 400
+      && (await putRedes([{ red: 'facebook', url: 'http://facebook.com/vivero', visible: true }])).status === 400
+      && (await putRedes([{ red: 'facebook', url: 'https://usuario:clave@facebook.com/x', visible: true }])).status === 400);
+    check('5B.3: una red que el sistema no conoce o repetida -> 400', (await putRedes([{ red: 'myspace', url: '', visible: true }])).status === 400
+      && (await putRedes([{ red: 'tiktok', visible: true }, { red: 'tiktok', visible: false }])).status === 400 && (await putRedes('nada')).status === 400);
+    check('5B.3: el gerente no cambia las redes (403)', (await putRedes([], G2.jar)).status === 403 && (await pedir(G2.jar, '/api/parametros/redes')).status === 403);
+    const audR = await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'redes_sociales' ORDER BY "AudId" DESC LIMIT 1`);
+    check('5B.3: el cambio de redes queda en la auditoría', /youtube \(en el catálogo\) https:\/\/youtube\.com\/@vivero/.test(audR.rows[0]?.detalle || ''), audR.rows[0]?.detalle);
+    check('5B.3: sin redes, el catálogo no muestra ninguna', (await putRedes([])).status === 200 && (await pedir(null, '/api/catalogo/info')).json.redes.length === 0);
+    await putRedes(redesAntes.json.redes);   // vuelve a las de la semilla
     const info = await pedir(null, '/api/catalogo/info');
-    check('el catálogo público trae las redes sociales (sin el prefijo)', info.json?.instagram === 'https://instagram.com/viveromagnolias' && info.json.tiktok === 'https://www.tiktok.com/@vivero');
-    for (const k of ['redes.instagram', 'redes.facebook', 'redes.tiktok']) await put(k, '');
     check('el catálogo público muestra solo datos marcados como públicos', info.status === 200 && info.json.nombre === 'Vivero Las Magnolias' && info.json.whatsapp === '+573001234567' && !('nit' in info.json) && 'correo' in info.json, JSON.stringify(info.json));
     check('el catálogo público incluye horario y ciudad para la sección de contacto (5A.3)', 'horario' in info.json && 'ciudad' in info.json);
     // 5A.5: ninguna categoría escrita en el código; la presentación del catálogo es un parámetro
@@ -895,6 +991,256 @@ async function comoApp(c, db, sql) {
       check('la base rechaza un teléfono de persona sin formato internacional', !(await comoApp(cfg.negocio, cfg.negocio.database, `INSERT INTO "Perfil"("PerCueId", "PerTel") VALUES (gen_random_uuid(), '3101234567')`)).ok);
     }
 
+    console.log('\n── 5B: teléfonos repetidos y cuenta de la empresa proveedora ──');
+    {
+      const provs = (await pedir(A.jar, '/api/proveedores')).json, miProvId = (await pedir(P.jar, '/api/mi-proveedor')).json?.id;
+      const libres = provs.filter(p => p.telefono && p.whatsapp && !p.numero_repetido && p.id !== miProvId);
+      const [p1, p2] = libres, repetido = provs.find(p => p.numero_repetido);
+      check('la lista marca los proveedores que comparten número con otro (datos viejos)', !!repetido && provs.filter(p => p.numero_repetido).length >= 2);
+      const putP = (id, body, jar = A.jar) => pedir(jar, `/api/proveedores/${id}`, { method: 'PUT', body });
+      const t1 = await putP(p2.id, { telefono: p1.telefono.replace('+57', '') });
+      check('entre proveedores: un teléfono que ya es de otro -> 409 con el nombre del otro', t1.status === 409 && t1.json.error.includes(p1.nombre), JSON.stringify(t1.json));
+      check('...también si el WhatsApp es el teléfono de otro', (await putP(p2.id, { whatsapp: p1.telefono })).status === 409);
+      check('...y al crear un proveedor nuevo', (await pedir(A.jar, '/api/proveedores', { method: 'POST', body: { nombre: `Prueba Repetido ${sufijo}`, categorias: [p1.categorias[0].id], telefono: p1.whatsapp } })).status === 409);
+      check('...pero su propio número sí se guarda (mismo teléfono y WhatsApp)', (await putP(p1.id, { telefono: p1.telefono, whatsapp: p1.telefono })).status === 200 && (await putP(p1.id, { whatsapp: p1.whatsapp })).status === 200);
+      const ciudadAntes = repetido.ciudad ?? '';
+      check('un repetido que ya existía no impide editar otros datos de ese proveedor', (await putP(repetido.id, { ciudad: 'Ciudad Prueba', telefono: repetido.telefono, whatsapp: repetido.whatsapp })).status === 200);
+      await putP(repetido.id, { ciudad: ciudadAntes });
+      const mio = await pedir(P.jar, '/api/mi-proveedor', { method: 'PUT', body: { telefono: p1.telefono } });
+      check('«Mi empresa»: el proveedor tampoco usa el número de otro, y no se le dice de cuál empresa', mio.status === 409 && !mio.json.error.includes(p1.nombre), JSON.stringify(mio.json));
+      // Revisión al salir del campo
+      const dup = q => pedir(A.jar, `/api/telefonos/duplicados?${new URLSearchParams(q)}`);
+      const d1 = await dup({ numero: p1.telefono.replace('+57', ''), para: 'proveedor' });
+      check('al escribir: avisa que el número es de otro proveedor y que no se podrá guardar', d1.status === 200 && d1.json.bloquea && d1.json.proveedores.some(x => x.id === p1.id) && /no se podrá guardar/.test(d1.json.mensaje), JSON.stringify(d1.json));
+      check('...editando ese mismo proveedor, su número no cuenta como repetido', !(await dup({ numero: p1.telefono, para: 'proveedor', proveedor: p1.id })).json.bloquea);
+      const d3 = await dup({ numero: p1.telefono, para: 'usuario' });
+      check('...en un usuario solo avisa (no bloquea)', !d3.json.bloquea && d3.json.mensaje.includes(p1.nombre) && /Revisa/.test(d3.json.mensaje));
+      check('...un número mal escrito o vacío no da aviso', (await dup({ numero: 'abc', para: 'proveedor' })).json.numero === null);
+      const dP = await pedir(P.jar, `/api/telefonos/duplicados?numero=${encodeURIComponent(p1.telefono)}`);
+      check('...el proveedor ve que está repetido, pero no de quién', dP.json.bloquea && !dP.json.proveedores.length && !JSON.stringify(dP.json).includes(p1.nombre));
+      check('...el empleado no puede consultar números (403)', (await pedir(E.jar, `/api/telefonos/duplicados?numero=${encodeURIComponent(p1.telefono)}`)).status === 403);
+
+      // Cuenta de la empresa proveedora
+      const usuarios = async () => (await pedir(A.jar, '/api/admin/usuarios')).json;
+      const cuentaPrv = (await usuarios()).find(u => u.email === 'proveedor@vivero.com');
+      check('la cuenta del proveedor muestra su empresa', cuentaPrv?.empresa?.id === miProvId, JSON.stringify(cuentaPrv?.empresa));
+      const emps = (await pedir(A.jar, '/api/admin/usuarios/empresas')).json;
+      check('la lista de empresas dice cuáles ya tienen cuenta', emps.find(x => x.id === miProvId)?.cuentaId === cuentaPrv.id && emps.some(x => !x.cuentaId));
+      const nuevoU = body => pedir(A.jar, '/api/admin/usuarios', { method: 'POST', body: { nombre: 'Contacto', apellidos: 'Prueba', ...body } });
+      check('una empresa con cuenta no recibe otra (409)', (await nuevoU({ email: `test-emp1-${sufijo}@vivero.test`, rol: 'proveedor', empresa_id: miProvId })).status === 409);
+      check('solo una cuenta con rol Proveedor se vincula a una empresa (400)', (await nuevoU({ email: `test-emp2-${sufijo}@vivero.test`, rol: 'empleado', empresa_id: p2.id })).status === 400);
+      const emailEmp = `test-emp3-${sufijo}@vivero.test`;
+      const cu = await nuevoU({ email: emailEmp, rol: 'proveedor', empresa_id: p2.id, telefono: p2.telefono, cargo: 'Ventas' });
+      check('crear la cuenta de una empresa: queda vinculada (y su contacto puede tener el número de la empresa)', cu.status === 201 && (await usuarios()).find(u => u.id === cu.json.id)?.empresa?.id === p2.id, JSON.stringify(cu.json));
+      const sesionVieja = await entrar(emailEmp, cu.json.claveTemporal);
+      check('el contacto entra y ve «Mi empresa» de su empresa', sesionVieja.status === 200 && (await pedir(sesionVieja.jar, '/api/mi-proveedor')).json?.id === p2.id);
+      // Cambio de persona de contacto
+      check('cambiar contacto: solo en cuentas de empresa (400) y solo el administrador (403)',
+        (await pedir(A.jar, `/api/admin/usuarios/${cuentaPrv.id === cu.json.id ? '' : (await usuarios()).find(u => u.email === 'empleado@vivero.com').id}/cambiar-contacto`, { method: 'POST', body: { nombre: 'A', apellidos: 'B' } })).status === 400
+        && (await pedir(G2.jar, `/api/admin/usuarios/${cu.json.id}/cambiar-contacto`, { method: 'POST', body: { nombre: 'A', apellidos: 'B' } })).status === 403);
+      check('cambiar contacto sin nombre -> 400', (await pedir(A.jar, `/api/admin/usuarios/${cu.json.id}/cambiar-contacto`, { method: 'POST', body: { nombre: '', apellidos: 'B' } })).status === 400);
+      const emailNuevo = `test-emp4-${sufijo}@vivero.test`;
+      const cc = await pedir(A.jar, `/api/admin/usuarios/${cu.json.id}/cambiar-contacto`, { method: 'POST', body: { nombre: 'María', apellidos: 'Nueva', telefono: '310 555 0199', email: emailNuevo } });
+      check('cambiar contacto -> nueva clave temporal para el nuevo correo', cc.status === 200 && cc.json.claveTemporal?.length === 14 && cc.json.email === emailNuevo && cc.json.empresa?.id === p2.id, JSON.stringify({ ...cc.json, claveTemporal: '…' }));
+      check('...quien atendía antes pierde el acceso (sesión cerrada y la clave vieja ya no sirve)',
+        (await pedir(sesionVieja.jar, '/api/auth/refresh', { method: 'POST' })).status === 401 && (await entrar(emailEmp, cu.json.claveTemporal)).status === 401);
+      const tras = (await usuarios()).find(u => u.id === cu.json.id);
+      check('...la cuenta sigue siendo de la empresa, con los datos de la nueva persona',
+        tras.empresa?.id === p2.id && tras.nombre === 'María' && tras.telefono === '+573105550199' && !tras.cargo, JSON.stringify(tras));
+      const hist0 = (await pedir(A.jar, `/api/proveedores/${p2.id}/contactos`)).json;
+      check('5B.4: ...pero los del anterior NO se borran: quedan en el historial, inactivos, con su cargo y su correo',
+        hist0.some(h => h.nombre === 'Contacto' && !h.vigente && h.cargo === 'Ventas' && h.email === emailEmp && !!h.hasta) && hist0.some(h => h.nombre === 'María' && h.vigente && h.email === emailNuevo), JSON.stringify(hist0));
+      check('...la nueva persona entra con su clave y ve la misma empresa', await (async () => { const s = await entrar(emailNuevo, cc.json.claveTemporal); return s.status === 200 && (await pedir(s.jar, '/api/mi-proveedor')).json?.id === p2.id; })());
+      check('...y queda en la auditoría con la persona anterior y la nueva', (await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'contacto_cambiado' ORDER BY "AudId" DESC LIMIT 1`)).rows[0]?.detalle?.includes('"antes":"Contacto Prueba"'));
+      // Desvincular: deja de ser proveedor o se quita la empresa
+      check('al cambiar el rol a uno que no es Proveedor, la cuenta se desvincula de la empresa',
+        (await pedir(A.jar, `/api/admin/usuarios/${cu.json.id}`, { method: 'PATCH', body: { rol: 'empleado' } })).status === 200 && !(await usuarios()).find(u => u.id === cu.json.id).empresa
+        && (await pedir(A.jar, '/api/admin/usuarios/empresas')).json.find(x => x.id === p2.id).cuentaId === null);
+
+      console.log('\n── 5B.4: cuenta titular de la empresa, cambio de contacto e historial ──');
+      const cu2 = await nuevoU({ email: `test-emp5-${sufijo}@vivero.test`, rol: 'proveedor', empresa_id: p2.id, empresa_tipo: 'contacto', nombre: 'Pedro', apellidos: 'Contacto' });
+      const emailTit = `test-tit1-${sufijo}@vivero.test`;
+      const tit = await nuevoU({ email: emailTit, rol: 'proveedor', empresa_id: p2.id, empresa_tipo: 'titular', nombre: 'Tatiana', apellidos: 'Titular' });
+      check('crear la cuenta del titular de una empresa que ya tiene contacto', cu2.status === 201 && tit.status === 201
+        && (await usuarios()).find(u => u.id === tit.json.id)?.empresa?.tipo === 'titular', JSON.stringify(tit.json));
+      check('...la lista de empresas dice cuál ya tiene titular; una segunda cuenta titular -> 409; tipo inválido -> 400',
+        (await pedir(A.jar, '/api/admin/usuarios/empresas')).json.find(x => x.id === p2.id)?.titularId === tit.json.id
+        && (await nuevoU({ email: `test-tit2-${sufijo}@vivero.test`, rol: 'proveedor', empresa_id: p2.id, empresa_tipo: 'titular' })).status === 409
+        && (await nuevoU({ email: `test-tit3-${sufijo}@vivero.test`, rol: 'proveedor', empresa_id: p2.id, empresa_tipo: 'dueño' })).status === 400);
+      const T = await entrar(emailTit, tit.json.claveTemporal), C2 = await entrar(`test-emp5-${sufijo}@vivero.test`, cu2.json.claveTemporal);
+      const miT = (await pedir(T.jar, '/api/mi-proveedor')).json;
+      check('el titular entra y ve «Mi empresa» de su empresa, con la persona de contacto actual', miT?.id === p2.id && miT.tipo_cuenta === 'titular' && miT.contacto?.nombre === 'Pedro', JSON.stringify(miT));
+      check('...su cuenta se reconoce como titular (menú «Titular»)', (await pedir(T.jar, '/api/me')).json?.empresa?.tipo === 'titular');
+      check('la cuenta de contacto ve su empresa pero NO cambia el contacto ni ve el historial (403)', (await pedir(C2.jar, '/api/mi-proveedor')).json?.tipo_cuenta === 'contacto'
+        && (await pedir(C2.jar, '/api/mi-proveedor/contacto', { method: 'POST', body: { nombre: 'X', apellidos: 'Y' } })).status === 403
+        && (await pedir(C2.jar, '/api/mi-proveedor/contactos')).status === 403);
+      const directo = (jar, cuenta) => fetch(`http://127.0.0.1:${ID_PORT}/interno/cuentas/${cuenta}/nuevo-contacto`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jar.c.get('access')}` }, body: JSON.stringify({ empresa: 'X', despues: 'Intruso' }) }).then(r => r.status);
+      check('identidad confirma con el negocio que quien pide es el titular: el contacto (403) y un titular sobre otra empresa (403) no pueden',
+        await directo(C2.jar, cu2.json.id) === 403 && await directo(T.jar, cuentaPrv.id) === 403);
+      check('cambiar contacto sin nombre -> 400', (await pedir(T.jar, '/api/mi-proveedor/contacto', { method: 'POST', body: { nombre: '', apellidos: 'B' } })).status === 400);
+      const emailNuevo2 = `test-emp6-${sufijo}@vivero.test`;
+      const ct = await pedir(T.jar, '/api/mi-proveedor/contacto', { method: 'POST', body: { nombre: 'Laura', apellidos: 'Nueva', telefono: '311 555 0123', email: emailNuevo2 } });
+      check('el titular cambia a la persona de contacto (correo nuevo y clave temporal; sin correo configurado, la ve para entregarla)',
+        ct.status === 200 && ct.json.email === emailNuevo2 && ct.json.por === 'titular' && ct.json.claveTemporal?.length === 14, JSON.stringify({ ...ct.json, claveTemporal: '…' }));
+      check('...quien atendía antes pierde el acceso', (await pedir(C2.jar, '/api/auth/refresh', { method: 'POST' })).status === 401);
+      check('...la persona nueva entra a la misma empresa', await (async () => { const s = await entrar(emailNuevo2, ct.json.claveTemporal); return s.status === 200 && (await pedir(s.jar, '/api/mi-proveedor')).json?.id === p2.id; })());
+      const histT = (await pedir(T.jar, '/api/mi-proveedor/contactos')).json;
+      check('...el historial: Pedro inactivo (con su correo y fecha de salida), Laura y el titular vigentes',
+        histT.some(h => h.nombre === 'Pedro' && !h.vigente && h.email === `test-emp5-${sufijo}@vivero.test` && !!h.hasta)
+        && histT.filter(h => h.vigente && h.tipo === 'contacto').length === 1 && histT.some(h => h.nombre === 'Laura' && h.vigente) && histT.some(h => h.tipo === 'titular' && h.vigente), JSON.stringify(histT));
+      check('...queda en la auditoría (por el titular) y en la bitácora de seguridad',
+        JSON.parse((await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'contacto_cambiado' ORDER BY "AudId" DESC LIMIT 1`)).rows[0].detalle).por === 'titular'
+        && (await idDb.query(`SELECT 1 FROM "BitacoraSeguridad" WHERE "BitSegTip" = 'contacto_cambiado' AND "BitSegEmaInt" = $1`, [emailNuevo2])).rowCount === 1);
+      const avisoG = (await pedir(G2.jar, '/api/notificaciones')).json.items.find(i => i.tipo === 'contacto_cambiado' && i.titulo.includes(p2.nombre) && i.detalle.includes('Laura'));
+      check('campana: el gerente y el administrador ven «Cambió el contacto de…», que se puede quitar', !!avisoG?.descartable && /titular/.test(avisoG.detalle)
+        && (await pedir(A.jar, '/api/notificaciones')).json.items.some(i => i.id === avisoG.id), JSON.stringify(avisoG));
+      check('...el empleado y el titular no lo reciben', !(await pedir(E.jar, '/api/notificaciones')).json.items.some(i => i.tipo === 'contacto_cambiado')
+        && !(await pedir(T.jar, '/api/notificaciones')).json.items.some(i => i.tipo === 'contacto_cambiado'));
+      check('...el gerente lo quita y deja de verlo; el administrador lo sigue viendo', (await pedir(G2.jar, '/api/notificaciones/quitar', { method: 'POST', body: { id: avisoG.id } })).status === 200
+        && !(await pedir(G2.jar, '/api/notificaciones')).json.items.some(i => i.id === avisoG.id) && (await pedir(A.jar, '/api/notificaciones')).json.items.some(i => i.id === avisoG.id));
+      check('el administrador no usa «Cambiar persona de contacto» en la cuenta del titular (400)', (await pedir(A.jar, `/api/admin/usuarios/${tit.json.id}/cambiar-contacto`, { method: 'POST', body: { nombre: 'A', apellidos: 'B' } })).status === 400);
+      check('el historial lo ven quienes consultan proveedores, no un proveedor (403)', (await pedir(E.jar, `/api/proveedores/${p2.id}/contactos`)).json?.length === histT.length
+        && (await pedir(P.jar, `/api/proveedores/${p2.id}/contactos`)).status === 403);
+      check('quitar la empresa al titular: queda inactivo en el historial (no se borra)', (await pedir(A.jar, `/api/admin/usuarios/${tit.json.id}`, { method: 'PATCH', body: { empresa_id: null } })).status === 200
+        && (await pedir(E.jar, `/api/proveedores/${p2.id}/contactos`)).json.some(h => h.tipo === 'titular' && h.nombre === 'Tatiana' && !h.vigente));
+      check('la app no puede borrar el historial de contactos', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "ProveedorContacto" WHERE false')).ok);
+      await pedir(A.jar, `/api/admin/usuarios/${cu2.json.id}`, { method: 'PATCH', body: { empresa_id: null } });   // p2 vuelve a quedar sin cuenta
+
+      // Empresa con titular pero SIN persona de contacto: el titular la agrega (se crea su cuenta)
+      const tit4 = await nuevoU({ email: `test-tit4-${sufijo}@vivero.test`, rol: 'proveedor', empresa_id: p2.id, empresa_tipo: 'titular', nombre: 'Tomás', apellidos: 'Titular' });
+      const T4 = await entrar(`test-tit4-${sufijo}@vivero.test`, tit4.json.claveTemporal);
+      check('titular de una empresa sin contacto: ve su empresa sin persona de contacto', (await pedir(T4.jar, '/api/mi-proveedor')).json?.contacto === null);
+      const crearDirecto = jar => fetch(`http://127.0.0.1:${ID_PORT}/interno/cuentas/contacto-empresa`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jar.c.get('access')}` }, body: JSON.stringify({ email: `test-intruso-${sufijo}@vivero.test`, despues: 'Intruso' }) }).then(r => r.status);
+      check('...sin correo no se agrega (400); identidad no crea la cuenta si quien pide no es titular de una empresa sin contacto (403)',
+        (await pedir(T4.jar, '/api/mi-proveedor/contacto', { method: 'POST', body: { nombre: 'Ana', apellidos: 'Primera' } })).status === 400
+        && await crearDirecto(P.jar) === 403 && await crearDirecto(E.jar) === 403);
+      const emailPrim = `test-emp7-${sufijo}@vivero.test`;
+      const ag = await pedir(T4.jar, '/api/mi-proveedor/contacto', { method: 'POST', body: { nombre: 'Ana', apellidos: 'Primera', telefono: '311 555 0456', email: emailPrim } });
+      check('el titular agrega la persona de contacto: se crea su cuenta (rol Proveedor) con clave temporal', ag.status === 200 && ag.json.nueva === true && ag.json.email === emailPrim
+        && (await usuarios()).find(u => u.email === emailPrim)?.empresa?.tipo === 'contacto' && (await usuarios()).find(u => u.email === emailPrim)?.rol === 'proveedor', JSON.stringify({ ...ag.json, claveTemporal: '…' }));
+      check('...la persona entra a su empresa y el titular la ve como contacto, vigente en el historial', await (async () => {
+        const s = await entrar(emailPrim, ag.json.claveTemporal); const mi = (await pedir(s.jar, '/api/mi-proveedor')).json;
+        return mi?.id === p2.id && mi.tipo_cuenta === 'contacto' && (await pedir(T4.jar, '/api/mi-proveedor')).json.contacto?.nombre === 'Ana'
+          && (await pedir(T4.jar, '/api/mi-proveedor/contactos')).json.some(h => h.nombre === 'Ana' && h.vigente && h.email === emailPrim); })());
+      const avisoN = (await pedir(G2.jar, '/api/notificaciones')).json.items.find(i => i.tipo === 'contacto_cambiado' && i.detalle.includes('Ana'));
+      check('...campana del gerente: «Nueva persona de contacto en…»', avisoN?.titulo === `Nueva persona de contacto en ${p2.nombre}` && /titular/.test(avisoN.detalle), JSON.stringify(avisoN));
+      check('...con un correo que ya existe no se crea otra cuenta (409)', await (async () => {
+        await pedir(A.jar, `/api/admin/usuarios/${(await usuarios()).find(u => u.email === emailPrim).id}`, { method: 'PATCH', body: { empresa_id: null } });
+        const rep = await pedir(T4.jar, '/api/mi-proveedor/contacto', { method: 'POST', body: { nombre: 'B', apellidos: 'C', email: emailPrim } });
+        return rep.status === 409; })());
+      await pedir(A.jar, `/api/admin/usuarios/${tit4.json.id}`, { method: 'PATCH', body: { empresa_id: null } });
+    }
+
+    console.log('\n── 5B.1: nombre y logo de la empresa, logo de cada proveedor y textos neutros ──');
+    {
+      const info0 = (await pedir(null, '/api/catalogo/info')).json;
+      check('el catálogo da el nombre (de Parámetros) y la dirección del logo', !!info0.nombre && /^\/api\/catalogo\/logo\?v=/.test(info0.logo), JSON.stringify({ n: info0.nombre, l: info0.logo }));
+      const base = await pedir(null, '/api/catalogo/logo');
+      check('sin logo propio, el logo de instalación se sirve sin sesión', base.status === 200 && base.res.headers.get('content-type') === 'image/png');
+      check('el gerente NO cambia el logo de la empresa (403); el valor tampoco se escribe a mano (400)',
+        (await pedir(G2.jar, '/api/parametros/logo', { method: 'PUT', raw: PNG, tipo: 'image/png' })).status === 403
+        && (await pedir(A.jar, '/api/parametros/empresa.logo', { method: 'PUT', body: { valor: 'x' } })).status === 400);
+      check('logo que no es imagen -> 400; tipo no permitido -> 415', (await pedir(A.jar, '/api/parametros/logo', { method: 'PUT', raw: Buffer.from('<svg onload=alert(1)>'), tipo: 'image/png' })).status === 400
+        && (await pedir(A.jar, '/api/parametros/logo', { method: 'PUT', raw: Buffer.from('%PDF-1.4'), tipo: 'application/pdf' })).status === 415);
+      const up = await pedir(A.jar, '/api/parametros/logo', { method: 'PUT', raw: PNG, tipo: 'image/png' });
+      check('5B.6: el administrador sube el logo de la empresa (carpeta del proyecto: identidad/subidas)', up.status === 200 && /^identidad\/subidas\/logo-[0-9a-f]{8}\.png$/.test(up.json.valor), JSON.stringify(up.json));
+      const servido = await pedir(null, '/api/catalogo/logo');
+      check('...el catálogo, el ingreso y los correos ya lo usan (público, aislado)', servido.status === 200 && servido.res.headers.get('etag') !== base.res.headers.get('etag')
+        && /sandbox/.test(servido.res.headers.get('content-security-policy')) && (await pedir(null, '/api/catalogo/info')).json.logo.endsWith(`?v=${up.json.valor.split('-').pop().slice(0, 8)}`));
+      check('5B.6: ...el archivo queda en la carpeta de imágenes (en pruebas, una temporal: el proyecto no se toca) y no en un repositorio', fs.existsSync(path.join(IMGP, up.json.valor))
+        && !fs.existsSync(path.join(RAIZ, 'public', 'img', up.json.valor)) && (await ngDb.query(`SELECT 1 FROM "Archivo" WHERE "ArcCreEn" >= $1 AND "ArcTip" LIKE 'logo%'`, [inicio])).rowCount === 0);
+      const up2 = await pedir(A.jar, '/api/parametros/logo', { method: 'PUT', raw: PNG, tipo: 'image/png' });
+      await sleep(200);
+      check('al reemplazarlo, el anterior se borra del disco (no quedan copias)', up2.status === 200 && !fs.existsSync(path.join(IMGP, up.json.valor)) && fs.existsSync(path.join(IMGP, up2.json.valor)));
+      check('quitar el logo -> vuelve el de instalación', (await pedir(A.jar, '/api/parametros/logo', { method: 'DELETE' })).json?.valor === ''
+        && (await pedir(null, '/api/catalogo/logo')).res.headers.get('etag') === base.res.headers.get('etag'));
+      check('el cambio de logo queda en la auditoría', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'parametro_modificado' AND "AudDet" LIKE 'empresa.logo = %'`)).rowCount >= 3);
+      const params = (await pedir(A.jar, '/api/parametros')).json;
+      check('Parámetros: «Nombre de la empresa» y «Logo» (en «Imagen de la empresa» desde la 5B.2; ya no «del vivero»)', params.some(p => p.clave === 'empresa.logo' && p.tipo === 'imagen' && p.grupo === 'Imagen de la empresa')
+        && params.find(p => p.clave === 'empresa.nombre').descripcion === 'Nombre de la empresa' && !params.some(p => /vivero/i.test(`${p.grupo} ${p.descripcion} ${p.ayuda || ''}`)));
+
+      // Logo de cada empresa proveedora: lo sube ella misma desde «Mi empresa» o el administrador desde Proveedores
+      const miProv = (await pedir(P.jar, '/api/mi-proveedor')).json;
+      const lp = await pedir(P.jar, '/api/mi-proveedor/logo', { method: 'PUT', raw: WEBP, tipo: 'image/webp' });
+      check('«Mi empresa»: el proveedor sube el logo de su empresa', lp.status === 200 && /^\/img\/proveedores\/subidas\/[a-z0-9_-]+\.webp$/.test(lp.json.logo_url) && lp.json.id === miProv.id, JSON.stringify(lp.json));
+      check('...su cuenta se ve con ese logo y con su empresa (es la cuenta de la empresa)', await (async () => { const me = (await pedir(P.jar, '/api/me')).json; return me.fotoUrl === lp.json.logo_url && me.empresa?.nombre === miProv.nombre; })());
+      check('...quien consulta proveedores lo ve en la lista y puede abrirlo; el proveedor también', (await pedir(E.jar, '/api/proveedores')).json.find(x => x.id === miProv.id)?.logo_url === lp.json.logo_url
+        && (await pedir(E.jar, lp.json.logo_url)).status === 200 && (await pedir(P.jar, lp.json.logo_url)).status === 200);
+      const otraEmpresa = (await pedir(A.jar, '/api/proveedores')).json.find(x => x.id !== miProv.id);
+      const la = await pedir(A.jar, `/api/proveedores/${otraEmpresa.id}/logo`, { method: 'PUT', raw: PNG, tipo: 'image/png' });
+      check('el administrador sube el logo de otra empresa desde Proveedores', la.status === 200 && !!la.json.logo_url);
+      check('...pero un proveedor NO cambia el logo de otra empresa (403)', (await pedir(P.jar, `/api/proveedores/${otraEmpresa.id}/logo`, { method: 'PUT', raw: PNG, tipo: 'image/png' })).status === 403);
+      check('el empleado (solo consulta) NO cambia logos (403)', (await pedir(E.jar, `/api/proveedores/${otraEmpresa.id}/logo`, { method: 'DELETE' })).status === 403);
+      check('la cuenta de la empresa se ve con su logo en Usuarios', (await pedir(A.jar, '/api/admin/usuarios')).json.find(u => u.empresa?.id === miProv.id)?.fotoUrl === lp.json.logo_url);
+      const quitado = await pedir(P.jar, '/api/mi-proveedor/logo', { method: 'DELETE' });
+      check('quitar el logo de la empresa -> sin logo (se ven sus iniciales)', quitado.status === 200 && quitado.json.logo_url === null && (await pedir(P.jar, '/api/me')).json.fotoUrl === null);
+      check('cada cambio de logo de proveedor queda en la auditoría', (await ngDb.query(`SELECT count(*)::int n FROM "Auditoria" WHERE "AudAcc" = 'proveedor_logo'`)).rows[0].n >= 3);
+      check('el proveedor sigue sin subir fotos de perfil ni documentos (mensaje neutro)', await (async () => { const r = await pedir(P.jar, '/api/me/foto', { method: 'PUT', raw: PNG, tipo: 'image/png' }); return r.status === 403 && !/vivero/i.test(r.json.error) && /Mi empresa/.test(r.json.error); })());
+
+      // Ningún nombre de empresa escrito en lo que ve la gente
+      const quemado = ['public/app.html', 'public/login.html', 'public/index.html', 'public/js/app.js', 'public/js/catalogo.js', 'public/js/pages/perfil.js', 'public/js/pages/mi-empresa.js',
+        'public/js/pages/proveedores.js', 'public/js/pages/inventario.js', 'public/js/pages/repositorios.js', 'src/repositorios.js', 'src/routes/me.js', 'src/routes/documentos.js',
+        'identidad/lib/avisos.js', 'identidad/lib/plantilla-correo.js'].filter(f => /Las Magnolias|el vivero|del vivero|\/vivero\//i.test(fs.readFileSync(path.join(RAIZ, f), 'utf8')));
+      check('ninguna pantalla ni correo tiene el nombre de la empresa ni «vivero» escrito en el código', quemado.length === 0, quemado.join(', '));
+      check('el proveedor ve «Persona de contacto» en vez de «Mi perfil»', /Persona de contacto/.test(fs.readFileSync(path.join(RAIZ, 'public/js/pages/perfil.js'), 'utf8')));
+    }
+
+    console.log('\n── 5B.2: imágenes de la empresa y de cada categoría (subida → instalación → genérica) ──');
+    {
+      const info = (await pedir(null, '/api/catalogo/info')).json;
+      check('el catálogo da las direcciones del banner y del fondo del ingreso (no el id del archivo)', info.banner === '/api/catalogo/imagen/banner?v=base' && info.login === '/api/catalogo/imagen/login?v=base' && !('imagen.banner' in info), JSON.stringify({ b: info.banner, l: info.login }));
+      const ban0 = await pedir(null, '/api/catalogo/imagen/banner'), log0 = await pedir(null, '/api/catalogo/imagen/login');
+      check('sin imagen propia se sirven las de instalación (public/img/identidad), sin sesión', ban0.status === 200 && ban0.res.headers.get('content-type') === 'image/webp' && log0.status === 200 && log0.res.headers.get('content-type') === 'image/webp');
+      check('...se revalidan (ETag → 304) y van aisladas', /no-cache/.test(ban0.res.headers.get('cache-control')) && /sandbox/.test(ban0.res.headers.get('content-security-policy'))
+        && (await pedir(null, '/api/catalogo/imagen/banner', { headers: { 'if-none-match': ban0.res.headers.get('etag') } })).status === 304);
+      check('una imagen de empresa que no existe -> 404', (await pedir(null, '/api/catalogo/imagen/otra')).status === 404 && (await pedir(A.jar, '/api/parametros/imagen/otra', { method: 'PUT', raw: WEBP, tipo: 'image/webp' })).status === 404);
+      check('el gerente no cambia las imágenes de la empresa (403)', (await pedir(G2.jar, '/api/parametros/imagen/banner', { method: 'PUT', raw: WEBP, tipo: 'image/webp' })).status === 403);
+      const upB = await pedir(A.jar, '/api/parametros/imagen/banner', { method: 'PUT', raw: WEBP, tipo: 'image/webp' });
+      check('5B.6: el administrador sube el banner (carpeta del proyecto: identidad/subidas)', upB.status === 200 && /^identidad\/subidas\/banner-[0-9a-f]{8}\.webp$/.test(upB.json.valor)
+        && fs.existsSync(path.join(IMGP, upB.json.valor)), JSON.stringify(upB.json));
+      const ban1 = await pedir(null, '/api/catalogo/imagen/banner');
+      check('...el catálogo y el Inicio ya lo usan; con «base=1» se sigue viendo la de instalación', ban1.res.headers.get('etag') !== ban0.res.headers.get('etag')
+        && (await pedir(null, '/api/catalogo/info')).json.banner === `/api/catalogo/imagen/banner?v=${upB.json.valor.split('-').pop().slice(0, 8)}`
+        && (await pedir(null, '/api/catalogo/imagen/banner?base=1')).res.headers.get('etag') === ban0.res.headers.get('etag'));
+      const quitaB = await pedir(A.jar, '/api/parametros/imagen/banner', { method: 'DELETE' });
+      check('quitarlo vuelve a la de instalación, borra el archivo del disco y queda en la auditoría', quitaB.status === 200 && quitaB.json.valor === ''
+        && (await pedir(null, '/api/catalogo/imagen/banner')).res.headers.get('etag') === ban0.res.headers.get('etag') && (await sleep(200), !fs.existsSync(path.join(IMGP, upB.json.valor)))
+        && (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudDet" LIKE 'imagen.banner = %'`)).rowCount === 2);
+      const upL = await pedir(A.jar, '/api/parametros/imagen/login', { method: 'PUT', raw: PNG, tipo: 'image/png' });
+      check('el fondo del ingreso también se sube (PNG)', upL.status === 200 && (await pedir(null, '/api/catalogo/imagen/login')).res.headers.get('content-type') === 'image/png');
+      await pedir(A.jar, '/api/parametros/imagen/login', { method: 'DELETE' });
+
+      const cat1 = (await pedir(A.jar, '/api/categorias?todas=1')).json.find(c => c.nombre === 'Plantas');
+      check('cada categoría trae su imagen (dirección fija), la de instalación y si tiene una propia', cat1?.imagen_url === `/api/catalogo/categorias/${cat1?.id}/imagen?v=base`
+        && cat1.imagen_base === `/api/catalogo/categorias/${cat1.id}/imagen?base=1` && cat1.imagen_propia === false, JSON.stringify(cat1 && { u: cat1.imagen_url, b: cat1.imagen_base }));
+      const c0 = await pedir(null, cat1.imagen_url);
+      check('sin imagen propia se ve la de instalación (public/img/categorias), sin sesión', c0.status === 200 && c0.res.headers.get('content-type') === 'image/webp');
+      check('el empleado no cambia la imagen de una categoría (403)', (await pedir(E.jar, `/api/categorias/${cat1.id}/imagen`, { method: 'PUT', raw: WEBP, tipo: 'image/webp' })).status === 403);
+      const upC = await pedir(G2.jar, `/api/categorias/${cat1.id}/imagen`, { method: 'PUT', raw: WEBP, tipo: 'image/webp' });
+      check('el gerente sube la imagen de la categoría', upC.status === 200 && upC.json.imagen_propia === true && upC.json.imagen_url !== cat1.imagen_url, JSON.stringify(upC.json?.imagen_url));
+      const prodCat = (await ngDb.query('SELECT "ProImaUrl" AS u FROM "Producto" WHERE "ProCatId" = $1 LIMIT 1', [cat1.id])).rows[0];
+      check('...y la ven sus productos sin foto (misma dirección fija)', prodCat?.u === `/api/catalogo/categorias/${cat1.id}/imagen`
+        && (await pedir(null, prodCat.u)).res.headers.get('etag') !== c0.res.headers.get('etag'), prodCat?.u);
+      check('...y el catálogo público lista la categoría con la imagen nueva', (await pedir(null, '/api/catalogo/categorias')).json.find(c => c.nombre === 'Plantas')?.imagen_url === upC.json.imagen_url);
+      const quitaC = await pedir(G2.jar, `/api/categorias/${cat1.id}/imagen`, { method: 'DELETE' });
+      check('quitarla vuelve a la de instalación y queda en la auditoría', quitaC.status === 200 && quitaC.json.imagen_propia === false
+        && (await pedir(null, cat1.imagen_url)).res.headers.get('etag') === c0.res.headers.get('etag')
+        && (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'categoria_imagen' AND "AudEntId"::text = $1`, [String(cat1.id)])).rowCount === 2);
+      const nuevaCat = await pedir(G2.jar, '/api/categorias', { method: 'POST', body: { nombre: 'Prueba Sin Imagen' } });
+      const gen = await pedir(null, `/api/catalogo/categorias/${nuevaCat.json?.id}/imagen`);
+      check('una categoría nueva usa la imagen genérica (SVG aislado)', nuevaCat.status === 201 && gen.status === 200 && gen.res.headers.get('content-type') === 'image/svg+xml' && /sandbox/.test(gen.res.headers.get('content-security-policy')));
+      check('una categoría que no existe -> 404', (await pedir(null, '/api/catalogo/categorias/999999/imagen')).status === 404);
+
+      const IMGD = path.join(RAIZ, 'public', 'img');
+      check('public/img ordenada por tipo: identidad/, categorias/, genericas/ (y proveedores/ si ya hay logos subidos), nada suelto', fs.readdirSync(IMGD).every(d => ['categorias', 'genericas', 'identidad', 'proveedores'].includes(d))
+        && fs.readFileSync(path.join(RAIZ, '.gitignore'), 'utf8').includes('public/img/*/subidas/')
+        && ['logo.svg', 'login.svg', 'banner.svg', 'categoria.svg'].every(f => fs.existsSync(path.join(IMGD, 'genericas', f))), fs.readdirSync(IMGD).join(','));
+      check('...las genéricas no llevan nombre de empresa ni «vivero»', fs.readdirSync(path.join(IMGD, 'genericas')).every(f => !/vivero|magnolias/i.test(fs.readFileSync(path.join(IMGD, 'genericas', f), 'utf8'))));
+      check('ninguna pantalla usa una imagen de la empresa por ruta fija', !['public/index.html', 'public/login.html', 'public/js/pages/dashboard.js'].some(f => /\/img\/(identidad|hero|login|logo)/.test(fs.readFileSync(path.join(RAIZ, f), 'utf8'))));
+    }
+
     console.log('\n── Separación de servicios y bases ──');
     check('la API del negocio NO recibe credenciales de identidad ni la llave privada', !Object.keys(envNg).some(k => /IDENTIDAD_(DB|USER|PASSWORD)|PRIVATE|PG_ADMIN/.test(k)));
     check('el servicio de identidad NO recibe credenciales del negocio', !Object.keys(envId).some(k => /NEGOCIO_|PG_ADMIN/.test(k)));
@@ -926,6 +1272,10 @@ async function comoApp(c, db, sql) {
         await idDb.query(`DELETE FROM "BitacoraSeguridad" WHERE "BitSegCreEn" >= $1 AND ("BitSegTip" IN ('login_fallido','bloqueo') OR "BitSegEmaInt" LIKE 'test-%@vivero.test')`, [inicio]);
         await idDb.query('DELETE FROM "Sesion" WHERE "SesCueId" = ANY($1)', [ids]);
         await idDb.query('DELETE FROM "Cuenta" WHERE "CueId" = ANY($1)', [ids]);
+        await ngDb.query('UPDATE "Proveedor" SET "PrvCueId" = NULL WHERE "PrvCueId" = ANY($1)', [ids]);   // 5B: cuentas de empresa de prueba
+        await ngDb.query('UPDATE "Proveedor" SET "PrvTitCueId" = NULL WHERE "PrvTitCueId" = ANY($1)', [ids]);   // 5B.4: titulares de prueba
+        await ngDb.query('DELETE FROM "ProveedorContacto" WHERE "PrvConCueId" = ANY($1)', [ids]);
+        await ngDb.query('DELETE FROM "Auditoria" WHERE "AudCueId" = ANY($1)', [ids]);   // 5B.4: lo que hizo un titular de prueba
         await ngDb.query('DELETE FROM "Perfil" WHERE "PerCueId" = ANY($1)', [ids]);
         await ngDb.query(`DELETE FROM "Auditoria" WHERE "AudAcc" = 'prueba'`);
         await ngDb.query(`DELETE FROM "ProductoCaracteristica" WHERE "ProCarProId" IN (SELECT "ProId" FROM "Producto" WHERE "ProNom" LIKE 'Prueba %') OR "ProCarCarId" IN (SELECT "CarId" FROM "Caracteristica" WHERE "CarNom" LIKE 'Prueba %')`);
@@ -938,9 +1288,12 @@ async function comoApp(c, db, sql) {
         await ngDb.query('UPDATE "Proveedor" SET "PrvAct" = true WHERE NOT "PrvAct"');
         const subidos = (await ngDb.query('SELECT "ArcRut" FROM "Archivo" WHERE "ArcCreEn" >= $1', [inicio])).rows;
         await ngDb.query('UPDATE "Perfil" SET "PerFotId" = NULL WHERE "PerFotId" IN (SELECT "ArcId" FROM "Archivo" WHERE "ArcCreEn" >= $1)', [inicio]);
+        await ngDb.query('UPDATE "Proveedor" SET "PrvLogArc" = NULL'); await ngDb.query('UPDATE "Categoria" SET "CatImaArc" = NULL');   // 5B.6
+        await ngDb.query('DELETE FROM "NotificacionQuitada"');   // 5B.8
+        await ngDb.query(`UPDATE "Parametro" SET "ParVal" = '' WHERE "ParTip" = 'imagen'`);   // logo, fondo y banner
         await ngDb.query('DELETE FROM "Archivo" WHERE "ArcCreEn" >= $1', [inicio]);
         for (const f of subidos) fs.rmSync(path.join(ALMACEN, f.ruta), { force: true });
-        for (const d of new Set(subidos.filter(f => f.ruta.startsWith('imagenes/')).map(f => path.join(ALMACEN, path.dirname(f.ruta)))))
+        for (const d of new Set(subidos.filter(f => /^imagenes\//.test(f.ruta)).map(f => path.join(ALMACEN, path.dirname(f.ruta)))))
           try { fs.rmdirSync(d); } catch { /* no estaba vacía */ }
       }
     } catch (e) { console.error('Limpieza:', e.message); }

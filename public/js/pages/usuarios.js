@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, dialogo, toast, norm, debounce, avatar, fechaHora, fmtTel, copiar, botonIcono, urlWhatsapp, guardarSoloConCambios } from '../ui.js';
+import { esc, dialogo, toast, confirmar, norm, debounce, avatar, fechaHora, fmtTel, copiar, botonIcono, urlWhatsapp, guardarSoloConCambios, avisoDuplicados } from '../ui.js';
 import { seccionDocumentos } from '../documentos.js';
 export const title = 'Usuarios';
 const hora = s => new Date(s).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
@@ -9,7 +9,9 @@ const porOrden = (a, b) => ORDEN.indexOf(a.nombre) - ORDEN.indexOf(b.nombre);
 const TIPOS_DOC = ['Cédula', 'Cédula de extranjería', 'NIT', 'Pasaporte', 'Otro'];
 
 export async function render(root, { user, alive }) {
-  const [matriz, inicial, info] = await Promise.all([api('/admin/permisos'), api('/admin/usuarios'), api('/catalogo/info').catch(() => ({}))]);
+  const [matriz, inicial, info, empresasIni] = await Promise.all([api('/admin/permisos'), api('/admin/usuarios'), api('/catalogo/info').catch(() => ({})),
+    api('/admin/usuarios/empresas').catch(() => [])]);
+  let empresas = empresasIni;   // empresas proveedoras: la cuenta de un proveedor es de la empresa (5B)
   if (!alive()) return;
   const empresa = info.nombre || '';   // nombre de la empresa desde Parámetros (no quemado)
   matriz.roles.sort(porOrden);
@@ -18,25 +20,40 @@ export async function render(root, { user, alive }) {
   const opcionesDoc = sel => `<option value="">Sin especificar</option>${TIPOS_DOC.map(t => `<option ${t === sel ? 'selected' : ''}>${t}</option>`).join('')}`;
 
   root.innerHTML = `<div class="page-head"><div><h1>Usuarios</h1><p id="count"></p></div><button class="btn primary" id="nuevo" type="button">Nuevo usuario</button></div>
-    <div class="toolbar"><input class="input" id="q" type="search" placeholder="Buscar por nombre, correo, cargo o teléfono…" aria-label="Buscar usuarios"></div>
+    <div class="toolbar"><input class="input" id="q" type="search" placeholder="Buscar por nombre, empresa, correo o teléfono…" aria-label="Buscar usuarios">
+      <div class="chips" role="group" aria-label="Mostrar cuentas">${[['activas', 'Activas'], ['inactivas', 'Inactivas'], ['todas', 'Todas']].map(([v, t]) =>
+        `<button class="chip" type="button" data-estado="${v}" aria-pressed="${v === 'activas'}">${t}</button>`).join('')}</div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th><th>Usuario</th><th>Rol</th><th>Estado</th><th>Último acceso</th></tr></thead><tbody id="rows"></tbody></table></div></div>`;
   const rows = root.querySelector('#rows'), q = root.querySelector('#q'), count = root.querySelector('#count');
+  // 5B.7: las cuentas no se borran (queda la traza): se desactivan. Por defecto se ven las activas.
+  let estado = 'activas';
+  root.querySelector('.toolbar .chips').addEventListener('click', e => {
+    const c = e.target.closest('[data-estado]'); if (!c) return;
+    estado = c.dataset.estado; root.querySelectorAll('[data-estado]').forEach(x => x.setAttribute('aria-pressed', String(x === c))); dibujar();
+  });
 
   function dibujar() {
     const t = norm(q.value);
-    const ver = lista.filter(u => !t || norm(`${u.nombre} ${u.apellidos} ${u.email} ${u.cargo} ${u.telefono}`).includes(t));
-    count.textContent = `${ver.length} de ${lista.length} cuentas`;
+    const ver = lista.filter(u => (estado === 'todas' || u.activo === (estado === 'activas'))
+      && (!t || norm(`${u.nombre} ${u.apellidos} ${u.email} ${u.cargo} ${u.telefono} ${u.empresa?.nombre ?? ''}`).includes(t)));
+    const inactivas = lista.filter(u => !u.activo).length;
+    count.textContent = `${ver.length} de ${lista.length} cuentas${inactivas ? ` · ${inactivas} inactiva(s)` : ''}`;
+    root.querySelector('[data-estado="inactivas"]').textContent = `Inactivas${inactivas ? ` (${inactivas})` : ''}`;
     // Acciones con íconos a la izquierda (igual que en Inventario): se alcanzan sin desplazar la tabla
     rows.innerHTML = ver.map(u => `<tr data-id="${esc(u.id)}"><td class="acts-col"><div class="acts">${botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar a ${u.nombreCorto}`)}${
-        botonIcono('key', 'Restablecer clave', 'data-acc="reset"', `Restablecer la clave de ${u.nombreCorto}`)}${u.rol === 'proveedor' ? '' : botonIcono('file', 'Documentos', 'data-acc="docs"', `Documentos de ${u.nombreCorto}`)}${u.bloqueadaHasta ? botonIcono('unlock', 'Desbloquear', 'data-acc="desbloquear"', `Desbloquear la cuenta de ${u.nombreCorto}`) : ''}</div></td>
-      <td><div class="prod">${avatar(u.nombreCorto, u.fotoUrl)}<div><strong>${esc(u.nombre)} ${esc(u.apellidos)}</strong><small>${esc(u.email)}</small>
-        <small>${[u.cargo, u.telefono ? fmtTel(u.telefono) : ''].filter(Boolean).map(esc).join(' · ') || '<span class="muted">Sin cargo ni teléfono</span>'}</small></div></div></td>
-      <td><span class="badge info">${esc(ROL[u.rol] || u.rol)}</span></td>
+        botonIcono('key', 'Restablecer clave', 'data-acc="reset"', `Restablecer la clave de ${u.nombreCorto}`)}${u.rol === 'proveedor' ? '' : botonIcono('file', 'Documentos', 'data-acc="docs"', `Documentos de ${u.nombreCorto}`)}${u.empresa?.tipo === 'contacto' ? botonIcono('users', 'Cambiar persona de contacto', 'data-acc="contacto"', `Cambiar la persona de contacto de ${u.empresa.nombre}`) : ''}${u.bloqueadaHasta ? botonIcono('unlock', 'Desbloquear', 'data-acc="desbloquear"', `Desbloquear la cuenta de ${u.nombreCorto}`) : ''}${u.id === user.id ? ''
+        : u.activo ? botonIcono('eyeOff', 'Desactivar', 'data-acc="estado" data-peligro', `Desactivar la cuenta de ${u.nombreCorto}`)
+        : botonIcono('eye', 'Activar', 'data-acc="estado"', `Activar la cuenta de ${u.nombreCorto}`)}</div></td>
+      <td>${u.empresa ? `<div class="prod">${avatar(u.empresa.nombre)}<div><strong>${esc(u.empresa.nombre)}</strong><small>${u.empresa.tipo === 'titular' ? 'Titular de la empresa' : 'Cuenta de la empresa'} · ${esc(u.email)}</small>
+        <small>${u.empresa.tipo === 'titular' ? 'Titular' : 'Contacto actual'}: ${esc(`${u.nombre} ${u.apellidos}`.trim())}${u.telefono ? ` · ${esc(fmtTel(u.telefono))}` : ''}</small></div></div>`
+        : `<div class="prod">${avatar(u.nombreCorto, u.fotoUrl)}<div><strong>${esc(u.nombre)} ${esc(u.apellidos)}</strong><small>${esc(u.email)}</small>
+        <small>${[u.cargo, u.telefono ? fmtTel(u.telefono) : ''].filter(Boolean).map(esc).join(' · ') || '<span class="muted">Sin cargo ni teléfono</span>'}</small></div></div>`}</td>
+      <td><span class="badge info">${esc(ROL[u.rol] || u.rol)}</span>${u.rol === 'proveedor' && !u.empresa ? ' <span class="badge warn" title="Edítala y elige su empresa proveedora">Sin empresa</span>' : ''}</td>
       <td><span class="badge ${u.activo ? 'ok' : 'danger'}">${u.activo ? 'Activo' : 'Inactivo'}</span> ${u.debeCambiarClave ? '<span class="badge warn">Clave pendiente</span>' : ''}${u.bloqueadaHasta ? ` <span class="badge danger" title="Demasiados intentos fallidos al entrar">Bloqueada hasta las ${esc(hora(u.bloqueadaHasta))}</span>` : ''}</td>
       <td>${esc(fechaHora(u.ultimoAcceso))}</td></tr>`).join('')
-      || '<tr><td colspan="5" class="empty">Sin resultados.</td></tr>';
+      || `<tr><td colspan="5" class="empty">${estado === 'inactivas' && !t ? 'No hay cuentas inactivas.' : 'Sin resultados.'}</td></tr>`;
   }
-  const recargar = async () => { lista = await api('/admin/usuarios'); dibujar(); };
+  const recargar = async () => { [lista, empresas] = await Promise.all([api('/admin/usuarios'), api('/admin/usuarios/empresas').catch(() => empresas)]); dibujar(); };
 
   // La clave temporal le llega a la persona por CORREO automáticamente (si el correo está configurado). El administrador
   // también la ve, por si hace falta entregarla rápido, y puede mandarla por WhatsApp con el mensaje ya escrito.
@@ -48,10 +65,11 @@ export async function render(root, { user, alive }) {
   function mostrarClave(titulo, email, clave, estadoCorreo, telefono) {
     const [cls, txt] = ESTADO_CORREO[estadoCorreo] || ESTADO_CORREO.no_configurado;
     // Mensaje de WhatsApp con el mismo contenido del correo (negritas y monoespacio con el formato de WhatsApp)
-    const nueva = titulo === 'Usuario creado', persona = lista.find(x => x.email === email)?.nombre?.split(' ')[0];
+    const cuenta = lista.find(x => x.email === email), nueva = titulo === 'Usuario creado', persona = cuenta?.nombre?.split(' ')[0];
     const quien = empresa ? `*${empresa}*` : 'El administrador';
     const msg = [`Hola${persona ? ` ${persona}` : ''} 👋`, '',
-      nueva ? `${quien} creó tu cuenta en el sistema de gestión.` : `${quien} restableció tu contraseña del sistema de gestión.`, '',
+      titulo === 'Persona de contacto cambiada' ? `${quien} te dio acceso al sistema de gestión como contacto de ${cuenta?.empresa?.nombre ?? 'tu empresa'}.`
+        : nueva ? `${quien} creó tu cuenta en el sistema de gestión.` : `${quien} restableció tu contraseña del sistema de gestión.`, '',
       '🔐 *Tus datos para entrar*', `• Correo: ${email}`, `• Clave temporal: \`\`\`${clave}\`\`\``, '',
       `👉 Entra aquí: ${location.origin}/login.html`, '',
       '*Qué sigue*', '1. Entra con tu correo y la clave temporal.', '2. El sistema te pedirá crear una contraseña nueva, solo tuya.',
@@ -73,7 +91,8 @@ export async function render(root, { user, alive }) {
     const d = dialogo(`<h2>${esc(titulo)}</h2>
       <form class="form-grid" novalidate style="margin-top:1rem">
         <div class="form-error" role="alert" hidden></div>
-        <p class="form-section">Datos personales</p>
+        <p class="form-section" id="u-sec-persona">Datos personales</p>
+        <p class="muted" id="u-nota-empresa" style="font-size:.85rem;margin-top:-.4rem" hidden>Es la cuenta de una empresa proveedora: aquí van los datos de la persona que atiende hoy. Si cambia, usa «Cambiar persona de contacto».</p>
         <div class="form-2">
           <div class="field"><label for="u-nom">Nombre</label><input class="input" id="u-nom" maxlength="80" value="${v('nombre')}" required></div>
           <div class="field"><label for="u-ape">Apellidos</label><input class="input" id="u-ape" maxlength="80" value="${v('apellidos')}" required></div>
@@ -90,6 +109,12 @@ export async function render(root, { user, alive }) {
         <div class="form-2">
           <div class="field"><label for="u-mail">Correo electrónico</label><input class="input" id="u-mail" type="email" maxlength="120" value="${v('email')}" ${propio ? 'disabled' : ''} required><span class="hint">Con él inicia sesión.</span></div>
           <div class="field"><label for="u-rol">Rol</label><select class="input" id="u-rol" ${propio ? 'disabled' : ''}>${opcionesRol(u?.rol || 'empleado')}</select></div>
+          <div class="field" id="u-emp-campo" hidden><label for="u-emp">Empresa proveedora</label><select class="input" id="u-emp"></select>
+            <span class="hint" id="u-emp-hint"></span></div>
+          <div class="field" id="u-tipo-campo" hidden><label for="u-tipo">Tipo de cuenta</label><select class="input" id="u-tipo">
+            <option value="contacto" ${u?.empresa?.tipo !== 'titular' ? 'selected' : ''}>Contacto (la del día a día)</option>
+            <option value="titular" ${u?.empresa?.tipo === 'titular' ? 'selected' : ''}>Titular (dueño o representante)</option></select>
+            <span class="hint">El titular puede cambiar a la persona de contacto desde «Mi empresa».</span></div>
           <div class="field"><label for="u-cargo">Cargo</label><input class="input" id="u-cargo" maxlength="80" value="${v('cargo')}"></div>
           ${nuevo ? '' : `<div class="field"><span class="field-label">Estado</span><label class="check check-campo"><input type="checkbox" id="u-act" ${u.activo ? 'checked' : ''} ${propio ? 'disabled' : ''}> Cuenta activa</label></div>`}
         </div>
@@ -100,13 +125,28 @@ export async function render(root, { user, alive }) {
         <div class="dlg-actions"><button class="btn" type="button" data-cancel>Cancelar</button><button class="btn primary" type="submit">${nuevo ? 'Crear usuario' : 'Guardar cambios'}</button></div>
       </form>`, { clase: 'wide' });
     const err = d.querySelector('.form-error'), g = id => d.querySelector(id).value;
+    // Rol Proveedor: se elige la empresa y los datos personales son los de la persona de contacto actual
+    // 5B.4: la empresa puede tener una cuenta de contacto y una del titular; solo aparecen las que no tienen cuenta de ese tipo
+    const empresasLibres = () => {
+      const tipo = g('#u-tipo'), elegida = d.querySelector('#u-emp').value || String(u?.empresa?.id ?? '');
+      const libre = x => { const ocupada = tipo === 'titular' ? x.titularId : x.cuentaId; return !ocupada || ocupada === u?.id; };
+      d.querySelector('#u-emp').innerHTML = '<option value="">Sin empresa vinculada</option>' + empresas.filter(libre)
+        .map(x => `<option value="${x.id}" ${String(x.id) === elegida ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('');
+      d.querySelector('#u-emp-hint').textContent = tipo === 'titular' ? 'Solo aparecen las que aún no tienen titular.' : 'La cuenta es de la empresa. Solo aparecen las que aún no tienen cuenta de contacto.';
+    };
+    const porRol = () => { const prv = g('#u-rol') === 'proveedor', tit = g('#u-tipo') === 'titular';
+      d.querySelector('#u-emp-campo').hidden = !prv; d.querySelector('#u-tipo-campo').hidden = !prv; d.querySelector('#u-nota-empresa').hidden = !prv || tit;
+      d.querySelector('#u-sec-persona').textContent = !prv ? 'Datos personales' : tit ? 'Datos del titular' : 'Persona de contacto actual'; };
+    d.querySelector('#u-tipo').addEventListener('change', () => { empresasLibres(); porRol(); });
+    d.querySelector('#u-rol').addEventListener('change', porRol); empresasLibres(); porRol();
+    avisoDuplicados(d.querySelector('#u-tel'), { para: 'usuario', cuenta: u?.id });   // 5B: solo avisa si el número ya está registrado
     d.querySelector('[data-cancel]').onclick = () => d.close();
     d.querySelector('form').addEventListener('input', () => { err.hidden = true; });
     if (!nuevo) guardarSoloConCambios(d.querySelector('form'));   // «Guardar cambios» deshabilitado mientras no cambie nada
     d.querySelector('form').addEventListener('submit', async e => {
       e.preventDefault(); err.hidden = true; const btn = e.submitter; btn.disabled = true;
       try { await onOk({ nombre: g('#u-nom'), apellidos: g('#u-ape'), tipo_doc: g('#u-tdoc'), numero_doc: g('#u-ndoc'), telefono: g('#u-tel'), cargo: g('#u-cargo'), ciudad: g('#u-ciu'), direccion: g('#u-dir'),
-        email: g('#u-mail'), rol: g('#u-rol'), activo: d.querySelector('#u-act')?.checked }); d.close(); }
+        email: g('#u-mail'), rol: g('#u-rol'), activo: d.querySelector('#u-act')?.checked, empresa_id: g('#u-rol') === 'proveedor' && g('#u-emp') ? Number(g('#u-emp')) : null, empresa_tipo: g('#u-tipo') }); d.close(); }
       catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
     });
     d.querySelector('#u-nom').focus();
@@ -115,6 +155,7 @@ export async function render(root, { user, alive }) {
   root.querySelector('#nuevo').onclick = () => formulario('Nuevo usuario', null, async f => {
     const body = { nombre: f.nombre, apellidos: f.apellidos, email: f.email, rol: f.rol };
     for (const k of ['tipo_doc', 'numero_doc', 'telefono', 'cargo', 'ciudad', 'direccion']) if (f[k].trim()) body[k] = f[k];
+    if (f.empresa_id) Object.assign(body, { empresa_id: f.empresa_id, empresa_tipo: f.empresa_tipo });
     const r = await api('/admin/usuarios', { method: 'POST', body });
     await recargar(); mostrarClave('Usuario creado', r.email, r.claveTemporal, r.correo, lista.find(x => x.id === r.id)?.telefono);
   });
@@ -125,6 +166,53 @@ export async function render(root, { user, alive }) {
     if (b.dataset.acc === 'docs') {
       const d = dialogo(`<h2>Documentos de ${esc(u.nombreCorto)}</h2><div id="docs-u" style="margin-top:1rem"></div>`, { clase: 'wide', protegido: true });   // trae un formulario de subida
       return seccionDocumentos(d.querySelector('#docs-u'), u.id, { propios: false });
+    }
+    if (b.dataset.acc === 'contacto') {
+      const d = dialogo(`<h2>Cambiar persona de contacto</h2>
+        <p class="muted" style="margin:.4rem 0 1rem">La cuenta es de <b>${esc(u.empresa.nombre)}</b>. Hoy atiende <b>${esc(`${u.nombre} ${u.apellidos}`.trim())}</b>.
+          Escribe los datos de la persona que atiende ahora: los pedidos y el historial siguen en la empresa.</p>
+        <form class="form-grid" novalidate>
+          <div class="form-error" role="alert" hidden></div>
+          <div class="form-2">
+            <div class="field"><label for="c-nom">Nombre</label><input class="input" id="c-nom" maxlength="80" required></div>
+            <div class="field"><label for="c-ape">Apellidos</label><input class="input" id="c-ape" maxlength="80" required></div>
+            <div class="field"><label for="c-tel">Teléfono</label><input class="input" id="c-tel" type="tel" maxlength="24" placeholder="+57 300 123 4567"></div>
+            <div class="field"><label for="c-mail">Correo de la cuenta</label><input class="input" id="c-mail" type="email" maxlength="120" value="${esc(u.email)}" required>
+              <span class="hint">Si es un correo de la empresa (ej. ventas@…), déjalo igual.</span></div>
+          </div>
+          <p class="notice warn">Al confirmar se cierran las sesiones abiertas y se genera una clave temporal nueva que le llega a la nueva persona. Quien atendía antes pierde el acceso de inmediato.</p>
+          <div class="dlg-actions"><button class="btn" data-cancel type="button">Cancelar</button><button class="btn primary" type="submit">Cambiar persona de contacto</button></div>
+        </form>`, { clase: 'wide' });
+      const $ = s2 => d.querySelector(s2), err = $('.form-error');
+      avisoDuplicados($('#c-tel'), { para: 'usuario', cuenta: u.id });
+      $('[data-cancel]').onclick = () => d.close();
+      $('form').addEventListener('input', () => { err.hidden = true; });
+      $('form').addEventListener('submit', async e => {
+        e.preventDefault(); err.hidden = true; const btn = e.submitter; btn.disabled = true;
+        const body = { nombre: $('#c-nom').value, apellidos: $('#c-ape').value, telefono: $('#c-tel').value };
+        if ($('#c-mail').value.trim().toLowerCase() !== u.email) body.email = $('#c-mail').value;
+        try {
+          const r = await api(`/admin/usuarios/${u.id}/cambiar-contacto`, { method: 'POST', body });
+          d.close(); await recargar(); mostrarClave('Persona de contacto cambiada', r.email, r.claveTemporal, r.correo, lista.find(x => x.id === u.id)?.telefono);
+        } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
+      });
+      $('#c-nom').focus();
+      return;
+    }
+    if (b.dataset.acc === 'estado') {   // 5B.7: desactivar no borra: la cuenta no entra, pero sus datos y su historia quedan
+      (async () => {
+        const quien = u.empresa ? `la cuenta de ${u.empresa.nombre}` : `la cuenta de ${u.nombreCorto}`;
+        const ok = await confirmar(u.activo
+          ? 'No podrá entrar y se cerrarán sus sesiones abiertas. No se borra nada: sus datos y su historia se conservan y puedes activarla de nuevo cuando quieras.'
+          : 'Podrá volver a entrar con su correo y su contraseña de siempre.',
+        { titulo: u.activo ? `¿Desactivar ${quien}?` : `¿Activar ${quien}?`, aceptar: u.activo ? 'Desactivar' : 'Activar', peligro: u.activo });
+        if (!ok) return;
+        try {
+          await api(`/admin/usuarios/${u.id}`, { method: 'PATCH', body: { activo: !u.activo } });
+          toast(u.activo ? 'Cuenta desactivada. Sus sesiones abiertas se cerraron.' : 'Cuenta activada'); await recargar();
+        } catch (ex) { toast(ex.message, 'error'); }
+      })();
+      return;
     }
     if (b.dataset.acc === 'desbloquear') {
       const d = dialogo(`<h2>¿Desbloquear la cuenta?</h2><p class="muted" style="margin:.4rem 0 1rem"><b>${esc(u.nombreCorto)}</b> (${esc(u.email)}) quedó bloqueada por intentos fallidos al entrar.
@@ -145,7 +233,9 @@ export async function render(root, { user, alive }) {
         // Solo se envía lo que cambió
         const cambios = {}, orig = { nombre: u.nombre, apellidos: u.apellidos, tipo_doc: u.tipoDoc, numero_doc: u.numeroDoc, telefono: fmtTel(u.telefono), cargo: u.cargo, ciudad: u.ciudad, direccion: u.direccion, email: u.email, rol: u.rol, activo: u.activo };
         for (const k of Object.keys(orig)) if (f[k] !== undefined && (typeof f[k] === 'boolean' ? f[k] !== orig[k] : f[k].trim() !== String(orig[k] ?? ''))) cambios[k] = f[k];
-        if (u.id === user.id) { delete cambios.rol; delete cambios.email; delete cambios.activo; }
+        if (((f.empresa_id ?? null) !== (u.empresa?.id ?? null) || (f.empresa_id && f.empresa_tipo !== u.empresa?.tipo)) && !(f.rol !== 'proveedor' && !u.empresa))
+          Object.assign(cambios, { empresa_id: f.empresa_id ?? null, ...(f.empresa_id ? { empresa_tipo: f.empresa_tipo } : {}) });
+        if (u.id === user.id) { delete cambios.rol; delete cambios.email; delete cambios.activo; delete cambios.empresa_id; delete cambios.empresa_tipo; }
         if (!Object.keys(cambios).length) return;
         await api(`/admin/usuarios/${u.id}`, { method: 'PATCH', body: cambios });
         toast('rol' in cambios || 'email' in cambios || cambios.activo === false ? 'Guardado. Sus sesiones abiertas se cerraron.' : 'Cambios guardados'); await recargar();

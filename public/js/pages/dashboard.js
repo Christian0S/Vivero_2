@@ -38,7 +38,7 @@ export async function render(root, { user, alive }) {
 
   const k = d.kpis;
   root.innerHTML = head + `
-    <section class="hero">${img('/img/hero-3.webp', '', '')}<div class="txt"><h2 style="font-size:1.35rem">Resumen de hoy</h2>
+    <section class="hero">${img('/api/catalogo/imagen/banner', '', '')}<div class="txt"><h2 style="font-size:1.35rem">Resumen de hoy</h2>
       <p>${k.bajoStock ? `${k.bajoStock} productos tienen pocas unidades (en su mínimo o por debajo).` : 'Todo el inventario está por encima del mínimo.'}</p></div></section>
     <div class="grid kpis">
       ${kpi('box', k.productos, 'Productos en inventario', '', '#/inventario')}
