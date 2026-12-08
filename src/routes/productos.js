@@ -129,7 +129,7 @@ module.exports = ({ negocio }) => {
     (SELECT '/api/archivos/' || f."ProFotMinId" FROM "ProductoFoto" f WHERE f."ProFotProId" = p."ProId" AND f."ProFotPri") AS foto_mini_url`;
   // 5B.15: quien edita ve cada proveedor con el artículo enlazado de su catálogo y su precio por unidad (el más barato primero)
   const SELECT_EDITOR = `${SELECT_BASE}, p."ProCatId", p."ProPreBas", p."ProCosTra", p."ProPctGan", p."ProPctIva", p."ProAct",
-    (SELECT coalesce(json_agg(json_build_object('proveedor_id', v."PrvId", 'nombre', v."PrvNom", 'activo', v."PrvAct", 'articulo_id', x."PrvArtId", 'articulo', x."PrvArtNom",
+    (SELECT coalesce(json_agg(json_build_object('proveedor_id', v."PrvId", 'nombre', v."PrvNom", 'activo', v."PrvAct", 'whatsapp', v."PrvWha", 'articulo_id', x."PrvArtId", 'articulo', x."PrvArtNom",
         'precio', x."PrvArtPreUni", 'unidad', x."PrvArtUni", 'articulo_activo', x."PrvArtAct") ORDER BY x."PrvArtPreUni" NULLS LAST, v."PrvNom"), '[]')
       FROM "Abastecimiento" a JOIN "Proveedor" v ON v."PrvId" = a."AbaPrvId" LEFT JOIN "ProveedorArticulo" x ON x."PrvArtId" = a."AbaPrvArtId"
       WHERE a."AbaProId" = p."ProId" AND a."AbaAct") AS proveedores`;

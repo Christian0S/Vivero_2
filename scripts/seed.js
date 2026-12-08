@@ -39,7 +39,7 @@ const ins = async (cl, sql, p) => Object.values((await cl.query(sql + ' RETURNIN
     await neg.query('TRUNCATE "ProductoFoto", "UsuarioDocumento"');
     await neg.query('UPDATE "Perfil" SET "PerFotId" = NULL');
     await neg.query('DELETE FROM "Archivo"');
-    await neg.query('TRUNCATE "Auditoria", "NotificacionQuitada", "CalificacionProveedor", "OrdenCompraDetalle", "OrdenCompra", "ProductoCaracteristica", "ProductoFoto", "UsuarioDocumento", "Abastecimiento", "Producto", "ProveedorArticuloPrecio", "ProveedorArticulo", "ProveedorCategoria", "ProveedorContacto", "Proveedor" RESTART IDENTITY');
+    await neg.query('TRUNCATE "ContactoProveedor", "Auditoria", "NotificacionQuitada", "CalificacionProveedor", "OrdenCompraDetalle", "OrdenCompra", "ProductoCaracteristica", "ProductoFoto", "UsuarioDocumento", "Abastecimiento", "Producto", "ProveedorArticuloPrecio", "ProveedorArticulo", "ProveedorCategoria", "ProveedorContacto", "Proveedor" RESTART IDENTITY');
     await neg.query('DELETE FROM "Perfil"');   // Archivo (que no se vacía con TRUNCATE) lo referencia
     await neg.query(`UPDATE "Parametro" SET "ParVal" = '' WHERE "ParTip" = 'imagen'`);   // logo, fondo y banner: sus archivos se acaban de vaciar
     // 5B.3: redes de demostración, sin enlace propio (el ícono lleva a la página principal de cada red)

@@ -53,6 +53,8 @@ const { verificarOrigen } = require('../compartido/auth');
   app.use('/api/productos', require('./routes/productos')(db));
   app.use('/api/categorias', require('./routes/categorias')(db));
   app.use('/api/dashboard', require('./routes/dashboard')(db));
+  app.use('/api/plantillas', require('./routes/plantillas')(db));   // 5C: mensajes de WhatsApp para proveedores
+  app.use('/api/contactos-proveedor', require('./routes/contactos-proveedor')(db));   // 5D: historial de contacto (interno)
   app.use('/api', (req, res) => res.status(404).json({ error: 'Ruta no encontrada' }));
 
   const pub = path.join(__dirname, '..', 'public');

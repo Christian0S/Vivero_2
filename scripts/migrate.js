@@ -15,6 +15,10 @@ const BASES = [
       // 5B.14: catálogo del proveedor: se edita y se desactiva, nunca se borra
       // 5B.15: proveedores de cada producto: se activan y desactivan, nunca se borran
       Abastecimiento: ['AbaPrvArtId', 'AbaAct', 'AbaActEn', 'AbaActPor'],
+      // 5C: plantillas de WhatsApp: se editan y se desactivan, nunca se borran
+      // 5D: historial de contacto: no se borra ni se cambia; solo se anula (con motivo)
+      ContactoProveedor: ['ConPrvAnuEn', 'ConPrvAnuPor', 'ConPrvAnuMot'],
+      PlantillaMensaje: ['PlaMenNom', 'PlaMenUso', 'PlaMenTex', 'PlaMenAct', 'PlaMenActEn', 'PlaMenActPor'],
       ProveedorArticulo: ['PrvArtCatId', 'PrvArtNom', 'PrvArtDes', 'PrvArtUni', 'PrvArtPreUni', 'PrvArtImaArc', 'PrvArtAct', 'PrvArtActEn', 'PrvArtActPor'],
       ProveedorContacto: ['PrvConHas', 'PrvConFinPor', 'PrvConNom', 'PrvConApe', 'PrvConTel', 'PrvConEma', 'PrvConTipDoc', 'PrvConNumDoc', 'PrvConCar', 'PrvConCiu', 'PrvConDir'] },
     avisos: [{ titulo: 'Productos con un proveedor que no es de su categoría (edítalos desde Inventario)',

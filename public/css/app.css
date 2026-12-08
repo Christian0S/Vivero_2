@@ -617,3 +617,59 @@ label.radio input { width: 1.1rem; height: 1.1rem; accent-color: var(--brand-600
 .toolbar:has(.filtro) .switch { min-height: 2.75rem; }
 .toolbar > input[type="search"].input { max-width: 26rem; flex: 0 1 26rem; }   /* que el ejemplo del buscador se lea completo */
 @media (max-width: 640px) { .toolbar .filtro { flex: 1 1 calc(50% - .75rem); } .toolbar .filtro .input { width: 100%; min-width: 0; max-width: none; } }
+
+/* 5C: plantillas de WhatsApp. La burbuja imita un mensaje enviado (verde claro, o verde oscuro en modo oscuro). */
+.pla-lista { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.pla-card { padding: 1rem 1.1rem; display: grid; gap: .8rem; align-content: start; }
+.pla-card header { display: flex; gap: .8rem; justify-content: space-between; align-items: flex-start; }
+.pla-card h2 { font-size: 1.05rem; margin: 0 0 .3rem; }
+.pla-card header p { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0; }
+.pla-fecha { display: block; margin-top: .35rem; font-size: .78rem; }
+.wa-burbuja { background: var(--ok-bg); color: var(--text); border-radius: 12px 12px 4px 12px; padding: .7rem .9rem; line-height: 1.45; overflow-wrap: anywhere; font-size: .925rem; }
+.wa-previa { display: grid; gap: .35rem; }
+.wa-previa-tit { font-weight: 600; font-size: .8rem; color: var(--muted); }
+.pla-dos { display: grid; gap: .8rem; grid-template-columns: 2fr 1fr; }
+.pla-barra { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: .45rem; }
+.pla-barra .chip { padding: .25rem .6rem; font-size: .8rem; font-family: ui-monospace, Consolas, monospace; }
+.pla-sep { width: 1px; background: var(--border); margin: 0 .2rem; }
+.btn.disabled { opacity: .55; pointer-events: none; }
+@media (max-width: 640px) { .pla-lista { grid-template-columns: 1fr; } .pla-dos { grid-template-columns: 1fr; } }
+
+/* 5D: ficha del proveedor por pestañas e historial de contacto */
+/* Ícono dentro de un botón con texto (ej. «Escribir por WhatsApp», «Anotar contacto»): sin peso, las reglas propias de cada botón mandan */
+:where(.btn) > svg { width: 1.05rem; height: 1.05rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+:where(.btn) > svg + span { white-space: nowrap; }
+.fic-tabs { display: flex; gap: .2rem; overflow-x: auto; overflow-y: hidden; margin: 1.1rem 0 1rem; border-bottom: 1px solid var(--border); scrollbar-width: thin; }
+.fic-tab { display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap; padding: .6rem .9rem; border: 0; background: none; color: var(--muted);
+  font: inherit; font-weight: 600; cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -1px; border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+.fic-tab:hover { color: var(--text); background: var(--surface-2); }
+.fic-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--brand-600); }
+.fic-tab:focus-visible { outline: 2px solid var(--brand-600); outline-offset: -2px; }
+.fic-n { min-width: 1.3rem; padding: 0 .35rem; border-radius: 99px; background: var(--surface-2); font-size: .75rem; text-align: center; }
+.fic-panel { min-height: 8rem; }
+.fic-panel .detalle-datos { margin: 0 0 .8rem; }
+.fic-sub { margin: 1rem 0 .5rem; font-size: .95rem; }
+.hc-barra { display: flex; align-items: flex-end; justify-content: space-between; gap: .8rem; flex-wrap: wrap; margin-bottom: .9rem; }
+.hc-filtros { display: flex; gap: .6rem; flex-wrap: wrap; }
+.hc-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.hc-item { display: grid; grid-template-columns: auto 1fr auto; gap: .75rem; align-items: start; padding: .75rem .85rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.hc-ico { width: 2.1rem; height: 2.1rem; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); color: var(--muted); }
+.hc-ico.whatsapp { background: var(--ok-bg); color: var(--ok); }
+.hc-ico svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.hc-cuerpo { min-width: 0; display: grid; gap: .3rem; }
+.hc-cab { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .6rem; }
+.hc-cab time { color: var(--muted); font-size: .85rem; margin-left: auto; }
+.hc-nota { margin: 0; overflow-wrap: anywhere; }
+.hc-msg summary { cursor: pointer; color: var(--brand-700, var(--brand-600)); font-size: .9rem; }
+.hc-msg .wa-burbuja { margin-top: .4rem; overflow-wrap: anywhere; }
+.hc-item.anulado { background: var(--surface-2); }
+.hc-item.anulado .hc-nota, .hc-item.anulado .hc-cab strong { text-decoration: line-through; color: var(--muted); }
+.hc-anulacion { margin: 0; font-size: .85rem; color: var(--danger); }
+.hc-vacio { padding: 1rem; text-align: center; }
+.hc-medios { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; }
+@media (max-width: 640px) {
+  .fic-tab { padding: .55rem .6rem; }
+  .hc-item { grid-template-columns: auto 1fr; }
+  .hc-item > .btn { grid-column: 2; justify-self: start; }
+  .hc-cab time { margin-left: 0; width: 100%; }
+}

@@ -6,6 +6,7 @@ import { prepararFoto, seccionFotos } from '../fotos-producto.js';
 import { galeria } from '../galeria.js';
 import { pesos } from '../catalogo-proveedor.js';
 import { filtroEstado, filtroCategoria } from '../filtros.js';
+import { escribirWhatsapp } from '../whatsapp.js';
 export const title = 'Inventario';
 
 // Nivel de unidades: Alto (más del doble del mínimo), Medio (hasta el doble), Bajo (en el mínimo o menos), Agotado (0).
@@ -319,6 +320,12 @@ export async function render(root, { user, params, alive }) {
     d.puedeCerrar = salir;
     d.addEventListener('close', () => { if (cambio) cargar(); });
     d.querySelector('[data-cerrar]').onclick = async () => { if (await salir()) d.close(); };
+    // 5C: escribir a un proveedor sobre este producto (la plantilla de disponibilidad ya trae el producto y su artículo)
+    d.querySelector('.provs-detalle')?.addEventListener('click', e => {
+      const b = e.target.closest('[data-wa-prv]'); if (!b) return;
+      const x = p.proveedores.find(v => v.proveedor_id === Number(b.dataset.waPrv));
+      escribirWhatsapp({ proveedor: { id: x.proveedor_id, nombre: x.nombre, whatsapp: x.whatsapp, activo: x.activo }, producto: { id: p.id, nombre: p.nombre, articulo: x.articulo }, user });
+    });
     d.querySelector('[data-editar]')?.addEventListener('click', async () => {
       if (!(await salir())) return;
       const recargar = cambio; cambio = false; d.close();
@@ -331,10 +338,11 @@ export async function render(root, { user, params, alive }) {
   function seccionProveedores(p) {
     const l = p.proveedores || [];
     return `<section class="card card-pad provs-detalle" aria-labelledby="d-provs"><h3 id="d-provs">Proveedores que lo suministran</h3>
-      ${l.length ? `<div class="table-wrap"><table class="compacta"><thead><tr><th>Proveedor</th><th>Artículo de su catálogo</th><th class="num">Su precio</th></tr></thead><tbody>
+      ${l.length ? `<div class="table-wrap"><table class="compacta"><thead><tr><th>Proveedor</th><th>Artículo de su catálogo</th><th class="num">Su precio</th><th><span class="sr-only">Escribir</span></th></tr></thead><tbody>
         ${l.map(x => `<tr><td>${esc(x.nombre)}${x.activo === false ? ' <span class="badge">Inactivo</span>' : ''}</td>
           <td>${x.articulo ? esc(x.articulo) + (x.articulo_activo === false ? ' <span class="badge">Inactivo</span>' : '') : '<span class="muted">Sin enlazar</span>'}</td>
-          <td class="num">${x.precio != null ? `${pesos(x.precio)} <small class="muted">por ${esc(x.unidad.toLowerCase())}</small>` : '—'}</td></tr>`).join('')}
+          <td class="num">${x.precio != null ? `${pesos(x.precio)} <small class="muted">por ${esc(x.unidad.toLowerCase())}</small>` : '—'}</td>
+          <td class="acts">${x.whatsapp ? botonIcono('chat', 'WhatsApp', `data-wa-prv="${x.proveedor_id}"`, `Escribir por WhatsApp a ${x.nombre} sobre ${p.nombre}`) : '<span class="muted" title="Sin WhatsApp">—</span>'}</td></tr>`).join('')}
       </tbody></table></div><p class="hint">Es el precio que cada proveedor publica en su catálogo. El costo del producto se define al recibir el pedido.</p>`
       : '<p class="muted">Ningún proveedor todavía. Se agregan al editar el producto.</p>'}</section>`;
   }

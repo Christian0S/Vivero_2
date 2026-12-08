@@ -13,6 +13,7 @@ const NAV = [
   { g: 'op', r: 'ordenes', t: 'Recepción de pedidos', i: 'cart', soon: 1, roles: ['empleado'] },
   { g: 'personal', r: 'usuarios', t: 'Usuarios', i: 'users', perm: 'usuarios.admin' },
   { g: 'config', r: 'categorias', t: 'Categorías', i: 'tag', perm: 'categorias.admin' },
+  { g: 'config', r: 'plantillas', t: 'Mensajes de WhatsApp', i: 'chat', perm: 'plantillas.admin' },   // 5C
   { g: 'config', r: 'parametros', t: 'Parámetros', i: 'settings', perm: 'parametros.admin' },
   { g: 'config', r: 'permisos', t: 'Permisos', i: 'shield', perm: 'permisos.admin' },
   { g: 'config', r: 'repositorios', t: 'Repositorios', i: 'folder', perm: 'repositorios.admin' },
@@ -31,6 +32,7 @@ const NAV = [
   permisos: () => import('./pages/permisos.js'),
   parametros: () => import('./pages/parametros.js'),
   repositorios: () => import('./pages/repositorios.js'),
+  plantillas: () => import('./pages/plantillas.js'),
   'mi-empresa': () => import('./pages/mi-empresa.js'),
   'mis-articulos': () => import('./pages/mis-articulos.js'),
   perfil: () => import('./pages/perfil.js'),       // Mi perfil: lo ve cualquier usuario con sesión

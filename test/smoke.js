@@ -1241,7 +1241,7 @@ async function comoApp(c, db, sql) {
       // Ningún nombre de empresa escrito en lo que ve la gente
       const quemado = ['public/app.html', 'public/login.html', 'public/index.html', 'public/js/app.js', 'public/js/catalogo.js', 'public/js/pages/perfil.js', 'public/js/pages/mi-empresa.js',
         'public/js/pages/proveedores.js', 'public/js/pages/inventario.js', 'public/js/pages/repositorios.js', 'src/repositorios.js', 'src/routes/me.js', 'src/routes/documentos.js',
-        'identidad/lib/avisos.js', 'identidad/lib/plantilla-correo.js', 'public/js/catalogo-proveedor.js', 'public/js/pages/mis-articulos.js', 'public/js/filtros.js'].filter(f => /Las Magnolias|el vivero|del vivero|\/vivero\//i.test(fs.readFileSync(path.join(RAIZ, f), 'utf8')));
+        'identidad/lib/avisos.js', 'identidad/lib/plantilla-correo.js', 'public/js/catalogo-proveedor.js', 'public/js/pages/mis-articulos.js', 'public/js/filtros.js', 'public/js/whatsapp.js', 'public/js/pages/plantillas.js', 'src/routes/plantillas.js', 'public/js/historial-contacto.js', 'src/routes/contactos-proveedor.js'].filter(f => /Las Magnolias|el vivero|del vivero|\/vivero\//i.test(fs.readFileSync(path.join(RAIZ, f), 'utf8')));
       check('ninguna pantalla ni correo tiene el nombre de la empresa ni «vivero» escrito en el código', quemado.length === 0, quemado.join(', '));
       check('el proveedor ve «Personal» o «Titular» en vez de «Mi perfil» (5B.10), y ya no «Persona de contacto»', /'Personal'/.test(fs.readFileSync(path.join(RAIZ, 'public/js/pages/perfil.js'), 'utf8'))
         && !['public/js/app.js', 'public/js/pages/perfil.js', 'public/js/pages/mi-empresa.js', 'public/js/pages/usuarios.js', 'public/js/pages/proveedores.js', 'public/js/personal.js', 'identidad/lib/avisos.js']
@@ -1465,6 +1465,122 @@ async function comoApp(c, db, sql) {
       await PP('no');
     }
 
+    console.log('\n── 5C: plantillas de mensajes de WhatsApp ──');
+    {
+      const PC = await entrar('proveedor@vivero.com');
+      const PL = (jar, metodo = 'GET', ruta = '', body) => pedir(jar, `/api/plantillas${ruta}`, { method: metodo, body });
+      const inicial = (await PL(E.jar)).json;
+      check('5C: hay cuatro plantillas iniciales (Saludo, Disponibilidad, Cotización, Seguimiento)', inicial?.plantillas?.length === 4
+        && ['Saludo', 'Consulta de disponibilidad', 'Solicitud de cotización', 'Seguimiento de entrega'].every(n => inicial.plantillas.some(p => p.nombre === n)), JSON.stringify(inicial?.plantillas?.map(p => p.nombre)));
+      check('5C: la lista trae los datos que se llenan solos ({proveedor}, {contacto}…, y {producto} marcado como de producto)', ['proveedor', 'contacto', 'empresa', 'mi_nombre', 'fecha'].every(k => inicial.variables.some(v => v.clave === k))
+        && inicial.variables.find(v => v.clave === 'producto')?.producto === true);
+      check('5C: el empleado las ve (las usa) pero el proveedor no (403)', (await PL(E.jar)).status === 200 && (await PL(PC.jar)).status === 403);
+      const permisos = async jar => (await pedir(jar, '/api/me')).json.permisos;
+      check('5C: el permiso plantillas.admin lo tienen el gerente y el administrador; el empleado no', (await permisos(G2.jar)).includes('plantillas.admin')
+        && (await permisos(A.jar)).includes('plantillas.admin') && !(await permisos(E.jar)).includes('plantillas.admin'));
+      const nueva = { nombre: 'Prueba Recordatorio', uso: 'otro', texto: 'Hola {contacto}, te recordamos de *{empresa}*\r\nque hoy es {fecha}.' };
+      check('5C: el empleado no crea plantillas (403)', (await PL(E.jar, 'POST', '', nueva)).status === 403);
+      const mal = async b => (await PL(G2.jar, 'POST', '', { ...nueva, ...b })).status;
+      check('5C: nombre corto, uso desconocido, mensaje corto o campo de más -> 400', await mal({ nombre: 'ab' }) === 400 && await mal({ uso: 'pedido' }) === 400
+        && await mal({ texto: 'Hola' }) === 400 && await mal({ borrar: true }) === 400);
+      const desconocido = await PL(G2.jar, 'POST', '', { ...nueva, texto: 'Hola {nombre}, saludos de {empresa}' });
+      check('5C: un dato que no existe ({nombre}) -> 400 y lo nombra', desconocido.status === 400 && /\{nombre\}/.test(desconocido.json?.error), desconocido.json?.error);
+      const creada = await PL(G2.jar, 'POST', '', nueva);
+      check('5C: el gerente crea una plantilla (saltos de línea normalizados)', creada.status === 201 && creada.json.nombre === 'Prueba Recordatorio' && creada.json.activo === true && !creada.json.texto.includes('\r'), JSON.stringify(creada.json));
+      const pid = creada.json?.id;
+      check('5C: nombre repetido (sin importar mayúsculas) -> 409', (await PL(A.jar, 'POST', '', { ...nueva, nombre: 'prueba recordatorio' })).status === 409);
+      check('5C: queda en la auditoría quién la creó', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'plantilla_creada' AND "AudEntId" = $1`, [pid])).rowCount === 1);
+      const editada = await PL(A.jar, 'PUT', `/${pid}`, { texto: 'Hola {contacto}, te escribe {mi_nombre}.' });
+      check('5C: el administrador la edita', editada.status === 200 && editada.json.texto === 'Hola {contacto}, te escribe {mi_nombre}.');
+      await PL(A.jar, 'PUT', `/${pid}`, { texto: 'Hola {contacto}, te escribe {mi_nombre}.' });
+      const audMod = (await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'plantilla_modificada' AND "AudEntId" = $1`, [pid])).rows;
+      check('5C: la auditoría guarda [antes, después] y guardar sin cambios no la ensucia', audMod.length === 1 && JSON.parse(audMod[0].detalle).texto[1] === 'Hola {contacto}, te escribe {mi_nombre}.');
+      check('5C: editar una que no existe -> 404; con un dato desconocido -> 400', (await PL(G2.jar, 'PUT', '/999999', { activo: false })).status === 404
+        && (await PL(G2.jar, 'PUT', `/${pid}`, { texto: 'Hola {proveedr}' })).status === 400);
+      check('5C: desactivarla: ya no se ofrece al empleado, pero quien edita la ve con ?todas=1', (await PL(G2.jar, 'PUT', `/${pid}`, { activo: false })).json?.activo === false
+        && !(await PL(E.jar)).json.plantillas.some(p => p.id === pid) && (await PL(E.jar, 'GET', '?todas=1')).json.plantillas.every(p => p.activo)
+        && (await PL(G2.jar, 'GET', '?todas=1')).json.plantillas.some(p => p.id === pid && p.activo === false));
+      check('5C: nada se borra: la app no puede borrar plantillas', !(await comoApp(cfg.negocio, cfg.negocio.database, `DELETE FROM "PlantillaMensaje" WHERE "PlaMenNom" LIKE 'Prueba %'`)).ok);
+
+      // Registro de cada mensaje abierto
+      const conWa = (await ngDb.query('SELECT "PrvId", "PrvNom" FROM "Proveedor" WHERE "PrvWha" IS NOT NULL ORDER BY "PrvId" LIMIT 1')).rows[0];
+      const sinWa = (await ngDb.query('SELECT "PrvId" FROM "Proveedor" WHERE "PrvWha" IS NULL ORDER BY "PrvId" LIMIT 1')).rows[0];
+      const saludo = inicial.plantillas.find(p => p.uso === 'saludo');
+      const ENV = (b, jar = E.jar) => PL(jar, 'POST', '/envio', b);
+      const env = await ENV({ proveedor_id: conWa.id, plantilla_id: saludo.id, texto: 'Hola Gustavo, te saluda Juan.' });
+      check('5C: el empleado abre un mensaje y queda registrado (quién, a qué proveedor, plantilla y texto)', env.status === 201);
+      const reg = (await ngDb.query(`SELECT "AudCueId", "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'whatsapp_abierto' AND "AudEnt" = 'proveedor' AND "AudEntId" = $1 ORDER BY "AudId" DESC LIMIT 1`, [conWa.id])).rows[0];
+      const det = reg && JSON.parse(reg.detalle);
+      check('5C: ...con el texto final y el nombre de la plantilla', det?.texto === 'Hola Gustavo, te saluda Juan.' && det.plantilla === 'Saludo' && det.producto_id === null && !!reg.usuario_id, JSON.stringify(det));
+      const prod = (await ngDb.query('SELECT "ProId" FROM "Producto" ORDER BY "ProId" LIMIT 1')).rows[0];
+      const envProd = await ENV({ proveedor_id: conWa.id, plantilla_id: null, producto_id: prod.id, texto: 'Hola, ¿tienes disponible?' });
+      check('5C: sin plantilla y desde un producto también queda registrado (con el producto)', envProd.status === 201
+        && JSON.parse((await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'whatsapp_abierto' ORDER BY "AudId" DESC LIMIT 1`)).rows[0].detalle).producto_id === prod.id);
+      check('5C: proveedor sin WhatsApp -> 409; inexistente -> 404; plantilla o producto inexistente -> 404', (sinWa ? (await ENV({ proveedor_id: sinWa.id, texto: 'Hola' })).status === 409 : true)
+        && (await ENV({ proveedor_id: 999999, texto: 'Hola' })).status === 404 && (await ENV({ proveedor_id: conWa.id, plantilla_id: 999999, texto: 'Hola' })).status === 404
+        && (await ENV({ proveedor_id: conWa.id, producto_id: 999999, texto: 'Hola' })).status === 404);
+      check('5C: mensaje vacío o demasiado largo -> 400; campo de más -> 400', (await ENV({ proveedor_id: conWa.id, texto: '   ' })).status === 400
+        && (await ENV({ proveedor_id: conWa.id, texto: 'x'.repeat(2001) })).status === 400 && (await ENV({ proveedor_id: conWa.id, texto: 'Hola', a: 1 })).status === 400);
+      check('5C: el proveedor no registra mensajes (403)', (await ENV({ proveedor_id: conWa.id, texto: 'Hola' }, PC.jar)).status === 403);
+      const conProv = (await pedir(G2.jar, '/api/productos')).json.find(p => p.proveedores?.length);
+      check('5C: el detalle del producto trae el WhatsApp de cada proveedor (para escribirle desde ahí)', !!conProv && conProv.proveedores.every(x => 'whatsapp' in x), JSON.stringify(conProv?.proveedores?.[0]));
+    }
+
+    console.log('\n── 5D: ficha del proveedor e historial de contacto ──');
+    {
+      const PC = await entrar('proveedor@vivero.com');
+      const HC = (jar, metodo = 'GET', ruta = '', body) => pedir(jar, `/api/contactos-proveedor${ruta}`, { method: metodo, body });
+      const prv = (await ngDb.query('SELECT "PrvId", "PrvNom" FROM "Proveedor" WHERE "PrvWha" IS NOT NULL ORDER BY "PrvId" LIMIT 1')).rows[0];
+      const otro = (await ngDb.query('SELECT "PrvId" FROM "Proveedor" WHERE "PrvId" <> $1 ORDER BY "PrvId" LIMIT 1', [prv.id])).rows[0];
+      const lista = async (jar = E.jar) => (await HC(jar, 'GET', `?proveedor=${prv.id}`)).json;
+      const ini = await lista();
+      check('5D: el historial trae los medios para anotar (sin WhatsApp, que entra solo)', ini?.medios?.map(m => m.clave).join() === 'llamada,visita,correo,otro', JSON.stringify(ini?.medios));
+      const wa = ini.contactos.find(c => c.medio === 'whatsapp' && c.texto === 'Hola Gustavo, te saluda Juan.');
+      check('5D: el WhatsApp abierto (5C) aparece solo en el historial, con plantilla, texto y quién lo abrió', !!wa && wa.plantilla === 'Saludo' && !!wa.quien && wa.puede_anular === false, JSON.stringify(wa));
+      check('5D: el que se abrió desde un producto trae el producto', ini.contactos.some(c => c.medio === 'whatsapp' && c.producto && c.texto === 'Hola, ¿tienes disponible?'));
+      check('5D: el proveedor no ve ni anota el historial (403): es interno del vivero', (await HC(PC.jar, 'GET', `?proveedor=${prv.id}`)).status === 403
+        && (await HC(PC.jar, 'POST', '', { proveedor_id: prv.id, medio: 'llamada', nota: 'Prueba de proveedor' })).status === 403);
+      check('5D: proveedor inexistente -> 404', (await HC(E.jar, 'GET', '?proveedor=999999')).status === 404 && (await HC(E.jar, 'GET', '?proveedor=abc')).status === 404);
+      const base = { proveedor_id: prv.id, medio: 'llamada', nota: 'Prueba: confirmó la entrega del jueves' };
+      const mal = async b => (await HC(E.jar, 'POST', '', { ...base, ...b })).status;
+      const dias = n => new Date(Date.now() - n * 864e5).toISOString();
+      check('5D: WhatsApp a mano, medio desconocido, nota corta o campo de más -> 400', await mal({ medio: 'whatsapp' }) === 400 && await mal({ medio: 'fax' }) === 400
+        && await mal({ nota: 'ok' }) === 400 && await mal({ borrar: 1 }) === 400);
+      check('5D: fecha del futuro, de hace más de un año o inválida -> 400', await mal({ fecha: new Date(Date.now() + 864e5).toISOString() }) === 400
+        && await mal({ fecha: dias(400) }) === 400 && await mal({ fecha: 'ayer' }) === 400);
+      check('5D: una persona de otro proveedor -> 400; proveedor inexistente -> 404', (otro ? await mal({ persona_id: (await ngDb.query('SELECT "PrvConId" FROM "ProveedorContacto" WHERE "PrvConPrvId" <> $1 LIMIT 1', [prv.id])).rows[0]?.id ?? 999999 }) === 400 : true)
+        && await mal({ proveedor_id: 999999 }) === 404);
+      const n1 = await HC(E.jar, 'POST', '', base);
+      check('5D: el empleado anota una llamada (y puede anularla hoy)', n1.status === 201 && n1.json.medio === 'llamada' && n1.json.nota === base.nota && n1.json.puede_anular === true && !!n1.json.quien, JSON.stringify(n1.json));
+      const n2 = await HC(G2.jar, 'POST', '', { ...base, medio: 'visita', nota: 'Prueba: visita de ayer a la bodega', fecha: dias(1) });
+      check('5D: el gerente anota una visita de ayer (la fecha puede ser de antes)', n2.status === 201 && n2.json.medio === 'visita' && Math.abs(new Date(n2.json.fecha) - new Date(Date.now() - 864e5)) < 60e3);
+      const orden = (await lista()).contactos.map(c => c.id);
+      check('5D: el historial va del más reciente al más antiguo (por la fecha del contacto)', orden.indexOf(n1.json.id) < orden.indexOf(n2.json.id));
+      check('5D: anotar queda en la auditoría', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'contacto_anotado' AND "AudEntId" = $1 AND "AudDet"::jsonb->>'contacto_id' = $2`, [prv.id, String(n1.json.id)])).rowCount === 1);
+      const permisos = async jar => (await pedir(jar, '/api/me')).json.permisos;
+      check('5D: el permiso contactos.anular lo tienen el gerente y el administrador; el empleado no', (await permisos(G2.jar)).includes('contactos.anular')
+        && (await permisos(A.jar)).includes('contactos.anular') && !(await permisos(E.jar)).includes('contactos.anular'));
+      const AN = (jar, id, motivo = 'Prueba: lo anoté mal') => HC(jar, 'PATCH', `/${id}/anular`, { motivo });
+      check('5D: el empleado no anula lo que anotó otro (403) y no lo ve como anulable', (await AN(E.jar, n2.json.id)).status === 403
+        && (await lista()).contactos.find(c => c.id === n2.json.id)?.puede_anular === false);
+      check('5D: anular sin motivo o con campo de más -> 400', (await AN(E.jar, n1.json.id, 'x')).status === 400 && (await HC(E.jar, 'PATCH', `/${n1.json.id}/anular`, { motivo: 'Prueba ok', a: 1 })).status === 400);
+      const an = await AN(E.jar, n1.json.id);
+      check('5D: quien la anotó la anula el mismo día: sigue en el historial, con quién, cuándo y el motivo', an.status === 200 && !!an.json.anulado_en && an.json.anulado_motivo === 'Prueba: lo anoté mal'
+        && !!an.json.anulado_quien && an.json.puede_anular === false && (await lista()).contactos.some(c => c.id === n1.json.id), JSON.stringify(an.json));
+      check('5D: anularla otra vez -> 409; un WhatsApp no se anula (409); inexistente -> 404', (await AN(G2.jar, n1.json.id)).status === 409
+        && (await AN(G2.jar, wa.id)).status === 409 && (await AN(G2.jar, 999999)).status === 404);
+      check('5D: anular queda en la auditoría', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'contacto_anulado' AND "AudDet"::jsonb->>'contacto_id' = $1`, [String(n1.json.id)])).rowCount === 1);
+      // Una anotación del empleado de hace dos días: él ya no la anula; el gerente sí (siempre)
+      const yo = (await pedir(E.jar, '/api/me')).json.id;
+      const vieja = (await ngDb.query(`INSERT INTO "ContactoProveedor" ("ConPrvPrvId", "ConPrvMed", "ConPrvFec", "ConPrvNot", "ConPrvCreEn", "ConPrvCrePor")
+        VALUES ($1, 'correo', now() - interval '2 days', 'Prueba: correo viejo', now() - interval '2 days', $2) RETURNING "ConPrvId"`, [prv.id, yo])).rows[0].id;
+      check('5D: lo que anotó otro día ya no lo anula quien lo anotó (403); el gerente sí', (await AN(E.jar, vieja)).status === 403 && (await AN(G2.jar, vieja)).status === 200);
+      check('5D: el proveedor no anula (403)', (await AN(PC.jar, n2.json.id)).status === 403);
+      check('5D: nada se borra: la app no puede borrar anotaciones ni cambiar su nota', !(await comoApp(cfg.negocio, cfg.negocio.database, `DELETE FROM "ContactoProveedor" WHERE "ConPrvId" = ${n2.json.id}`)).ok
+        && !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE "ContactoProveedor" SET "ConPrvNot" = 'cambiada' WHERE "ConPrvId" = ${n2.json.id}`)).ok);
+      check('5D: la base exige el texto en los WhatsApp y la nota en lo anotado a mano', !(await comoApp(cfg.negocio, cfg.negocio.database, `INSERT INTO "ContactoProveedor" ("ConPrvPrvId", "ConPrvMed") VALUES (${prv.id}, 'llamada')`)).ok);
+    }
+
     console.log('\n── Resiliencia: si identidad se cae ──');
     hijos[0].kill(); await sleep(800);
     check('con identidad caída, quien ya tiene sesión sigue trabajando (solo se verifica la firma)', (await pedir(G2.jar, '/api/productos')).status === 200);
@@ -1479,6 +1595,7 @@ async function comoApp(c, db, sql) {
         await idDb.query('DELETE FROM "Cuenta" WHERE "CueId" = ANY($1)', [ids]);
         await ngDb.query('UPDATE "Proveedor" SET "PrvCueId" = NULL WHERE "PrvCueId" = ANY($1)', [ids]);   // 5B: cuentas de empresa de prueba
         await ngDb.query('UPDATE "Proveedor" SET "PrvTitCueId" = NULL WHERE "PrvTitCueId" = ANY($1)', [ids]);   // 5B.4: titulares de prueba
+        await ngDb.query('DELETE FROM "ContactoProveedor" WHERE "ConPrvCreEn" >= $1 OR "ConPrvNot" LIKE $2', [inicio, 'Prueba%']);   // 5D (lo anotado y los WhatsApp de las pruebas)
         await ngDb.query('DELETE FROM "ProveedorContacto" WHERE "PrvConCueId" = ANY($1)', [ids]);
         await ngDb.query('DELETE FROM "Auditoria" WHERE "AudCueId" = ANY($1)', [ids]);   // 5B.4: lo que hizo un titular de prueba
         await ngDb.query('DELETE FROM "Perfil" WHERE "PerCueId" = ANY($1)', [ids]);
@@ -1491,6 +1608,7 @@ async function comoApp(c, db, sql) {
         await ngDb.query(`DELETE FROM "ProveedorArticuloPrecio" WHERE "PrvArtPrePrvArtId" IN (SELECT "PrvArtId" FROM "ProveedorArticulo" WHERE "PrvArtNom" LIKE 'Prueba %')`);
         await ngDb.query(`DELETE FROM "ProveedorArticulo" WHERE "PrvArtNom" LIKE 'Prueba %'`);
         await ngDb.query(`DELETE FROM "Caracteristica" WHERE "CarNom" LIKE 'Prueba %'`);
+        await ngDb.query(`DELETE FROM "PlantillaMensaje" WHERE "PlaMenNom" LIKE 'Prueba %'`);   // 5C
         await ngDb.query(`DELETE FROM "Categoria" WHERE "CatNom" LIKE 'Prueba %'`);
         await ngDb.query(`DELETE FROM "Auditoria" WHERE "AudEnt" = 'producto' AND "AudCreEn" >= $1`, [inicio]);
         await ngDb.query('UPDATE "Proveedor" SET "PrvAct" = true WHERE NOT "PrvAct"');
