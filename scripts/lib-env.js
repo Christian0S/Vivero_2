@@ -12,16 +12,20 @@ function leerEnv() {
   }
   return out;
 }
-// Variables del sistema que Node necesita para arrancar (sobre todo en Windows)
+// Variables del sistema que Node necesita para arrancar (sobre todo en Windows).
+// EN: System variables Node needs to start (mostly on Windows).
 const SISTEMA = ['PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'COMSPEC', 'LANG', 'NODE_ENV'];
 
 const COMUN = ['PG_HOST', 'PG_PORT', 'NODE_ENV', 'ACCESS_TTL_SECONDS'];
 const POR_SERVICIO = {
   identidad: [...COMUN, 'IDENTIDAD_DB', 'IDENTIDAD_USER', 'IDENTIDAD_PASSWORD', 'JWT_PRIVATE_KEY_FILE', 'JWT_PUBLIC_KEY_FILE', 'APP_ORIGENES', 'APP_PORT',
-    'SMTP_HOST', 'SMTP_PUERTO', 'SMTP_USUARIO', 'SMTP_CLAVE', 'SMTP_REMITENTE'],   // el correo lo envía solo identidad (nombre y logo: de Parámetros)
+    // Solo identidad envía correos (nombre y logo: de Parámetros).
+    // EN: Only identity sends email (name and logo come from Settings).
+    'SMTP_HOST', 'SMTP_PUERTO', 'SMTP_USUARIO', 'SMTP_CLAVE', 'SMTP_REMITENTE'],
   negocio: [...COMUN, 'NEGOCIO_DB', 'NEGOCIO_USER', 'NEGOCIO_PASSWORD', 'JWT_PUBLIC_KEY_FILE', 'IDENTIDAD_URL', 'IMAGENES_SUBIDAS_DIR'],
 };
-// 'extra' permite a las pruebas sobreescribir (puertos, etc.)
+// «extra» permite a las pruebas sobrescribir valores (puertos, etc.).
+// EN: «extra» lets tests override values (ports, etc.).
 function envPara(servicio, extra = {}) {
   const archivo = leerEnv(), env = {};
   for (const [k, v] of Object.entries(process.env)) if (SISTEMA.includes(k.toUpperCase())) env[k] = v;

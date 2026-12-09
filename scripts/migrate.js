@@ -1,22 +1,25 @@
-// Aplica las migraciones pendientes de cada base, en orden, y ajusta permisos.   Uso: npm run db:migrate
+// Aplica las migraciones pendientes de cada base, en orden, y ajusta permisos. Uso: npm run db:migrate
+// EN: Applies each database's pending migrations in order and sets grants. Usage: npm run db:migrate
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { Client } = require('pg');
 const cfg = require('../src/config');
 cfg.exigir(['PG_ADMIN_PASSWORD', 'IDENTIDAD_DB', 'IDENTIDAD_USER', 'NEGOCIO_DB', 'NEGOCIO_USER']);
 
 const BASES = [
-  { nombre: 'identidad', c: cfg.identidad, dir: 'migrations/identidad', soloInsercion: ['BitacoraSeguridad'] },
+  { nombre: 'identidad', c: cfg.identidad, dir: 'migrations/identity', soloInsercion: ['BitacoraSeguridad'] },
   // Archivo: la app puede insertar y leer, y solo marcar como eliminado (nunca borrar ni cambiar la huella)
   // ProductoFoto: igual, y además puede cambiar cuál es la foto principal
-  { nombre: 'negocio', c: cfg.negocio, dir: 'migrations/negocio', soloInsercion: ['Auditoria', 'NotificacionQuitada', 'ProveedorArticuloPrecio'],
-    // Archivo.ArcRut solo cambia al mover un repositorio (queda en la auditoría)
+  { nombre: 'negocio', c: cfg.negocio, dir: 'migrations/business', soloInsercion: ['Auditoria', 'NotificacionQuitada', 'ProveedorArticuloPrecio'],
+    // Archivo.ArcRut solo cambia al mover un repositorio (queda en la auditoría).
+    // EN: Archivo.ArcRut only changes when a repository moves (audited).
     soloColumnas: { Archivo: ['ArcEliEn', 'ArcEliPor', 'ArcBorEn', 'ArcRut'], ProductoFoto: ['ProFotPri', 'ProFotEliEn', 'ProFotEliPor'], UsuarioDocumento: ['UsuDocEliEn', 'UsuDocEliPor'],
-      // 5B.4: historial de personas de contacto: no se borra; al salir una persona se cierra su fila con la copia final de sus datos
-      // 5B.14: catálogo del proveedor: se edita y se desactiva, nunca se borra
-      // 5B.15: proveedores de cada producto: se activan y desactivan, nunca se borran
+      // Historial de personas de contacto: no se borra; al salir una persona se cierra su fila con la copia final de
+      // sus datos.
+      // Catálogo del proveedor: se edita y se desactiva, nunca se borra.
+      // Proveedores de cada producto: se activan y desactivan, nunca se borran.
       Abastecimiento: ['AbaPrvArtId', 'AbaAct', 'AbaActEn', 'AbaActPor'],
-      // 5C: plantillas de WhatsApp: se editan y se desactivan, nunca se borran
-      // 5D: historial de contacto: no se borra ni se cambia; solo se anula (con motivo)
+      // Plantillas de WhatsApp: se editan y se desactivan, nunca se borran.
+      // Historial de contacto: no se borra ni se cambia; solo se anula (con motivo).
       ContactoProveedor: ['ConPrvAnuEn', 'ConPrvAnuPor', 'ConPrvAnuMot'],
       PlantillaMensaje: ['PlaMenNom', 'PlaMenUso', 'PlaMenTex', 'PlaMenAct', 'PlaMenActEn', 'PlaMenActPor'],
       ProveedorArticulo: ['PrvArtCatId', 'PrvArtNom', 'PrvArtDes', 'PrvArtUni', 'PrvArtPreUni', 'PrvArtImaArc', 'PrvArtAct', 'PrvArtActEn', 'PrvArtActPor'],
@@ -26,7 +29,8 @@ const BASES = [
       { titulo: 'Proveedores con teléfono sin formato internacional (corrígelos desde Proveedores)',
       sql: `SELECT "PrvNom", "PrvTel" FROM "Proveedor" WHERE "PrvTel" IS NOT NULL AND "PrvTel" !~ '^\\+[1-9][0-9]{7,14}$' ORDER BY "PrvNom"` }] },
 ];
-const normalizar = s => s.replace(/\r\n/g, '\n');   // que Windows (CRLF) no cambie la huella
+// Que Windows (CRLF) no cambie la huella. | EN: Keep Windows (CRLF) from changing the hash.
+const normalizar = s => s.replace(/\r\n/g, '\n');
 const huella = s => crypto.createHash('sha256').update(normalizar(s)).digest('hex');
 
 (async () => {
@@ -40,7 +44,8 @@ const huella = s => crypto.createHash('sha256').update(normalizar(s)).digest('he
     const hechas = new Map((await cl.query('SELECT "MigNom", "MigHue" FROM "Migracion"')).rows.map(r => [r.MigNom, r.MigHue]));
     const dir = path.join(__dirname, '..', b.dir);
     let nuevas = 0;
-    // .sql: se ejecuta tal cual. .js: un paso que además toca archivos (exporta async (cliente, { raiz }) y corre en la misma transacción)
+    // .sql se ejecuta tal cual; .js además toca archivos (exporta async (cliente, { raiz }), misma transacción).
+    // EN: .sql runs as is; .js also touches files (exports async (cliente, { raiz }), same transaction).
     for (const f of fs.readdirSync(dir).filter(x => /\.(sql|js)$/.test(x)).sort()) {
       const sql = fs.readFileSync(path.join(dir, f), 'utf8'), h = huella(sql);
       if (hechas.has(f)) {
@@ -57,19 +62,22 @@ const huella = s => crypto.createHash('sha256').update(normalizar(s)).digest('he
       nuevas++; console.log(`  aplicada ${b.nombre}/${f}`);
     }
 
-    // Permisos del usuario de la app: leer y escribir datos, sin tocar la estructura
+    // Permisos del usuario de la aplicación: leer y escribir datos, sin tocar la estructura.
+    // EN: App user grants: read and write data, never the schema.
     const rol = cl.escapeIdentifier(b.c.user);
     await cl.query(`REVOKE ALL ON SCHEMA public FROM PUBLIC`);
     await cl.query(`GRANT USAGE ON SCHEMA public TO ${rol}`);
     await cl.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${rol}`);
     await cl.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${rol}`);
     await cl.query(`REVOKE ALL ON TABLE "Migracion" FROM ${rol}`);
-    for (const t of b.soloInsercion) await cl.query(`REVOKE UPDATE, DELETE, TRUNCATE ON TABLE ${cl.escapeIdentifier(t)} FROM ${rol}`); // registros inalterables
+    // Registros inalterables. | EN: Tamper-proof records.
+    for (const t of b.soloInsercion) await cl.query(`REVOKE UPDATE, DELETE, TRUNCATE ON TABLE ${cl.escapeIdentifier(t)} FROM ${rol}`);
     for (const [t, cols] of Object.entries(b.soloColumnas || {})) {
       await cl.query(`REVOKE UPDATE, DELETE, TRUNCATE ON TABLE ${cl.escapeIdentifier(t)} FROM ${rol}`);
       await cl.query(`GRANT UPDATE (${cols.map(c => cl.escapeIdentifier(c)).join(', ')}) ON TABLE ${cl.escapeIdentifier(t)} TO ${rol}`);
     }
-    // Avisos de calidad de datos: informan, no detienen nada
+    // Avisos de calidad de datos: informan, no detienen nada.
+    // EN: Data quality warnings: they report, never stop anything.
     for (const a of b.avisos || []) {
       const filas = (await cl.query(a.sql)).rows;
       if (filas.length) { console.warn(`  ⚠ ${a.titulo}:`); filas.forEach(f => console.warn('    - ' + Object.values(f).map(v => v ?? '(vacío)').join(' · '))); }

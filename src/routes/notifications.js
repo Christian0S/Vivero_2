@@ -1,0 +1,115 @@
+// Notificaciones calculadas al momento según los permisos de quien pregunta. Reglas actuales: stock bajo, datos de
+// contacto del catálogo sin llenar y repositorios sin ubicación disponible; la Fase 8 agrega entregas por confirmar y
+// calificaciones pendientes.
+const express = require('express');
+const { exigirSesion, tiene } = require('../../shared/auth');
+const repos = require('../repositories');
+
+const NOMBRE_CONTACTO = { 'empresa.whatsapp': 'WhatsApp', 'empresa.telefono': 'teléfono', 'empresa.direccion': 'dirección', 'empresa.ciudad': 'ciudad', 'empresa.horario': 'horario', 'empresa.correo': 'correo' };
+const CONTACTO_CATALOGO = Object.keys(NOMBRE_CONTACTO);
+
+// Pregunta a identidad por la seguridad de la propia cuenta (con su token); corto, no demora la campana.
+// EN: Asks identity about the user's own account security (with their token); short, so the bell is not delayed.
+const seguridad = async req => {
+  try {
+    const r = await fetch(`${process.env.IDENTIDAD_URL || 'http://127.0.0.1:3001'}/interno/mi-seguridad`,
+      { headers: { Authorization: `Bearer ${req.cookies.access}` }, signal: AbortSignal.timeout(2000) });
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+};
+
+module.exports = ({ negocio }) => {
+  const r = express.Router();
+  r.get('/', exigirSesion(), async (req, res) => {
+    const avisos = [];
+    if (req.usuario.permisos.includes('inventario.ver')) {
+      const { n } = await negocio.get('SELECT COUNT(*) n FROM "Producto" WHERE "ProAct" AND "ProSto" <= "ProStoMin"');
+      // El detalle nombra el caso más urgente con sus unidades (disponibles de mínimo).
+      // EN: The detail names the most urgent case with its units (available of minimum).
+      const u = n > 0 && await negocio.get('SELECT "ProNom", "ProSto", "ProStoMin" FROM "Producto" WHERE "ProAct" AND "ProSto" <= "ProStoMin" ORDER BY ("ProSto" - "ProStoMin"), "ProNom" LIMIT 1');
+      const und = x => `${Number(x).toLocaleString('es-CO')} und.`;
+      if (n > 0) avisos.push({ id: 'stock_bajo', tipo: 'stock_bajo', titulo: `${n} producto${n === 1 ? '' : 's'} con pocas unidades`,
+        detalle: `Más urgente: ${u.nombre} (${und(u.stock)} de ${und(u.stock_minimo)} mínimas)`, enlace: '#/inventario?bajo=1' });
+    }
+    // Datos de contacto del catálogo público: si falta alguno, quien maneja Parámetros sabe qué llenar.
+    // EN: Public catalog contact data: if any is missing, the Settings admin knows what to fill.
+    if (req.usuario.permisos.includes('parametros.admin')) {
+      const vacios = new Set((await negocio.all(`SELECT "ParCla" FROM "Parametro" WHERE "ParCla" = ANY($1) AND "ParPub" AND btrim("ParVal") = ''`, [CONTACTO_CATALOGO])).map(f => f.clave));
+      const faltan = CONTACTO_CATALOGO.filter(c => vacios.has(c)).map(c => NOMBRE_CONTACTO[c]);
+      if (faltan.length) avisos.push({ id: 'contacto_catalogo', tipo: 'contacto_catalogo', titulo: 'Faltan datos de contacto en el catálogo',
+        detalle: `Completa en Parámetros: ${faltan.join(', ')}`, enlace: '#/parametros' });
+    }
+    if (req.usuario.permisos.includes('repositorios.admin')) {
+      const malos = (await negocio.all('SELECT "RepCod", "RepNom", "RepUbi" FROM "Repositorio" WHERE "RepEliEn" IS NULL ORDER BY "RepSec"')).filter(x => repos.estadoUbicacion(x) !== 'ok');
+      if (malos.length) avisos.push({ id: 'repositorios', tipo: 'repositorios', titulo: 'Hay repositorios donde no se pueden guardar archivos',
+        detalle: `Revisa la ubicación de: ${malos.map(x => x.nombre).join(', ')}`, enlace: '#/repositorios' });
+    }
+    // Cambió la persona de contacto de una empresa proveedora (últimos 30 días). Lo ven quienes administran
+    // proveedores (administrador y gerente), salvo quien hizo el cambio. Cada uno se quita por separado.
+    if (tiene(req.usuario, 'proveedores.editar')) {
+      const cambios = await negocio.all(`SELECT "AudId", "AudDet", "AudCreEn" FROM "Auditoria" WHERE "AudAcc" = 'contacto_cambiado' AND "AudEnt" = 'proveedor'
+        AND "AudCreEn" > now() - interval '30 days' AND "AudCueId" IS DISTINCT FROM $1 ORDER BY "AudId" DESC LIMIT 10`, [req.usuario.id]);
+      for (const c of cambios) {
+        let d; try { d = JSON.parse(c.detalle); } catch { continue; }
+        const cuando = new Date(c.creado_en).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+        const quien = d.por === 'titular' ? 'el titular de la empresa' : 'el administrador';
+        avisos.push({ id: `contacto_cambiado:${c.id}`, tipo: 'contacto_cambiado',
+          titulo: d.antes ? `Cambió el personal de ${d.empresa}` : `Nuevo personal en ${d.empresa}`,
+          detalle: (d.antes ? `Antes: ${d.antes}. Ahora: ${d.despues}. Lo cambió ${quien} el ${cuando}.` : `${d.despues}. La registró ${quien} el ${cuando}.`).replace(/\.\.$/, '.'),
+          enlace: '#/proveedores', descartable: true });
+      }
+      // Un proveedor agregó un artículo o cambió un precio (30 días; solo lo que hizo el proveedor).
+      // EN: A supplier added an item or changed a price (30 days; only the supplier's own actions).
+      const catalogo = await negocio.all(`SELECT "AudId", "AudAcc", "AudDet", "AudEntId" FROM "Auditoria" WHERE "AudAcc" IN ('articulo_creado', 'articulo_modificado') AND "AudEnt" = 'proveedor'
+        AND "AudCreEn" > now() - interval '30 days' AND "AudDet" LIKE '%"por":"proveedor"%' ORDER BY "AudId" DESC LIMIT 20`);
+      const pesos = v => `$${Number(v).toLocaleString('es-CO', { maximumFractionDigits: 2 })}`;
+      for (const c of catalogo) {
+        let d; try { d = JSON.parse(c.detalle); } catch { continue; }
+        const base = { id: `catalogo:${c.id}`, tipo: 'catalogo', enlace: `#/proveedores?detalle=${c.entidad_id}`, descartable: true };
+        if (c.accion === 'articulo_creado') avisos.push({ ...base, titulo: `Nuevo artículo de ${d.empresa}`,
+          detalle: `${d.nombre}: ${pesos(d.precio)} por ${String(d.unidad).toLowerCase()} · ${d.categoria}${d.categoriaNueva ? ' (categoría nueva para este proveedor)' : ''}` });
+        else if (d.cambios?.precio) avisos.push({ ...base, titulo: `${d.empresa} cambió un precio`,
+          detalle: `${d.nombre}: antes ${pesos(d.cambios.precio[0])}, ahora ${pesos(d.cambios.precio[1])}` });
+      }
+    }
+    // Alguien desactivó o activó un proveedor (30 días): lo ven quienes editan proveedores, salvo el autor.
+    // EN: Someone deactivated or activated a supplier (30 days): shown to supplier editors, except the author.
+    if (tiene(req.usuario, 'proveedores.editar')) {
+      const estados = await negocio.all(`SELECT a."AudId", a."AudAcc", a."AudDet", a."AudEntId", a."AudCreEn",
+          nullif(trim(coalesce(f."PerNom", '') || ' ' || coalesce(f."PerApe", '')), '') AS quien
+        FROM "Auditoria" a LEFT JOIN "Perfil" f ON f."PerCueId" = a."AudCueId"
+        WHERE a."AudAcc" IN ('proveedor_desactivado', 'proveedor_activado') AND a."AudEnt" = 'proveedor'
+          AND a."AudCreEn" > now() - interval '30 days' AND a."AudCueId" IS DISTINCT FROM $1 ORDER BY a."AudId" DESC LIMIT 10`, [req.usuario.id]);
+      for (const c of estados) {
+        let d; try { d = JSON.parse(c.detalle); } catch { continue; }
+        const cuando = new Date(c.creado_en).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+        const desactivado = c.accion === 'proveedor_desactivado';
+        avisos.push({ id: `proveedor_estado:${c.id}`, tipo: 'proveedor_estado', titulo: `${desactivado ? 'Se desactivó' : 'Se activó de nuevo'} ${d.empresa}`,
+          detalle: `${desactivado ? `Motivo: ${String(d.motivo).replace(/\.$/, '')}. ` : ''}Lo hizo ${c.quien || 'otra persona'} el ${cuando}.`.replace(/\.\.$/, '.'), enlace: `#/proveedores?detalle=${c.entidad_id}`, descartable: true });
+      }
+    }
+    // Aviso de seguridad para TODOS (también proveedores): su contraseña se cambió en los últimos 7 días.
+    // Lo da identidad; si no responde, la campana sigue sin este aviso. Se puede quitar (queda en la base).
+    const seg = await seguridad(req);
+    if (seg?.claveCambiada) {
+      const { fecha, equipo } = seg.claveCambiada;
+      const cuando = new Date(fecha).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+      avisos.unshift({ id: `clave_cambiada:${new Date(fecha).toISOString()}`, tipo: 'clave_cambiada', titulo: 'Tu contraseña se cambió',
+        detalle: `El ${cuando} desde ${equipo}. Si no fuiste tú, avísale de inmediato al administrador.`, enlace: '#/perfil', descartable: true });
+    }
+    // Los avisos que la persona ya quitó no vuelven a salir (en ningún equipo).
+    // EN: Notices the person dismissed never come back (on any device).
+    const quitados = new Set((await negocio.all('SELECT "NotQuiAvi" FROM "NotificacionQuitada" WHERE "NotQuiCueId" = $1', [req.usuario.id])).map(x => x.aviso));
+    const vigentes = avisos.filter(i => !(i.descartable && quitados.has(i.id)));
+    res.json({ total: vigentes.length, items: vigentes });
+  });
+  // Quitar un aviso (solo los que se pueden quitar); repetirlo no hace daño.
+  // EN: Dismiss a notice (only dismissible ones); repeating it is harmless.
+  r.post('/quitar', exigirSesion(), async (req, res) => {
+    const id = typeof req.body?.id === 'string' ? req.body.id : '';
+    if (!/^(clave_cambiada:[0-9A-Za-z:.-]{1,60}|(contacto_cambiado|catalogo|proveedor_estado):[1-9][0-9]{0,18})$/.test(id)) return res.status(400).json({ error: 'Ese aviso no se puede quitar' });
+    await negocio.run('INSERT INTO "NotificacionQuitada" ("NotQuiCueId", "NotQuiAvi") VALUES ($1, $2) ON CONFLICT DO NOTHING', [req.usuario.id, id]);
+    res.json({ quitado: id });
+  });
+  return r;
+};

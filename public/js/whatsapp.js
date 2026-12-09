@@ -1,44 +1,50 @@
-// Paso 5C: escribir a un proveedor por WhatsApp con una plantilla.
-// Se elige la plantilla, el mensaje aparece lleno con los datos del proveedor (y del producto, si se escribe desde el Inventario),
-// se puede ajustar solo para ese envío y «Abrir WhatsApp» abre el chat con el mensaje listo: la persona lo envía desde su WhatsApp.
-// Cada mensaje abierto queda en la auditoría y en el historial de contacto del proveedor (POST /plantillas/envio).
+// Escribir a un proveedor por WhatsApp con una plantilla. Se elige la plantilla, el mensaje aparece lleno con los datos
+// del proveedor (y del producto, si se escribe desde el Inventario), se puede ajustar solo para ese envío y «Abrir
+// WhatsApp» abre el chat con el mensaje listo: la persona lo envía desde su WhatsApp. Cada mensaje abierto queda en la
+// auditoría y en el historial de contacto del proveedor (POST /plantillas/envio).
 import { api } from './api.js';
-import { esc, dialogo, fmtTel, urlWhatsapp, toast } from './ui.js';
+import { esc, dialogo, formatoTel, urlWhatsapp, mostrarAviso } from './ui.js';
 
-let cache = null;   // { variables, usos, plantillas, ... } mientras dure la página
+// { variables, usos, plantillas, ... } mientras dure la página.
+// EN: { variables, usos, plantillas, ... } for the page's lifetime.
+let cache = null;
 export const olvidarPlantillas = () => { cache = null; };
 export const cargarPlantillas = async () => (cache ??= await api('/plantillas'));
 let empresa = null;
 const nombreEmpresa = async () => (empresa ??= (await api('/catalogo/info').catch(() => ({}))).nombre || 'nuestra empresa');
 
-// *negrita*, _cursiva_ y ~tachado~ como los muestra WhatsApp; el texto se escapa primero
+// *negrita*, _cursiva_ y ~tachado~ como los muestra WhatsApp; el texto se escapa primero.
+// EN: *bold*, _italic_ and ~strike~ as WhatsApp shows them; text is escaped first.
 export const formatoWhatsapp = t => esc(t)
   .replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>').replace(/(^|[^\w])_([^_\n]+)_(?=[^\w]|$)/g, '$1<em>$2</em>').replace(/~([^~\n]+)~/g, '<s>$1</s>')
   .replace(/\n/g, '<br>');
-// Reemplaza {dato} por su valor; un dato sin valor se deja tal cual (se ve y se puede corregir)
+// Reemplaza {dato} por su valor; un dato sin valor se deja tal cual (se ve y se puede corregir).
+// EN: Replaces {dato} with its value; missing ones stay as is (visible and fixable).
 export const llenar = (texto, datos) => texto.replace(/\{(\w+)\}/g, (m, k) => (datos[k] != null && datos[k] !== '' ? datos[k] : m));
 export const usaProducto = (texto, variables) => variables.filter(v => v.producto).some(v => texto.includes(`{${v.clave}}`));
 export const fechaHoy = () => new Date().toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' });
 const primerNombre = s => String(s || '').trim().split(/\s+/)[0] || '';
 
-// proveedor: { id, nombre, whatsapp, activo }; producto (opcional): { id, nombre, articulo }
-export async function escribirWhatsapp({ proveedor, producto = null, user }) {
+// proveedor: { id, nombre, whatsapp, activo }; producto (opcional): { id, nombre, articulo }.
+// EN: proveedor: { id, nombre, whatsapp, activo }; producto (optional): { id, nombre, articulo }.
+export async function escribirWhatsapp({ proveedor, producto = null, usuario }) {
   let datosBase, personas;
   try {
     [datosBase, personas] = await Promise.all([cargarPlantillas(), api(`/proveedores/${proveedor.id}/contactos`).catch(() => [])]);
-  } catch (ex) { toast(ex.message, 'error'); return; }
+  } catch (ex) { mostrarAviso(ex.message, 'error'); return; }
   const { variables, plantillas, max_envio: maximo } = datosBase;
   const quien = personas.find(h => h.tipo === 'contacto' && h.vigente) || personas.find(h => h.tipo === 'titular' && h.vigente);
   const datos = {
     proveedor: proveedor.nombre, contacto: primerNombre(quien?.nombre) || proveedor.nombre, empresa: await nombreEmpresa(),
-    mi_nombre: user?.nombreCorto || user?.nombre || '', fecha: fechaHoy(),
+    mi_nombre: usuario?.nombreCorto || usuario?.nombre || '', fecha: fechaHoy(),
     producto: producto?.nombre || '', articulo: producto?.articulo || producto?.nombre || '',
   };
-  // Sin producto no se ofrecen las plantillas que lo necesitan (quedarían con «{producto}» sin llenar)
+  // Sin producto no se ofrecen las plantillas que lo necesitan (quedaría «{producto}» sin llenar).
+  // EN: Without a product, templates that need one are hidden («{producto}» would stay unfilled).
   const usables = plantillas.filter(p => producto || !usaProducto(p.texto, variables));
   const inicial = (producto && usables.find(p => p.uso === 'disponibilidad')) || usables.find(p => p.uso === 'saludo') || usables[0];
   const d = dialogo(`<h2>Escribir a ${esc(proveedor.nombre)}</h2>
-    <p class="muted" style="margin:.2rem 0 .8rem">WhatsApp ${esc(fmtTel(proveedor.whatsapp))}${producto ? ` · sobre <strong>${esc(producto.nombre)}</strong>` : ''}</p>
+    <p class="muted" style="margin:.2rem 0 .8rem">WhatsApp ${esc(formatoTel(proveedor.whatsapp))}${producto ? ` · sobre <strong>${esc(producto.nombre)}</strong>` : ''}</p>
     ${proveedor.activo === false ? '<p class="notice warn" style="margin-bottom:.8rem">Este proveedor está <strong>inactivo</strong>: no se le pueden hacer pedidos. Puedes escribirle igual.</p>' : ''}
     <div class="form-grid wa-escribir" data-sin-aviso>
       <div class="field"><label for="wa-pla">Plantilla</label><select class="input" id="wa-pla">
@@ -69,7 +75,7 @@ export async function escribirWhatsapp({ proveedor, producto = null, user }) {
     // el enlace abre WhatsApp por sí solo; el registro va aparte y, si falla, no lo impide
     // 5D: d.registro deja esperar el registro (la ficha del proveedor recarga su historial de contacto al cerrar)
     d.registro = api('/plantillas/envio', { method: 'POST', body: { proveedor_id: proveedor.id, plantilla_id: plantilla()?.id ?? null, producto_id: producto?.id ?? null, texto } })
-      .catch(ex => toast(`El mensaje se abrió, pero no quedó registrado: ${ex.message}`, 'error'));
+      .catch(ex => mostrarAviso(`El mensaje se abrió, pero no quedó registrado: ${ex.message}`, 'error'));
     setTimeout(() => d.close(true), 0);
   });
   poner();

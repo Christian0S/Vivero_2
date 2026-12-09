@@ -1,25 +1,30 @@
-// Utilidades de interfaz compartidas: formato, iconos, esqueletos, avisos.
+// Utilidades de interfaz compartidas: formato, íconos, esqueletos y avisos.
+// EN: Shared UI helpers: formatting, icons, skeletons and toasts.
 import { api, guardadoEnCurso } from './api.js';
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-export const money = n => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(n || 0);
+export const moneda = n => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(n || 0);
 export const fechaCorta = s => s ? new Date(s + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
-// 5B.4: fecha sin hora para tablas (la hora completa va en el globo)
+// Fecha sin hora para tablas (la hora completa va en el globo).
+// EN: Date without time for tables (full time goes in the tooltip).
 export const fechaDia = s => (s ? new Date(s).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 export const fechaHora = s => s ? new Date(s).toLocaleString('es-CO', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Nunca';
-// Avatar: la foto si existe; si no (o si falla al cargar), las iniciales
+// Avatar: la foto si existe; si no (o si falla al cargar), las iniciales.
+// EN: Avatar: the photo if any; otherwise (or if it fails to load), the initials.
 export const avatar = (nombre, fotoUrl, extra = '') => {
-  const ini = initials(nombre);
+  const ini = iniciales(nombre);
   return `<span class="avatar ${extra}" data-ini="${esc(ini)}">${fotoUrl ? `<img src="${esc(fotoUrl)}" alt="">` : esc(ini)}</span>`;
 };
 export const BOTON_TEMA = '<button class="theme-btn" type="button" data-tema-toggle aria-label="Cambiar entre modo claro y oscuro" title="Modo claro / oscuro"><svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/></svg><svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>';
-// Teléfonos: se guardan en formato internacional (+573101234567); aquí se muestran legibles y se arman los enlaces
-export const fmtTel = e => {
+// Teléfonos: se guardan como +573101234567; aquí se muestran legibles y se arman los enlaces.
+// EN: Phones: stored as +573101234567; shown readable here and links are built.
+export const formatoTel = e => {
   const m = /^\+57(3\d{2})(\d{3})(\d{4})$/.exec(e || '') || /^\+57(60\d)(\d{3})(\d{4})$/.exec(e || '');
   return m ? `+57 ${m[1]} ${m[2]} ${m[3]}` : (e || '');
 };
-// 5B.11: en todo campo de teléfono solo se escriben números (y + al inicio, espacios, guiones, paréntesis), con un tope de dígitos:
-// 10 sin indicativo; 12 si empieza por 57 (Colombia); con «+», el indicativo del país y hasta 10 dígitos (13 en total).
-// Largo del indicativo del país: 1 dígito (1, 7), 2 (lista de la UIT) o 3 (los demás). Igual en compartido/telefonos.js.
+// En todo campo de teléfono solo se escriben números (y + al inicio, espacios, guiones, paréntesis), con un tope de
+// dígitos: 10 sin indicativo; 12 si empieza por 57 (Colombia); con «+», el indicativo del país y hasta 10 dígitos (13
+// en total). Largo del indicativo del país: 1 dígito (1, 7), 2 (lista de la UIT) o 3 (los demás). Igual en
+// shared/phones.js.
 const largoIndicativo = d => (/^[17]/.test(d) ? 1 : /^(2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58])/.test(d) ? 2 : 3);
 export function limpiarTel(v) {
   const s = String(v).replace(/[^\d+\s()-]/g, '').replace(/(?!^)\+/g, '');
@@ -31,29 +36,31 @@ export function limpiarTel(v) {
   return out;
 }
 if (typeof document !== 'undefined') document.addEventListener('input', e => {
-  const el = e.target;
-  if (el.type !== 'tel') return;
-  const limpio = limpiarTel(el.value);
-  if (limpio === el.value) return;
-  const pos = Math.max(0, (el.selectionStart ?? limpio.length) - (el.value.length - limpio.length));
-  el.value = limpio; el.setSelectionRange(pos, pos);
-}, true);   // antes que los demás: el aviso de repetidos ya lee el valor limpio
+  const objetivo = e.target;
+  if (objetivo.type !== 'tel') return;
+  const limpio = limpiarTel(objetivo.value);
+  if (limpio === objetivo.value) return;
+  const pos = Math.max(0, (objetivo.selectionStart ?? limpio.length) - (objetivo.value.length - limpio.length));
+  objetivo.value = limpio; objetivo.setSelectionRange(pos, pos);
+// Antes que los demás: el aviso de repetidos ya lee el valor limpio.
+// EN: Before the others: the duplicate check already reads the clean value.
+}, true);
 export const urlWhatsapp = (e164, texto = '') => `https://wa.me/${String(e164).replace(/\D/g, '')}${texto ? '?text=' + encodeURIComponent(texto) : ''}`;
 export const norm = s => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-export const initials = n => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
-export const debounce = (fn, ms = 150) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+export const iniciales = n => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+export const conPausa = (fn, ms = 150) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
 export const ESTADOS = {
   solicitada: ['Solicitada', 'info'], cotizada: ['Cotizada', 'info'], aceptada: ['Aceptada', 'info'],
   en_entrega: ['En entrega', 'warn'], por_validar: ['Por validar', 'warn'],
   completada: ['Completada', 'ok'], calificada: ['Calificada', 'ok'], rechazada: ['Rechazada', 'danger'],
 };
-export const estadoBadge = e => { const [t, c] = ESTADOS[e] || [e, '']; return `<span class="badge ${c}">${esc(t)}</span>`; };
+export const etiquetaEstado = e => { const [t, c] = ESTADOS[e] || [e, '']; return `<span class="badge ${c}">${esc(t)}</span>`; };
 
-export const stars = (r, n) => {
+export const estrellas = (r, n) => {
   if (r == null) return '<span class="muted">Sin calificaciones</span>';
-  const full = Math.round(r);
-  return `<span class="stars" aria-label="${r} de 5">${'★'.repeat(full)}<span class="off">${'★'.repeat(5 - full)}</span></span> <small class="muted">${Number(r).toFixed(1)}${n ? ` (${n})` : ''}</small>`;
+  const llenas = Math.round(r);
+  return `<span class="stars" aria-label="${r} de 5">${'★'.repeat(llenas)}<span class="off">${'★'.repeat(5 - llenas)}</span></span> <small class="muted">${Number(r).toFixed(1)}${n ? ` (${n})` : ''}</small>`;
 };
 
 const P = {
@@ -105,15 +112,16 @@ const P = {
   pinterest: '<circle cx="12" cy="12" r="9"/><path d="M11 8.5c3.5-1 5.5 1.2 4.6 3.8-.7 2-2.8 2.4-3.9 1.2M11.6 10.5L9.5 20"/>',
   threads: '<path d="M16.5 11.2C16 8.5 14.3 7.5 12.3 7.5 9.6 7.5 8 9.6 8 12s1.6 4.5 4.3 4.5c3 0 4.2-2.6 3.4-4.5-1-2.2-5.2-2-5.3.3 0 1.4 1.5 2 2.7 1.7"/><path d="M19.5 9C18.4 5.4 15.6 3.5 12 3.5 7 3.5 4 7.3 4 12s3 8.5 8 8.5c3.6 0 6.3-1.8 7.4-5"/>',
 };
-// Botón de solo ícono con su descripción: se ve al pasar el mouse o al enfocarlo con el teclado (y la lee el lector de pantalla)
-// texto: lo que dice el globo ("Editar"); etiqueta: lo que oye el lector de pantalla ("Editar Helecho")
-// Lo mismo, pero como enlace (WhatsApp, correo, descargar)
+// Como botonIcono, pero como enlace (WhatsApp, correo, descargar). | EN: Like botonIcono, but as a link.
 export const enlaceIcono = (nombre, texto, href, attrs = '', etiqueta = texto) =>
   `<a class="btn icon-sm" href="${esc(href)}" aria-label="${esc(etiqueta)}" data-tip="${esc(texto)}" ${attrs}>${icon(nombre)}</a>`;
-// La papelera es una acción de borrar: su globo va en rojo (data-peligro)
+// Botón de solo ícono con su descripción: se ve al pasar el mouse o al enfocarlo con el teclado (y la lee el lector de
+// pantalla). texto: lo que dice el globo («Editar»); etiqueta: lo que oye el lector de pantalla («Editar Helecho»).
+// La papelera es una acción de borrar: su globo va en rojo (data-peligro).
 export const botonIcono = (nombre, texto, attrs = '', etiqueta = texto) =>
   `<button class="btn icon-sm" type="button" aria-label="${esc(etiqueta)}" data-tip="${esc(texto)}" ${nombre === 'trash' ? 'data-peligro ' : ''}${attrs}>${icon(nombre)}</button>`;
-// Globos: si a la derecha del botón no cabe el texto, sale a la izquierda. Solo los que van a la derecha (los demás ya tienen su lugar).
+// Globos: si a la derecha no cabe el texto, sale a la izquierda (solo los que van a la derecha).
+// EN: Tooltips: if the text does not fit on the right, show it on the left (right-side ones only).
 function ladoDelGlobo(e) {
   const b = e.target.closest?.('[data-tip]');
   if (!b) return;
@@ -125,33 +133,35 @@ function ladoDelGlobo(e) {
 if (typeof document !== 'undefined') { document.addEventListener('pointerover', ladoDelGlobo); document.addEventListener('focusin', ladoDelGlobo); }
 export const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${P[n] || ''}</svg>`;
 
-// Imagen con esqueleto: el bloque brilla hasta que la foto carga (ver watchImages)
+// Imagen con esqueleto: el bloque brilla hasta que la foto carga (ver watchImages).
+// EN: Image with skeleton: the block shimmers until the photo loads (see watchImages).
 export const img = (src, alt = '', cls = '') =>
   `<div class="media ${cls}"><img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" decoding="async"></div>`;
-export function watchImages() {
-  const done = e => { if (e.target.tagName === 'IMG') e.target.closest('.media')?.classList.add('done'); };
-  document.addEventListener('load', done, true);
+export function vigilarImagenes() {
+  const listo = e => { if (e.target.tagName === 'IMG') e.target.closest('.media')?.classList.add('done'); };
+  document.addEventListener('load', listo, true);
   document.addEventListener('error', e => {
-    done(e);
+    listo(e);
     const av = e.target.tagName === 'IMG' && e.target.closest('.avatar');
-    if (av) av.textContent = av.dataset.ini || '?';    // la foto no cargó: se muestran las iniciales
+    // La foto no cargó: se muestran las iniciales. | EN: Photo failed: show the initials.
+    if (av) av.textContent = av.dataset.ini || '?';
   }, true);
-  settleImages(document);   // imágenes que ya cargaron antes de que corriera este script
+  // Imágenes que ya cargaron antes de que corriera este script. | EN: Images that loaded before this script ran.
+  marcarImagenesCargadas(document);
 }
-export const settleImages = root => root.querySelectorAll('.media img').forEach(i => { if (i.complete) i.closest('.media').classList.add('done'); });
+export const marcarImagenesCargadas = root => root.querySelectorAll('.media img').forEach(i => { if (i.complete) i.closest('.media').classList.add('done'); });
 
-export const skKpis = (n = 4) => `<div class="grid kpis">${'<div class="sk sk-kpi"></div>'.repeat(n)}</div>`;
-export const skBlocks = (n = 2) => `<div class="grid two">${'<div class="sk sk-block"></div>'.repeat(n)}</div>`;
-export const skHead = () => '<div class="sk sk-title"></div><div class="sk sk-line w40" style="margin-bottom:1.5rem"></div>';
+export const esqIndicadores = (n = 4) => `<div class="grid kpis">${'<div class="sk sk-kpi"></div>'.repeat(n)}</div>`;
+export const esqBloques = (n = 2) => `<div class="grid two">${'<div class="sk sk-block"></div>'.repeat(n)}</div>`;
+export const esqEncabezado = () => '<div class="sk sk-title"></div><div class="sk sk-line w40" style="margin-bottom:1.5rem"></div>';
 
-export function toast(msg, type = '') {
-  const box = document.getElementById('toasts'); if (!box) return;
-  const t = document.createElement('div'); t.className = 'toast ' + type; t.textContent = msg; box.append(t);
+export function mostrarAviso(mensaje, tipo = '') {
+  const contenedor = document.getElementById('toasts'); if (!contenedor) return;
+  const t = document.createElement('div'); t.className = 'toast ' + tipo; t.textContent = mensaje; contenedor.append(t);
   setTimeout(() => t.remove(), 4500);
 }
 
-// Ventana modal accesible (usa <dialog>: foco atrapado y Esc de serie). cerrable:false la hace obligatoria.
-// Valor de una característica para mostrar: "45 cm", "Sí", "1,5 kg", "Semisombra"
+// Valor de una característica para mostrar: «45 cm», «Sí», «1,5 kg», «Semisombra». | EN: Feature value for display.
 export const valorCaracteristica = k => k.tipo === 'si_no' ? (k.valor === 'si' ? 'Sí' : 'No')
   : k.tipo === 'numero' ? `${Number(k.valor).toLocaleString('es-CO', { maximumFractionDigits: 2 })}${k.unidad ? ` ${k.unidad}` : ''}` : k.valor;
 export const listaCaracteristicas = lista => !lista?.length ? ''
@@ -177,18 +187,21 @@ export function confirmar(mensaje, { titulo = '¿Continuar?', aceptar = 'Aceptar
     d.setAttribute('aria-labelledby', 'cf-t'); d.setAttribute('aria-describedby', 'cf-m');
     let respuesta = false;
     d.addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (b) { respuesta = b.dataset.r === 'si'; d.close(); } });
-    d.addEventListener('close', () => { d.remove(); resolve(respuesta); });   // Escape también cierra: cuenta como «no»
+    // Escape también cierra: cuenta como «no». | EN: Escape also closes: counts as «no».
+    d.addEventListener('close', () => { d.remove(); resolve(respuesta); });
     document.body.append(d); d.showModal();
-    d.querySelector('[data-r="no"]').focus();   // el foco en la opción segura
+    d.querySelector('[data-r="no"]').focus();   // El foco en la opción segura. | EN: Focus on the safe option.
   });
 }
 const confirmarSalida = () => confirmar(PREGUNTA_SALIR, { titulo: '¿Descartar los cambios?', aceptar: 'Salir sin guardar', cancelar: 'Seguir editando', peligro: true });
 
-// Campos de contraseña con el ojo para verla u ocultarla (con su globo de ayuda). Se aplica a los que haya dentro de root.
+// Campos de contraseña con el ojo para verla u ocultarla (con su globo); aplica a los de root.
+// EN: Password fields with the eye to show or hide it (with tooltip); applies inside root.
 export function ojosClave(root) {
   root.querySelectorAll('input[type=password]:not([data-con-ojo])').forEach(input => {
     input.dataset.conOjo = '';
-    // Mover el campo a su caja le quita el foco (y el navegador dejaba un cursor «fantasma» en el borde): se le devuelve
+    // Mover el campo a su caja le quita el foco (y dejaba un cursor «fantasma»): se le devuelve.
+    // EN: Moving the field into its box steals focus (leaving a «ghost» caret): give it back.
     const teniaFoco = document.activeElement === input;
     const caja = document.createElement('div'); caja.className = 'pw';
     input.replaceWith(caja); caja.append(input);
@@ -198,20 +211,26 @@ export function ojosClave(root) {
       const visible = input.type === 'text', texto = visible ? 'Ocultar contraseña' : 'Mostrar contraseña';
       b.innerHTML = icon(visible ? 'eyeOff' : 'eye'); b.dataset.tip = texto; b.setAttribute('aria-label', texto); b.setAttribute('aria-pressed', String(visible));
     };
-    // El clic en el ojo no le quita el foco al campo (evita parpadeos) y el cursor queda donde estaba
+    // El clic en el ojo no le quita el foco al campo (evita parpadeos) y el cursor queda donde estaba.
+    // EN: Clicking the eye keeps focus on the field (no flicker) and the caret stays put.
     b.addEventListener('mousedown', e => e.preventDefault());
     b.addEventListener('click', () => {
       const [ini, fin] = [input.selectionStart, input.selectionEnd];
       input.type = input.type === 'password' ? 'text' : 'password'; input.focus();
-      try { if (ini !== null) input.setSelectionRange(ini, fin); } catch { /* algunos tipos no admiten selección */ }
+      /* Algunos tipos no admiten selección. | EN: Some input types do not support selection. */
+      try { if (ini !== null) input.setSelectionRange(ini, fin); } catch { }
     });
-    // Si algo más cambia el tipo del campo (el navegador, un formulario que se limpia), el ícono lo sigue
+    // Si algo más cambia el tipo del campo (navegador, un reset), el ícono lo sigue.
+    // EN: If something else changes the field type (browser, a reset), the icon follows.
     new MutationObserver(pintar).observe(input, { attributes: true, attributeFilter: ['type'] });
-    input.form?.addEventListener('reset', () => { input.type = 'password'; pintar(); });   // tras guardar, vuelve a ocultarse
+    // Tras guardar, vuelve a ocultarse. | EN: Hidden again after saving.
+    input.form?.addEventListener('reset', () => { input.type = 'password'; pintar(); });
     caja.append(b); pintar();
   });
 }
 
+// Ventana modal accesible (<dialog>: foco atrapado y Esc de serie); cerrable: false la hace obligatoria.
+// EN: Accessible modal (<dialog>: focus trap and Esc built in); cerrable: false makes it mandatory.
 export function dialogo(html, { cerrable = true, clase = '', protegido: forzar = false } = {}) {
   const d = document.createElement('dialog');
   const protegido = forzar || !cerrable || /<(form|input|textarea|select)[\s>]/i.test(html);
@@ -221,26 +240,33 @@ export function dialogo(html, { cerrable = true, clase = '', protegido: forzar =
   d.marcarCambios = () => { cambios = true; };
   const anotar = e => { if (e.target.closest('form, [data-campo]') && !e.target.closest('[data-sin-aviso]')) cambios = true; };
   d.addEventListener('input', anotar); d.addEventListener('change', anotar);
-  d.addEventListener('submit', () => { cambios = false; }, true);   // al guardar, lo escrito ya no se pierde
+  // Al guardar, lo escrito ya no se pierde. | EN: Once saved, the input is no longer at risk.
+  d.addEventListener('submit', () => { cambios = false; }, true);
   const cerrar = d.close.bind(d);
-  // Cerrar con cambios pregunta con la ventana del sistema (asíncrono): d.close() sigue sirviendo igual que antes
+  // Cerrar con cambios pregunta con la ventana del sistema (asíncrona); d.close() sirve igual.
+  // EN: Closing with changes asks via the system dialog (async); d.close() still works.
   d.close = async forzar => { if (forzar !== true && cambios && !(await confirmarSalida())) return; cerrar(); };
   d.querySelector('[data-dlg-x]')?.addEventListener('click', async () => { if ((await d.puedeCerrar?.()) !== false) d.close(); });
   if (protegido) d.addEventListener('cancel', e => e.preventDefault());
-  const abiertoEn = Date.now();   // el segundo clic de un doble clic que abrió la ventana no debe cerrarla
+  // El segundo clic de un doble clic que abrió la ventana no debe cerrarla.
+  // EN: The second click of the double click that opened the dialog must not close it.
+  const abiertoEn = Date.now();
   d.addEventListener('click', e => { if (!protegido && e.target === d && Date.now() - abiertoEn > 500) d.close(); });
   d.addEventListener('close', () => d.remove());
   document.body.append(d); d.showModal();
   return d;
 }
 
-// Nada se ejecuta dos veces: mientras se guarda algo (y un momento después) se ignoran nuevos envíos de formularios y clics
-// en botones de acción. Cubre todas las pantallas sin que cada una lo programe. Cerrar o cancelar siempre se puede.
+// Nada se ejecuta dos veces: mientras se guarda algo (y un momento después) se ignoran nuevos envíos de formularios y
+// clics en botones de acción. Cubre todas las pantallas sin que cada una lo programe. Cerrar o cancelar siempre se
+// puede.
 if (typeof document !== 'undefined') {
   const bloquear = e => { e.preventDefault(); e.stopImmediatePropagation(); };
   document.addEventListener('submit', e => { if (guardadoEnCurso()) bloquear(e); }, true);
   document.addEventListener('click', e => {
-    const b = e.target.closest('button.btn');   // botones de acción (no menús, temas ni el ojo de la contraseña)
+    // Botones de acción (no menús, temas ni el ojo de la contraseña).
+    // EN: Action buttons (not menus, theme or the password eye).
+    const b = e.target.closest('button.btn');
     if (b && guardadoEnCurso() && !b.matches('[data-dlg-x], [data-cancel], [data-cerrar]')) bloquear(e);
   }, true);
 }
@@ -248,48 +274,54 @@ if (typeof document !== 'undefined') {
 // Formularios de EDICIÓN: «Guardar» queda deshabilitado mientras no haya nada distinto de lo cargado.
 // extra(): cambios que no son campos (ej. una foto pendiente). Devuelve { revisar, reiniciar }.
 export function guardarSoloConCambios(form, { boton, extra = () => false } = {}) {
-  const btn = boton || form.querySelector('[type="submit"]');
+  const botonEnvio = boton || form.querySelector('[type="submit"]');
   const leer = () => JSON.stringify([...form.elements]
-    .filter(el => (el.id || el.name) && !['submit', 'button', 'file', 'reset'].includes(el.type) && el.tagName !== 'FIELDSET' && el.tagName !== 'OUTPUT')
-    .map(el => [el.id || el.name, el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value]));
+    .filter(objetivo => (objetivo.id || objetivo.name) && !['submit', 'button', 'file', 'reset'].includes(objetivo.type) && objetivo.tagName !== 'FIELDSET' && objetivo.tagName !== 'OUTPUT')
+    .map(objetivo => [objetivo.id || objetivo.name, objetivo.type === 'checkbox' || objetivo.type === 'radio' ? objetivo.checked : objetivo.value]));
   let base = leer();
   const revisar = () => {
-    if (!btn.isConnected) return;
+    if (!botonEnvio.isConnected) return;
     const hay = leer() !== base || !!extra();
-    btn.disabled = !hay; btn.title = hay ? '' : 'No hay cambios para guardar';
+    botonEnvio.disabled = !hay; botonEnvio.title = hay ? '' : 'No hay cambios para guardar';
   };
   form.addEventListener('input', revisar); form.addEventListener('change', revisar);
   revisar();
   return { revisar, reiniciar: () => { base = leer(); revisar(); } };
 }
 
-// Formularios de una PÁGINA (Mi perfil, Parámetros…): si quedaron cambios sin guardar, cambiar de sección pregunta antes
+// Formularios de PÁGINA (Mi perfil, Parámetros…): con cambios sin guardar, cambiar de sección pregunta.
+// EN: PAGE forms (Profile, Settings…): with unsaved changes, leaving the section asks first.
 let paginaConCambios = false;
-if (typeof document !== 'undefined') {   // (las pruebas importan este módulo desde Node, sin navegador)
+// Las pruebas importan este módulo desde Node, sin navegador.
+// EN: Tests import this module from Node, without a browser.
+if (typeof document !== 'undefined') {
   document.addEventListener('input', e => { if (e.target.closest('.main form') && !e.target.closest('[data-sin-aviso], dialog')) paginaConCambios = true; });
   document.addEventListener('submit', e => { if (e.target.closest('.main')) paginaConCambios = false; }, true);
 }
 export const salirDePagina = async () => { if (paginaConCambios && !(await confirmarSalida())) return false; paginaConCambios = false; return true; };
 export const marcarPaginaGuardada = () => { paginaConCambios = false; };
 export const marcarPaginaConCambios = () => { paginaConCambios = true; };
-export const salirDePaginaSilencioso = () => !paginaConCambios;   // para el aviso del navegador al cerrar o recargar
+// Para el aviso del navegador al cerrar o recargar. | EN: For the browser prompt on close or reload.
+export const salirDePaginaSilencioso = () => !paginaConCambios;
 
-// Copiar al portapapeles con aviso (en el computador no existe "llamar": se copia el número y se pega donde haga falta)
+// Copiar al portapapeles con aviso (en el computador no se «llama»: se copia el número).
+// EN: Copy to clipboard with a toast (desktops cannot «call»: the number is copied).
 export async function copiar(texto, mensaje = 'Copiado') {
   try { await navigator.clipboard.writeText(texto); }
-  catch {                                    // respaldo para páginas sin permiso del portapapeles
+  // Respaldo para páginas sin permiso del portapapeles. | EN: Fallback for pages without clipboard permission.
+  catch {
     const t = document.createElement('textarea');
     t.value = texto; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
     document.body.append(t); t.select();
-    let ok = false; try { ok = document.execCommand('copy'); } catch { /* sin respaldo */ }
+    let ok = false; try { ok = document.execCommand('copy'); } catch {   /* Sin respaldo. | EN: No fallback. */ }
     t.remove();
-    if (!ok) { toast('No se pudo copiar. Selecciónalo y cópialo a mano', 'error'); return false; }
+    if (!ok) { mostrarAviso('No se pudo copiar. Selecciónalo y cópialo a mano', 'error'); return false; }
   }
-  toast(mensaje);
+  mostrarAviso(mensaje);
   return true;
 }
 
-// 5B: al salir de un campo de teléfono o WhatsApp, avisa si el número ya lo tiene otro proveedor o usuario.
+// Al salir de un campo de teléfono o WhatsApp, avisa si el número ya lo tiene otro proveedor o usuario.
 // para: 'proveedor' (entre empresas no se puede guardar: aviso en rojo) | 'usuario' (solo aviso).
 // El servidor vuelve a revisar al guardar; esto solo avisa a tiempo. Devuelve una función que dice si el campo bloquea.
 export function avisoDuplicados(input, { para = 'proveedor', proveedor = null, cuenta = null, suyos = [], alResultado = () => {} } = {}) {
@@ -305,16 +337,20 @@ export function avisoDuplicados(input, { para = 'proveedor', proveedor = null, c
     const q = new URLSearchParams({ numero: valor, para, ...(proveedor ? { proveedor } : {}), ...(cuenta ? { cuenta } : {}) });
     try {
       const r = await api(`/telefonos/duplicados?${q}`);
-      if (mio !== turno) return;   // llegó tarde: ya se escribió otro número
-      // 5B.11: un repetido que ya era suyo no impide guardar otros datos (así lo decide también el servidor): solo se avisa
+      // Llegó tarde: ya se escribió otro número. | EN: Late reply: another number was typed meanwhile.
+      if (mio !== turno) return;
+      // Un repetido que ya era suyo no impide guardar otros datos (igual que el servidor): solo se avisa.
+      // EN: A duplicate that was already theirs does not block saving (same as the server): just a warning.
       const yaEra = !!r.numero && suyos.includes(r.numero);
       bloquea = !!r.bloquea && !yaEra;
       nota.textContent = yaEra && r.proveedores?.length ? `También lo tiene ${r.proveedores.map(x => x.nombre).join(', ')}. Deja aquí el número propio de esta empresa.` : r.mensaje;
       nota.hidden = !nota.textContent; nota.classList.toggle('error', bloquea);
       alResultado(r);
-    } catch { nota.hidden = true; bloquea = false; alResultado(null); }   // si la revisión falla, decide el servidor al guardar
+    // Si la revisión falla, decide el servidor al guardar. | EN: If the check fails, the server decides on save.
+    } catch { nota.hidden = true; bloquea = false; alResultado(null); }
   };
-  const pronto = debounce(revisar, 450);   // 5B.11: también mientras se escribe (no solo al salir del campo)
+  // También mientras se escribe (no solo al salir del campo). | EN: Also while typing (not only on blur).
+  const pronto = conPausa(revisar, 450);
   input.addEventListener('blur', revisar);
   input.addEventListener('input', () => { if (input.value.trim() !== ultimo) { nota.hidden = true; bloquea = false; } pronto(); });
   return Object.assign(() => bloquea, { revisar });

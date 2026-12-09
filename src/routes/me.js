@@ -1,28 +1,31 @@
-// Quién soy y mi perfil. Cada usuario edita SOLO lo suyo y con límites: el documento, el cargo, el correo y el rol los define el administrador.
+// Quién soy y mi perfil: cada usuario edita SOLO lo suyo; documento, cargo, correo y rol los define el admin.
+// EN: Who am I and my profile: users edit ONLY their own; ID, title, email and role are set by the admin.
 const express = require('express');
 const logos = require('../logos');
-const { requireAuth } = require('../../compartido/auth');
-const V = require('../../compartido/validaciones');
-const { perfil } = require('../nombres');
-const { col } = require('../../compartido/columnas');
+const { exigirSesion } = require('../../shared/auth');
+const V = require('../../shared/validation');
+const { perfil } = require('../names');
+const { col } = require('../../shared/columns');
 const P = c => col('negocio', 'perfil', c);
-const almacen = require('../almacen');
-const repos = require('../repositorios');
-const { empresaDeCuenta } = require('../empresas');
+const almacen = require('../storage');
+const repos = require('../repositories');
+const { empresaDeCuenta } = require('../companies');
 
 const CAMPOS = ['nombre', 'apellidos', 'telefono', 'ciudad', 'direccion'];
 const COLUMNAS = ['nombre', 'apellidos', 'telefono', 'foto_id', 'tipo_doc', 'numero_doc', 'cargo', 'ciudad', 'direccion'].map(P).join(', ');
 
 module.exports = ({ negocio }) => {
   const r = express.Router();
-  r.use(requireAuth());
-  const auditar = (req, accion, detalle) => negocio.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudDet") VALUES ($1,$2,'perfil',$3)`, [req.user.id, accion, detalle]);
+  r.use(exigirSesion());
+  const auditar = (req, accion, detalle) => negocio.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudDet") VALUES ($1,$2,'perfil',$3)`, [req.usuario.id, accion, detalle]);
   const responder = async (req, res) => {
-    const p = await negocio.get(`SELECT ${COLUMNAS} FROM "Perfil" WHERE "PerCueId" = $1`, [req.user.id]);
-    const yo = perfil({ ...req.user, ...(p || {}), nombre: p?.nombre || '', apellidos: p?.apellidos || '' });
-    // 5B.1: la cuenta de un proveedor es la de su EMPRESA: su imagen es el logo de la empresa y el perfil es el de la persona de contacto
-    if (req.user.rol === 'proveedor') {
-      const e = await empresaDeCuenta(negocio, req.user.id);   // 5B.4: cuenta de contacto o del titular
+    const p = await negocio.get(`SELECT ${COLUMNAS} FROM "Perfil" WHERE "PerCueId" = $1`, [req.usuario.id]);
+    const yo = perfil({ ...req.usuario, ...(p || {}), nombre: p?.nombre || '', apellidos: p?.apellidos || '' });
+    // La cuenta de un proveedor es la de su EMPRESA: imagen = logo de la empresa; perfil = persona de contacto.
+    // EN: A supplier account belongs to its COMPANY: image = company logo; profile = contact person.
+    if (req.usuario.rol === 'proveedor') {
+      // Cuenta de contacto o del Titular. | EN: Contact or Titular account.
+      const e = await empresaDeCuenta(negocio, req.usuario.id);
       yo.empresa = e ? { id: e.id, nombre: e.nombre, logoUrl: logos.urlProveedor(e.logo_archivo), tipo: e.tipo_cuenta } : null;
       yo.fotoUrl = yo.empresa?.logoUrl || null;
     }
@@ -42,10 +45,11 @@ module.exports = ({ negocio }) => {
     if ('ciudad' in b) { c.ciudad = V.opcional(b.ciudad, 80); if (c.ciudad === null) return res.status(400).json({ error: 'La ciudad admite hasta 80 caracteres' }); }
     if ('direccion' in b) { c.direccion = V.opcional(b.direccion, 160); if (c.direccion === null) return res.status(400).json({ error: 'La dirección admite hasta 160 caracteres' }); }
     if (!Object.keys(c).length) return res.status(400).json({ error: 'No hay cambios para guardar' });
-    const sets = [], vals = [];
-    for (const [col, v] of Object.entries(c)) { vals.push(v === '' ? null : v); sets.push(`${P(col)} = $${vals.length}`); }   // las columnas salen de la lista fija CAMPOS
-    vals.push(req.user.id);
-    await negocio.run(`UPDATE "Perfil" SET ${sets.join(', ')} WHERE "PerCueId" = $${vals.length}`, vals);
+    const asignaciones = [], vals = [];
+    // Las columnas salen de la lista fija CAMPOS. | EN: Columns come from the fixed CAMPOS list.
+    for (const [col, v] of Object.entries(c)) { vals.push(v === '' ? null : v); asignaciones.push(`${P(col)} = $${vals.length}`); }
+    vals.push(req.usuario.id);
+    await negocio.run(`UPDATE "Perfil" SET ${asignaciones.join(', ')} WHERE "PerCueId" = $${vals.length}`, vals);
     await auditar(req, 'perfil_actualizado', Object.keys(c).join(', '));
     return responder(req, res);
   });
@@ -55,26 +59,29 @@ module.exports = ({ negocio }) => {
   r.put('/foto', express.raw({ type: ['image/webp', 'image/jpeg', 'image/png'], limit: repos.TECHO }), async (req, res) => {
     const buf = req.body;
     if (!Buffer.isBuffer(buf) || !buf.length) return res.status(415).json({ error: 'Envía una imagen WebP, JPEG o PNG' });
-    if (req.user.rol === 'proveedor') return res.status(403).json({ error: 'La carga de archivos es solo para el personal interno. El logo de tu empresa se cambia en Mi empresa.' });
+    if (req.usuario.rol === 'proveedor') return res.status(403).json({ error: 'La carga de archivos es solo para el personal interno. El logo de tu empresa se cambia en Mi empresa.' });
     const repo = await repos.obtener(negocio, 'FOTPER');
     const mal = repos.comprobar(repo, buf.length, String(req.get('content-type')).split(';')[0]);
     if (mal) return res.status(mal.status).json({ error: mal.error });
     const tipo = almacen.detectarImagen(buf);
     if (!tipo || tipo.mime !== String(req.get('content-type')).split(';')[0]) return res.status(400).json({ error: 'El archivo no es una imagen válida' });
     let vieja = null;
-    const rel = `${await almacen.carpetaUsuario(negocio, req.user.id, repo.carpeta)}/${almacen.nombreArchivo('foto', tipo.ext)}`;
+    const rel = `${await almacen.carpetaUsuario(negocio, req.usuario.id, repo.carpeta)}/${almacen.nombreArchivo('foto', tipo.ext)}`;
     const raiz = repos.raiz(repo);
     almacen.guardar(rel, buf, raiz);
     try {
       await negocio.tx(async t => {
-        const antes = await t.get('SELECT "PerFotId" FROM "Perfil" WHERE "PerCueId" = $1 FOR UPDATE', [req.user.id]);
+        const antes = await t.get('SELECT "PerFotId" FROM "Perfil" WHERE "PerCueId" = $1 FOR UPDATE', [req.usuario.id]);
         const a = await t.get(`INSERT INTO "Archivo"("ArcRepCod", "ArcRepSec", "ArcTip", "ArcRut", "ArcNomOri", "ArcMim", "ArcByt", "ArcSha", "ArcSubPor", "ArcEnt", "ArcEntId")
-          VALUES ('FOTPER', ${Number(repo.secuencia)}, 'foto_perfil', $1, 'foto', $2, $3, $4, $5, 'perfil', $6) RETURNING "ArcId"`, [rel, tipo.mime, buf.length, almacen.sha256(buf), req.user.id, req.user.id]);
-        await t.run('UPDATE "Perfil" SET "PerFotId" = $1 WHERE "PerCueId" = $2', [a.id, req.user.id]);
-        if (antes?.foto_id) { await t.run('UPDATE "Archivo" SET "ArcEliEn" = now(), "ArcEliPor" = $1 WHERE "ArcId" = $2', [req.user.id, antes.foto_id]); vieja = antes.foto_id; }
+          VALUES ('FOTPER', ${Number(repo.secuencia)}, 'foto_perfil', $1, 'foto', $2, $3, $4, $5, 'perfil', $6) RETURNING "ArcId"`, [rel, tipo.mime, buf.length, almacen.sha256(buf), req.usuario.id, req.usuario.id]);
+        await t.run('UPDATE "Perfil" SET "PerFotId" = $1 WHERE "PerCueId" = $2', [a.id, req.usuario.id]);
+        if (antes?.foto_id) { await t.run('UPDATE "Archivo" SET "ArcEliEn" = now(), "ArcEliPor" = $1 WHERE "ArcId" = $2', [req.usuario.id, antes.foto_id]); vieja = antes.foto_id; }
       });
-    } catch (e) { almacen.borrarFisico(rel, raiz); throw e; }   // si la base falla no queda un archivo huérfano
-    await repos.purgar(negocio, [vieja]);   // la foto anterior se borra del disco (no quedan copias repetidas)
+    // Si la base falla no queda un archivo huérfano. | EN: If the database fails no orphan file is left.
+    } catch (e) { almacen.borrarFisico(rel, raiz); throw e; }
+    // La foto anterior se borra del disco (no quedan copias repetidas).
+    // EN: The previous photo is deleted from disk (no duplicate copies).
+    await repos.purgar(negocio, [vieja]);
     await auditar(req, 'foto_actualizada', rel);
     return responder(req, res);
   });
@@ -82,9 +89,9 @@ module.exports = ({ negocio }) => {
   r.delete('/foto', async (req, res) => {
     let vieja = null;
     await negocio.tx(async t => {
-      const antes = await t.get('SELECT "PerFotId" FROM "Perfil" WHERE "PerCueId" = $1 FOR UPDATE', [req.user.id]);
-      await t.run('UPDATE "Perfil" SET "PerFotId" = NULL WHERE "PerCueId" = $1', [req.user.id]);
-      if (antes?.foto_id) { await t.run('UPDATE "Archivo" SET "ArcEliEn" = now(), "ArcEliPor" = $1 WHERE "ArcId" = $2', [req.user.id, antes.foto_id]); vieja = antes.foto_id; }
+      const antes = await t.get('SELECT "PerFotId" FROM "Perfil" WHERE "PerCueId" = $1 FOR UPDATE', [req.usuario.id]);
+      await t.run('UPDATE "Perfil" SET "PerFotId" = NULL WHERE "PerCueId" = $1', [req.usuario.id]);
+      if (antes?.foto_id) { await t.run('UPDATE "Archivo" SET "ArcEliEn" = now(), "ArcEliPor" = $1 WHERE "ArcId" = $2', [req.usuario.id, antes.foto_id]); vieja = antes.foto_id; }
     });
     await repos.purgar(negocio, [vieja]);
     await auditar(req, 'foto_eliminada', '');

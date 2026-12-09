@@ -1,17 +1,19 @@
-// Resumen para la pantalla de inicio; el contenido depende del rol
+// Resumen para la pantalla de inicio; el contenido depende del rol.
+// EN: Summary for the home screen; content depends on the role.
 const express = require('express');
-const { requireAuth, requirePermiso } = require('../../compartido/auth');
+const { exigirSesion, exigirPermiso } = require('../../shared/auth');
 const ABIERTAS = `"OrdComEst" NOT IN ('completada','calificada','rechazada')`;
 
 module.exports = ({ negocio }) => {
   const r = express.Router();
-  r.use(requireAuth(), requirePermiso('dashboard.ver'));
+  r.use(exigirSesion(), exigirPermiso('dashboard.ver'));
 
   r.get('/', async (req, res) => {
-    if (req.user.rol === 'proveedor') {
-      const p = await negocio.get('SELECT "PrvId", "PrvNom" FROM "Proveedor" WHERE $1 IN ("PrvCueId", "PrvTitCueId")', [req.user.id]);
+    if (req.usuario.rol === 'proveedor') {
+      const p = await negocio.get('SELECT "PrvId", "PrvNom" FROM "Proveedor" WHERE $1 IN ("PrvCueId", "PrvTitCueId")', [req.usuario.id]);
       if (!p) return res.json({ rol: 'proveedor', proveedor: null });
-      // OJO: el proveedor NUNCA recibe calificaciones ni promedios (ni los suyos)
+      // OJO: el proveedor NUNCA recibe calificaciones ni promedios (ni los suyos).
+      // EN: NOTE: suppliers NEVER get ratings or averages (not even their own).
       const [abiertas, completadas, porConfirmar, porEstado, recientes] = await Promise.all([
         negocio.get(`SELECT COUNT(*) n FROM "OrdenCompra" WHERE "OrdComPrvId" = $1 AND ${ABIERTAS}`, [p.id]),
         negocio.get(`SELECT COUNT(*) n FROM "OrdenCompra" WHERE "OrdComPrvId" = $1 AND "OrdComEst" IN ('completada','calificada')`, [p.id]),
@@ -39,7 +41,7 @@ module.exports = ({ negocio }) => {
         LEFT JOIN "Categoria" c ON c."CatId" = v."PrvCatId"
         ORDER BY d."PrvDesPro" DESC, d."PrvDesCan" DESC LIMIT 5`),
     ]);
-    res.json({ rol: req.user.rol,
+    res.json({ rol: req.usuario.rol,
       kpis: { productos: productos.n, bajoStock: bajo.n, proveedores: proveedores.n, ordenesAbiertas: abiertas.n },
       ordenesPorEstado: porEstado, bajoStock: lista, topProveedores: top });
   });

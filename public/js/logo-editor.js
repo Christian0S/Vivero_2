@@ -1,15 +1,15 @@
-// Editor de logo o imagen (5B.1; unificado en 5B.2 con la foto de Mi perfil y la del producto): «Cambiar» o «Quitar» dejan
-// el cambio PENDIENTE (vista previa + «Deshacer»); se sube solo cuando el formulario se guarda, con guardar(ruta).
+// Editor de logo o imagen (el mismo de la foto de Mi perfil y la del producto): «Cambiar» o «Quitar» dejan el cambio
+// PENDIENTE (vista previa + «Deshacer»); se sube solo cuando el formulario se guarda, con guardar(ruta).
 // Lo usan Parámetros (logo, fondo del ingreso y banner), Categorías (imagen de cada una) y el formulario de proveedor.
-//   forma: 'logo' (círculo, sin recortar) o 'ancha' (rectángulo con la proporción dada, la imagen llena el espacio)
+//   forma: 'logo' (círculo, sin recortar) o 'ancha' (rectángulo con la proporción dada; la imagen llena el espacio)
 //   url: la imagen SUBIDA (null si no tiene); base: la que se ve sin ella (instalación o genérica), p. ej. al quitarla
 //   formato: 'png' para el logo de la empresa (va en los correos, donde WebP no siempre se ve); 'webp' para los demás
 //   lado: lado mayor al reducirla en el navegador · urlDe(respuesta): dirección de la imagen tras guardarla
 //   alCambiar(): avisa que hay (o ya no hay) un cambio pendiente, para habilitar «Guardar» y marcar cambios sin guardar
 //   guardar(ruta): PUT sube, DELETE quita. Devuelve la respuesta del servidor o null si no había cambio.
 import { api } from './api.js';
-import { esc, avatar, botonIcono, toast } from './ui.js';
-import { reducirImagen } from './imagen.js';
+import { esc, avatar, botonIcono, mostrarAviso } from './ui.js';
+import { reducirImagen } from './image.js';
 
 const TEXTOS = {
   logo: { sust: 'logo', nuevo: 'Logo nuevo', quitado: 'El logo se quitará', subir: 'Subir logo', cambiar: 'Cambiar logo', quitar: 'Quitar logo' },
@@ -33,15 +33,16 @@ export function editorLogo(caja, { nombre, url, base = null, forma = 'logo', pro
         <input type="file" accept="image/png,image/jpeg,image/webp" hidden></div>
       <div><p class="muted" style="font-size:.85rem">${esc(ayuda)}</p>
         <p class="foto-nota" ${texto ? '' : 'hidden'}><span>${esc(texto)}</span> <button type="button" class="btn sm" data-logo="deshacer">Deshacer</button></p></div></div>`;
-    const input = caja.querySelector('input[type=file]');
-    caja.querySelector('[data-logo=cambiar]').onclick = () => input.click();
-    input.onchange = async () => {
-      const f = input.files[0]; input.value = ''; if (!f) return;
+    const entrada = caja.querySelector('input[type=file]');
+    caja.querySelector('[data-logo=cambiar]').onclick = () => entrada.click();
+    entrada.onchange = async () => {
+      const f = entrada.files[0]; entrada.value = ''; if (!f) return;
       try {
-        const tipos = formato === 'png' ? ['image/png'] : ['image/webp', 'image/png'];   // con transparencia (JPG la pierde)
+        // Con transparencia (JPG la pierde). | EN: Keeps transparency (JPG loses it).
+        const tipos = formato === 'png' ? ['image/png'] : ['image/webp', 'image/png'];
         const blob = await reducirImagen(f, { lado, cuadrada: false, tipos });
         limpiar(); nuevo = blob; vista = URL.createObjectURL(blob); pintar(); alCambiar();
-      } catch (ex) { toast(ex.message, 'error'); }
+      } catch (ex) { mostrarAviso(ex.message, 'error'); }
     };
     caja.querySelector('[data-logo=quitar]')?.addEventListener('click', () => { limpiar(); quitar = !!url; pintar(); alCambiar(); });
     caja.querySelector('[data-logo=deshacer]').onclick = () => { limpiar(); pintar(); alCambiar(); };
@@ -53,7 +54,8 @@ export function editorLogo(caja, { nombre, url, base = null, forma = 'logo', pro
       if (!nuevo && !quitar) return null;
       const r = nuevo ? await api(ruta, { method: 'PUT', blob: nuevo }) : await api(ruta, { method: 'DELETE' });
       url = urlDe(r);
-      if (url) url += `${url.includes('?') ? '&' : '?'}t=${Date.now()}`;   // que se vea la nueva, no la guardada en caché
+      // Que se vea la nueva, no la de la caché. | EN: Show the new one, not the cached one.
+      if (url) url += `${url.includes('?') ? '&' : '?'}t=${Date.now()}`;
       limpiar(); pintar();
       return r;
     },

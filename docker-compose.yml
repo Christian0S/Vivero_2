@@ -1,4 +1,5 @@
 # PostgreSQL para desarrollo. Una sola instancia con dos bases (identidad y negocio) que crea `npm run db:setup`.
+# EN: Development PostgreSQL. One instance with two databases (identity and business) created by `npm run db:setup`.
 services:
   postgres:
     image: postgres:16
@@ -8,7 +9,7 @@ services:
       POSTGRES_USER: "${PG_ADMIN_USER:-postgres}"
       POSTGRES_PASSWORD: "${PG_ADMIN_PASSWORD:?Falta PG_ADMIN_PASSWORD en .env - corre npm run setup:env}"
     ports:
-      - "127.0.0.1:${PG_PORT:-5432}:5432"   # solo accesible desde este equipo, no desde la red
+      - "127.0.0.1:${PG_PORT:-5432}:5432"   # Solo desde este equipo, no desde la red. | EN: Local machine only.
     volumes:
       - srm_pgdata:/var/lib/postgresql/data
     healthcheck:

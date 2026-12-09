@@ -2,12 +2,12 @@
 // En producción esto lo hace el proxy inverso (Caddy); aquí es la versión mínima para desarrollo.
 module.exports = () => async (req, res) => {
   const base = process.env.IDENTIDAD_URL || 'http://127.0.0.1:3001';
-  const headers = { cookie: req.get('cookie') || '', 'user-agent': req.get('user-agent') || '', 'x-forwarded-for': req.ip };
-  if (req.get('origin')) headers.origin = req.get('origin');
-  let body;
-  if (!['GET', 'HEAD'].includes(req.method)) { headers['content-type'] = 'application/json'; body = JSON.stringify(req.body ?? {}); }
+  const cabeceras = { cookie: req.get('cookie') || '', 'user-agent': req.get('user-agent') || '', 'x-forwarded-for': req.ip };
+  if (req.get('origin')) cabeceras.origin = req.get('origin');
+  let cuerpo;
+  if (!['GET', 'HEAD'].includes(req.method)) { cabeceras['content-type'] = 'application/json'; cuerpo = JSON.stringify(req.body ?? {}); }
   let r;
-  try { r = await fetch(base + req.originalUrl, { method: req.method, headers, body, redirect: 'manual', signal: AbortSignal.timeout(10000) }); }
+  try { r = await fetch(base + req.originalUrl, { method: req.method, headers: cabeceras, body: cuerpo, redirect: 'manual', signal: AbortSignal.timeout(10000) }); }
   catch { return res.status(502).json({ error: 'El servicio de identidad no está disponible' }); }
   const cookies = r.headers.getSetCookie();
   if (cookies.length) res.append('Set-Cookie', cookies);

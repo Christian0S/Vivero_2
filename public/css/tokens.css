@@ -1,5 +1,5 @@
-/* Sistema de diseño · Vivero Las Magnolias. Todo color/espacio sale de estas variables.
-   Tema claro por defecto; el oscuro se activa con el interruptor (data-tema="dark" en <html>). */
+/* Sistema de diseño: todo color y espacio sale de estas variables. Tema claro por defecto; el oscuro se activa con el
+   interruptor (data-tema="dark" en <html>). */
 :root {
   --brand-50: #f0f8f3; --brand-100: #dcf0e3; --brand-200: #b9e0c8;
   --brand-500: #2f9460; --brand-600: #237a4d; --brand-700: #1b6040; --brand-900: #0f2e1e;

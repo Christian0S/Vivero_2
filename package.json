@@ -8,11 +8,11 @@
     "db:down": "docker compose down",
     "db:setup": "node --env-file=.env scripts/db-setup.js",
     "db:migrate": "node --env-file=.env scripts/migrate.js",
-    "db:inicio": "node --env-file=.env scripts/db-setup.js && node --env-file=.env scripts/migrate.js && node --env-file=.env scripts/inicio.js",
-    "start": "node scripts/arrancar.js",
-    "dev": "node scripts/arrancar.js --watch",
-    "test": "node --env-file=.env scripts/probar.js",
-    "start:identidad": "node --env-file=.env identidad/server.js",
+    "db:inicio": "node --env-file=.env scripts/db-setup.js && node --env-file=.env scripts/migrate.js && node --env-file=.env scripts/first-run.js",
+    "start": "node scripts/start.js",
+    "dev": "node scripts/start.js --watch",
+    "test": "node --env-file=.env scripts/run-tests.js",
+    "start:identidad": "node --env-file=.env identity/server.js",
     "start:negocio": "node --env-file=.env src/server.js"
   },
   "dependencies": {

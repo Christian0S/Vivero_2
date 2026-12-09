@@ -1,4 +1,5 @@
-// Crea o completa .env y las llaves de firma SIN tocar lo que ya tienes y sin imprimir secretos.   Uso: npm run setup:env
+// Crea o completa .env y las llaves de firma sin tocar lo que ya hay ni imprimir secretos. Uso: npm run setup:env
+// EN: Creates or fills in .env and signing keys without touching what exists or printing secrets.
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const FILE = path.join(__dirname, '..', '.env');
 const lineas = fs.existsSync(FILE) ? fs.readFileSync(FILE, 'utf8').split(/\r?\n/) : [];
@@ -11,20 +12,23 @@ const DEF = [
   ['PG_HOST', '127.0.0.1'], ['PG_PORT', '5432'], ['PG_ADMIN_USER', 'postgres'], ['PG_ADMIN_PASSWORD', clave],
   ['IDENTIDAD_DB', 'srm_identidad'], ['IDENTIDAD_USER', 'srm_identidad_app'], ['IDENTIDAD_PASSWORD', clave],
   ['NEGOCIO_DB', 'srm_negocio'], ['NEGOCIO_USER', 'srm_negocio_app'], ['NEGOCIO_PASSWORD', clave],
-  // la ubicación de los archivos NO va aquí: la decide cada repositorio (Administración → Repositorios)
+  // La ubicación de los archivos NO va aquí: la decide cada repositorio (Administración → Repositorios).
+  // EN: File location does NOT go here: each repository sets it (Administration → Repositories).
 ];
 const nuevas = DEF.filter(([k]) => !llenas.has(k));
 if (!nuevas.length) { console.log('.env ya está completo. No se cambió nada.'); }
 else {
   const claves = new Set(nuevas.map(([k]) => k));
-  const base = lineas.filter(l => { const p = parse(l); return !(p && claves.has(p.k)); }); // quita líneas vacías que vamos a reponer
+  // Quita las líneas vacías que se van a reponer. | EN: Drops the empty lines that will be written again.
+  const base = lineas.filter(l => { const p = parse(l); return !(p && claves.has(p.k)); });
   while (base.length && base[base.length - 1].trim() === '') base.pop();
   const agregado = nuevas.map(([k, v]) => `${k}=${typeof v === 'function' ? v() : v}`);
   fs.writeFileSync(FILE, [...base, ...agregado, ''].join('\n'));
   console.log('.env actualizado. Variables agregadas:', nuevas.map(([k]) => k).join(', '));
 }
 
-// Llaves de firma de tokens (Ed25519): la privada solo la usa el servicio de identidad; la pública la usan los dos
+// Llaves de firma (Ed25519): la privada solo la usa identidad; la pública, los dos servicios.
+// EN: Signing keys (Ed25519): only identity uses the private one; both services use the public one.
 const KEYS = path.join(__dirname, '..', 'keys');
 const PRIV = path.join(KEYS, 'jwt-private.pem'), PUB = path.join(KEYS, 'jwt-public.pem');
 if (fs.existsSync(PRIV) && fs.existsSync(PUB)) console.log('Llaves de firma: ya existen en keys/. No se cambiaron.');

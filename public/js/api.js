@@ -1,21 +1,23 @@
-// Cliente único para hablar con la API. Si el token de acceso vence, renueva la sesión solo (una vez) y reintenta.
-export class ApiError extends Error {
+// Cliente único de la API: si el token de acceso vence, renueva la sesión (una vez) y reintenta.
+// EN: Single API client: if the access token expires, refreshes the session (once) and retries.
+export class ErrorApi extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 const dormir = ms => new Promise(r => setTimeout(r, ms));
 
-// Un solo refresh a la vez aunque varias peticiones fallen juntas
+// Una sola renovación a la vez aunque varias peticiones fallen juntas.
+// EN: Only one refresh at a time even if several requests fail together.
 let refrescando = null;
 const refrescar = () => (refrescando ??= fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' })
   .then(r => r.status).catch(() => 0).finally(() => { refrescando = null; }));
 
-async function enviar(path, method, body, blob, headers = {}) {
-  let res;
+async function enviar(ruta, method, body, blob, headers = {}) {
+  let respuesta;
   try {
-    res = await fetch('/api' + path, { method, credentials: 'same-origin',
+    respuesta = await fetch('/api' + ruta, { method, credentials: 'same-origin',
       headers: { ...(blob ? { 'Content-Type': blob.type } : body ? { 'Content-Type': 'application/json' } : {}), ...headers }, body: blob ?? (body ? JSON.stringify(body) : undefined) });
-  } catch { throw new ApiError(0, 'No hay conexión con el servidor'); }
-  return { res, data: await res.json().catch(() => null) };
+  } catch { throw new ErrorApi(0, 'No hay conexión con el servidor'); }
+  return { res: respuesta, data: await respuesta.json().catch(() => null) };
 }
 
 // Guardados en curso (todo lo que no es GET). La interfaz lo usa para ignorar dobles clics y dobles envíos (ver ui.js):
@@ -23,22 +25,23 @@ async function enviar(path, method, body, blob, headers = {}) {
 let guardando = 0, terminoEn = 0;
 export const guardadoEnCurso = () => guardando > 0 || Date.now() - terminoEn < 600;
 
-export async function api(path, opciones = {}) {
-  if ((opciones.method || 'GET') === 'GET') return pedir(path, opciones);
+export async function api(ruta, opciones = {}) {
+  if ((opciones.method || 'GET') === 'GET') return pedir(ruta, opciones);
   guardando++;
-  try { return await pedir(path, opciones); } finally { guardando--; terminoEn = Date.now(); }
+  try { return await pedir(ruta, opciones); } finally { guardando--; terminoEn = Date.now(); }
 }
 
-async function pedir(path, { method = 'GET', body, blob, headers } = {}) {
-  let { res, data } = await enviar(path, method, body, blob, headers);
-  if (res.status === 401 && !path.startsWith('/auth/')) {
+async function pedir(ruta, { method = 'GET', body, blob, headers } = {}) {
+  let { res: respuesta, data: datos } = await enviar(ruta, method, body, blob, headers);
+  if (respuesta.status === 401 && !ruta.startsWith('/auth/')) {
     const estado = await refrescar();
-    if (estado === 409) await dormir(400);               // otra pestaña acaba de renovar: sus cookies ya sirven
-    if (estado === 200 || estado === 409) ({ res, data } = await enviar(path, method, body, blob, headers));
+    // Otra pestaña acaba de renovar: sus cookies ya sirven. | EN: Another tab just refreshed: its cookies work now.
+    if (estado === 409) await dormir(400);
+    if (estado === 200 || estado === 409) ({ res: respuesta, data: datos } = await enviar(ruta, method, body, blob, headers));
   }
-  if (!res.ok) {
-    if (res.status === 401 && !path.startsWith('/auth/') && location.pathname.endsWith('app.html')) location.replace('/login.html');
-    throw new ApiError(res.status, data?.error || 'Ocurrió un error inesperado');
+  if (!respuesta.ok) {
+    if (respuesta.status === 401 && !ruta.startsWith('/auth/') && location.pathname.endsWith('app.html')) location.replace('/login.html');
+    throw new ErrorApi(respuesta.status, datos?.error || 'Ocurrió un error inesperado');
   }
-  return data;
+  return datos;
 }

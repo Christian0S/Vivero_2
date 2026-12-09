@@ -2,5 +2,6 @@ node_modules/
 .env
 keys/
 
-# 5B.6: imágenes subidas desde la app (logo, fondo, banner, categorías y proveedores): son datos, no código
+# Imágenes subidas desde la aplicación (logo, fondo, banner, categorías y proveedores): son datos, no código.
+# EN: Images uploaded from the app (logo, background, banner, categories and suppliers): data, not code.
 public/img/*/subidas/

@@ -1,9 +1,9 @@
 import { api } from './api.js';
-import { esc, icon, toast, dialogo, avatar, BOTON_TEMA, watchImages, settleImages, skKpis, skBlocks, skHead, salirDePagina, salirDePaginaSilencioso, ojosClave } from './ui.js';
-import { aplicarMarca } from './marca.js';
+import { esc, icon, mostrarAviso, dialogo, avatar, BOTON_TEMA, vigilarImagenes, marcarImagenesCargadas, esqIndicadores, esqBloques, esqEncabezado, salirDePagina, salirDePaginaSilencioso, ojosClave } from './ui.js';
+import { aplicarMarca } from './brand.js';
 
-// Un solo menú para todos los roles, agrupado por secciones (g). Las pantallas reales se muestran según PERMISOS; las "pronto",
-// según rol. Una sección sin opciones visibles no se muestra.
+// Un solo menú para todos los roles, agrupado por secciones (g). Las pantallas reales se muestran según PERMISOS; las
+// «pronto», según rol. Una sección sin opciones visibles no se muestra.
 const SECCIONES = { '': '', op: 'Operación', personal: 'Personal', config: 'Configuración', control: 'Control', empresa: 'Mi empresa' };
 const NAV = [
   { g: '', r: 'dashboard', t: 'Inicio', i: 'home', perm: 'dashboard.ver' },
@@ -13,31 +13,35 @@ const NAV = [
   { g: 'op', r: 'ordenes', t: 'Recepción de pedidos', i: 'cart', soon: 1, roles: ['empleado'] },
   { g: 'personal', r: 'usuarios', t: 'Usuarios', i: 'users', perm: 'usuarios.admin' },
   { g: 'config', r: 'categorias', t: 'Categorías', i: 'tag', perm: 'categorias.admin' },
-  { g: 'config', r: 'plantillas', t: 'Mensajes de WhatsApp', i: 'chat', perm: 'plantillas.admin' },   // 5C
+  { g: 'config', r: 'plantillas', t: 'Mensajes de WhatsApp', i: 'chat', perm: 'plantillas.admin' },
   { g: 'config', r: 'parametros', t: 'Parámetros', i: 'settings', perm: 'parametros.admin' },
   { g: 'config', r: 'permisos', t: 'Permisos', i: 'shield', perm: 'permisos.admin' },
   { g: 'config', r: 'repositorios', t: 'Repositorios', i: 'folder', perm: 'repositorios.admin' },
   { g: 'control', r: 'auditoria', t: 'Auditoría', i: 'clipboard', soon: 1, roles: ['administrador', 'gerente'] },
   { g: 'empresa', r: 'mi-empresa', t: 'Mi empresa', i: 'truck', perm: 'proveedor.editar_propio', roles: ['proveedor'] },
-  { g: 'empresa', r: 'mis-articulos', t: 'Mis artículos', i: 'box', perm: 'proveedor.catalogo', roles: ['proveedor'] },   // 5B.14: catálogo de la empresa
-  { g: 'empresa', r: 'perfil', t: 'Personal', i: 'users', roles: ['proveedor'] },   // la cuenta es de la empresa; el perfil es de quien la usa (5B.10: «Personal»)
+  // Catálogo de la empresa. | EN: The company's catalog.
+  { g: 'empresa', r: 'mis-articulos', t: 'Mis artículos', i: 'box', perm: 'proveedor.catalogo', roles: ['proveedor'] },
+  // La cuenta es de la empresa; el perfil es de quien la usa («Personal»).
+  // EN: The account belongs to the company; the profile to whoever uses it («Personal»).
+  { g: 'empresa', r: 'perfil', t: 'Personal', i: 'users', roles: ['proveedor'] },
   { g: 'empresa', r: 'pedidos', t: 'Mis pedidos', i: 'cart', soon: 1, roles: ['proveedor'] },
   { g: 'empresa', r: 'cotizaciones', t: 'Cotizaciones', i: 'file', soon: 1, roles: ['proveedor'] },
-];const PAGES = {
+];const PANTALLAS = {
   dashboard: () => import('./pages/dashboard.js'),
-  inventario: () => import('./pages/inventario.js'),
-  proveedores: () => import('./pages/proveedores.js'),
-  categorias: () => import('./pages/categorias.js'),
-  usuarios: () => import('./pages/usuarios.js'),
-  permisos: () => import('./pages/permisos.js'),
-  parametros: () => import('./pages/parametros.js'),
-  repositorios: () => import('./pages/repositorios.js'),
-  plantillas: () => import('./pages/plantillas.js'),
-  'mi-empresa': () => import('./pages/mi-empresa.js'),
-  'mis-articulos': () => import('./pages/mis-articulos.js'),
-  perfil: () => import('./pages/perfil.js'),       // Mi perfil: lo ve cualquier usuario con sesión
+  inventario: () => import('./pages/inventory.js'),
+  proveedores: () => import('./pages/suppliers.js'),
+  categorias: () => import('./pages/categories.js'),
+  usuarios: () => import('./pages/users.js'),
+  permisos: () => import('./pages/permissions.js'),
+  parametros: () => import('./pages/settings.js'),
+  repositorios: () => import('./pages/repositories.js'),
+  plantillas: () => import('./pages/templates.js'),
+  'mi-empresa': () => import('./pages/my-company.js'),
+  'mis-articulos': () => import('./pages/my-items.js'),
+  // Mi perfil: lo ve cualquier usuario con sesión. | EN: My profile: any logged-in user sees it.
+  perfil: () => import('./pages/profile.js'),
 };
-const SOON = {
+const PRONTO = {
   ordenes: ['Órdenes de compra', 'Un solo flujo reemplaza los cuatro listados del prototipo: solicitar, cotizar con varios proveedores, comparar, aceptar, recibir y validar, y calificar. Cada orden cambia de estado en vez de copiarse a otra lista.'],
   auditoria: ['Auditoría', 'Quién cambió qué y cuándo, con un catálogo corto de acciones (crear, editar, cotizar, aceptar, validar, calificar).'],
   pedidos: ['Mis pedidos', 'Las órdenes de compra que recibes, con su estado, fecha de entrega y la confirmación de despacho.'],
@@ -46,25 +50,29 @@ const SOON = {
 const ROL = { administrador: 'Administrador', gerente: 'Gerente', empleado: 'Empleado', proveedor: 'Proveedor' };
 
 const $ = s => document.querySelector(s);
-const main = $('#main');
-let token = 0, user, visibles = [];
+const contenido = $('#main');
+let token = 0, usuario, visibles = [];
 
-// Una entrada se muestra si cumple su permiso Y su rol (cuando declara ambos)
-const calcularVisibles = () => NAV.filter(n => (!n.perm || user.permisos.includes(n.perm)) && (!n.roles || n.roles.includes(user.rol)));
+// Una entrada se muestra si cumple su permiso Y su rol (cuando declara ambos).
+// EN: An entry shows if it meets its permission AND role (when both are set).
+const calcularVisibles = () => NAV.filter(n => (!n.perm || usuario.permisos.includes(n.perm)) && (!n.roles || n.roles.includes(usuario.rol)));
 
 async function salir() { try { await api('/auth/logout', { method: 'POST' }); } finally { location.replace('/login.html'); } }
 
-// Secciones del menú que cada persona dejó cerradas (se recuerda en este navegador)
+// Secciones del menú que cada persona dejó cerradas (se recuerda en este navegador).
+// EN: Menu sections each person left closed (remembered in this browser).
 const CLAVE_MENU = 'menu-cerradas';
 const leerCerradas = () => { try { return new Set(JSON.parse(localStorage.getItem(CLAVE_MENU)) || []); } catch { return new Set(); } };
-const guardarCerradas = s => { try { localStorage.setItem(CLAVE_MENU, JSON.stringify([...s])); } catch { /* sin almacenamiento: solo dura la visita */ } };
+/* Sin almacenamiento: solo dura la visita. | EN: No storage: lasts only for the visit. */
+const guardarCerradas = s => { try { localStorage.setItem(CLAVE_MENU, JSON.stringify([...s])); } catch { } };
 function abrirSeccion(grupo, abierta) {
   grupo.querySelector('.nav-items').hidden = !abierta;
   grupo.querySelector('.nav-seccion').setAttribute('aria-expanded', String(abierta));
 }
 
-// 5B.4: la cuenta del titular de una empresa proveedora ve «Titular» (sus datos son los del dueño, no los del contacto)
-const esTitular = () => user?.empresa?.tipo === 'titular';
+// La cuenta del Titular de una empresa proveedora ve «Titular» (sus datos son los del dueño).
+// EN: A supplier's Titular account sees «Titular» (its data is the owner's).
+const esTitular = () => usuario?.empresa?.tipo === 'titular';
 
 function shell() {
   const cerradas = leerCerradas();
@@ -72,13 +80,13 @@ function shell() {
   $('#sidebar').innerHTML = `
     <div class="brand"><img src="/api/catalogo/logo" alt="" data-marca-logo><span><span data-marca-nombre></span><small>Gestión de proveedores</small></span></div>
     <nav class="nav" aria-label="Principal">${Object.keys(SECCIONES).map(g => {
-      const items = visibles.filter(n => n.g === g);
-      if (!items.length) return '';
-      if (!SECCIONES[g]) return items.map(enlace).join('');   // Inicio: siempre visible, sin sección
+      const entradas = visibles.filter(n => n.g === g);
+      if (!entradas.length) return '';
+      if (!SECCIONES[g]) return entradas.map(enlace).join('');   // Inicio: siempre visible, sin sección
       const abierta = !cerradas.has(g);
       return `<div class="nav-grupo" data-g="${g}"><button class="nav-seccion" type="button" aria-expanded="${abierta}" aria-controls="nav-${g}">
           <span>${esc(SECCIONES[g])}</span>${icon('chevron')}</button>
-        <div class="nav-items" id="nav-${g}" ${abierta ? '' : 'hidden'}>${items.map(enlace).join('')}</div></div>`;
+        <div class="nav-items" id="nav-${g}" ${abierta ? '' : 'hidden'}>${entradas.map(enlace).join('')}</div></div>`;
     }).join('')}</nav>`;
   $('#sidebar').querySelectorAll('.nav-seccion').forEach(b => b.addEventListener('click', () => {
     const grupo = b.closest('.nav-grupo'), abrir = b.getAttribute('aria-expanded') !== 'true', s = leerCerradas();
@@ -89,6 +97,7 @@ function shell() {
 }
 
 // ── Encabezado: campana de notificaciones, tema y menú de usuario ──
+// EN: ── Header: notification bell, theme and user menu ──
 const cerrarMenus = () => document.querySelectorAll('.dd-panel').forEach(p => { p.hidden = true; document.getElementById(p.dataset.btn)?.setAttribute('aria-expanded', 'false'); });
 function menu(btnId, panelId, alAbrir) {
   const b = document.getElementById(btnId), p = document.getElementById(panelId);
@@ -100,32 +109,34 @@ function menu(btnId, panelId, alAbrir) {
   };
 }
 function cabecera() {
-  const rol = ROL[user.rol] || user.rol;
+  const rol = ROL[usuario.rol] || usuario.rol;
   $('#appbar-actions').innerHTML = `
     <div class="dd"><button class="btn icon" id="btn-notif" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Notificaciones">${icon('bell')}<span class="dot" id="notif-n" hidden></span></button>
       <div class="dd-panel" id="panel-notif" hidden><div class="dd-head"><strong>Notificaciones</strong></div><div id="notif-lista"></div></div></div>
     ${BOTON_TEMA}
-    <div class="dd"><button class="user-btn" id="btn-user" type="button" aria-haspopup="true" aria-expanded="false">${avatar(user.nombreCorto, user.fotoUrl, user.empresa ? 'logo' : '')}
-        <span class="user-btn-txt"><strong>${esc(user.nombreCorto)}</strong><small>${esc(rol)}</small></span>${icon('chevron')}</button>
+    <div class="dd"><button class="user-btn" id="btn-user" type="button" aria-haspopup="true" aria-expanded="false">${avatar(usuario.nombreCorto, usuario.fotoUrl, usuario.empresa ? 'logo' : '')}
+        <span class="user-btn-txt"><strong>${esc(usuario.nombreCorto)}</strong><small>${esc(rol)}</small></span>${icon('chevron')}</button>
       <div class="dd-panel" id="panel-user" hidden>
-        <div class="dd-head"><strong>${esc(user.nombreCorto)}</strong><small class="muted" style="display:block">${esc(user.email)}</small></div>
-        <a class="dd-item" href="#/perfil">${user.rol !== 'proveedor' ? 'Mi perfil' : esTitular() ? 'Titular' : 'Personal'}</a>
+        <div class="dd-head"><strong>${esc(usuario.nombreCorto)}</strong><small class="muted" style="display:block">${esc(usuario.email)}</small></div>
+        <a class="dd-item" href="#/perfil">${usuario.rol !== 'proveedor' ? 'Mi perfil' : esTitular() ? 'Titular' : 'Personal'}</a>
         <button class="dd-item dd-sep" id="logout" type="button">Cerrar sesión</button></div></div>`;
   menu('btn-user', 'panel-user'); menu('btn-notif', 'panel-notif', notificaciones);
-  $('#logout').onclick = async () => { cerrarMenus(); if (await salirDePagina()) salir(); };   // con cambios sin guardar, pregunta primero
+  // Con cambios sin guardar, pregunta primero. | EN: With unsaved changes, ask first.
+  $('#logout').onclick = async () => { cerrarMenus(); if (await salirDePagina()) salir(); };
   document.querySelectorAll('#panel-user a').forEach(a => a.addEventListener('click', cerrarMenus));
 }
 async function notificaciones() {
   try {
     const n = await api('/notificaciones'), dot = $('#notif-n'), lista = $('#notif-lista');
     if (!dot) return;
-    // Los avisos «descartables» (p. ej. contraseña cambiada) se pueden quitar. 5B.8: lo recuerda la base (vale en cualquier equipo
-    // y queda la traza); el servidor ya no envía los quitados
-    const items = n.items;
-    dot.hidden = items.length === 0; dot.textContent = items.length;
-    // Cada aviso es una tarjeta (con un color según su clase); los descartables llevan la «×» roja y también se quitan al abrirlos
-    lista.innerHTML = items.length
-      ? `<div class="notif-tarjetas">${items.map(i => `<div class="notif-card notif-${esc(i.tipo)}"><a href="${esc(i.enlace)}" ${i.descartable ? `data-abrir="${esc(i.id)}"` : ''}>
+    // Los avisos «descartables» (p. ej. contraseña cambiada) se pueden quitar. Lo recuerda la base (vale en cualquier
+    // equipo y queda la traza); el servidor ya no envía los quitados.
+    const entradas = n.items;
+    dot.hidden = entradas.length === 0; dot.textContent = entradas.length;
+    // Cada aviso es una tarjeta con color según su clase; los descartables llevan la «×» y se quitan al abrirlos.
+    // EN: Each notice is a card colored by type; dismissible ones have the «×» and go away when opened.
+    lista.innerHTML = entradas.length
+      ? `<div class="notif-tarjetas">${entradas.map(i => `<div class="notif-card notif-${esc(i.tipo)}"><a href="${esc(i.enlace)}" ${i.descartable ? `data-abrir="${esc(i.id)}"` : ''}>
           <strong>${esc(i.titulo)}</strong><small>${esc(i.detalle)}</small></a>
           ${i.descartable ? `<button class="notif-x" type="button" data-descartar="${esc(i.id)}" data-tip="Eliminar" aria-label="Eliminar el aviso «${esc(i.titulo)}»">${icon('cerrar')}</button>` : ''}</div>`).join('')}</div>`
       : '<div class="notif-vacia">Todo al día ✓</div>';
@@ -135,9 +146,9 @@ async function notificaciones() {
       const quedan = lista.querySelectorAll('.notif-card').length;
       dot.hidden = quedan === 0; dot.textContent = quedan;
       if (!quedan) lista.innerHTML = '<div class="notif-vacia">Todo al día ✓</div>';
-      return api('/notificaciones/quitar', { method: 'POST', body: { id } }).catch(ex => toast(`No se pudo quitar el aviso: ${ex.message}`, 'error'));
+      return api('/notificaciones/quitar', { method: 'POST', body: { id } }).catch(ex => mostrarAviso(`No se pudo quitar el aviso: ${ex.message}`, 'error'));
     };
-    try { localStorage.removeItem(`notif-vistas:${user.id}`); } catch { /* lo de antes (5B.5) ya no se usa */ }
+    try { localStorage.removeItem(`notif-vistas:${usuario.id}`); } catch { /* lo de antes (5B.5) ya no se usa */ }
     lista.querySelectorAll('a').forEach(a => a.addEventListener('click', () => {
       if (a.dataset.abrir) descartar(a.dataset.abrir);   // ya lo vio: al abrirlo se quita
       cerrarMenus();
@@ -160,85 +171,99 @@ function exigirCambioDeClave() {
       </form>`, { cerrable: false });
     const err = d.querySelector('#e-clave');
     ojosClave(d);
-    d.querySelector('#c-act').focus();   // el cursor empieza en la clave temporal, dentro del campo
+    // El cursor empieza en la clave temporal, dentro del campo.
+    // EN: The cursor starts in the temporary password field.
+    d.querySelector('#c-act').focus();
     d.querySelector('#c-salir').onclick = salir;
     d.querySelector('#f-clave').addEventListener('submit', async e => {
       e.preventDefault(); err.hidden = true;
       const nueva = d.querySelector('#c-new').value;
       if (nueva !== d.querySelector('#c-rep').value) { err.textContent = 'Las contraseñas nuevas no coinciden'; err.hidden = false; return; }
-      const btn = e.submitter || e.target.querySelector('[type="submit"]'), txt = btn.textContent;
-      if (btn.disabled) return;   // doble clic: ya se está cambiando
-      btn.disabled = true; btn.textContent = 'Cambiando…';
+      const boton = e.submitter || e.target.querySelector('[type="submit"]'), txt = boton.textContent;
+      if (boton.disabled) return;   // Doble clic: ya se está cambiando. | EN: Double click: already changing.
+      boton.disabled = true; boton.textContent = 'Cambiando…';
       try {
         const r =await api('/auth/cambiar-clave', { method: 'POST', body: { actual: d.querySelector('#c-act').value, nueva } });
-        user = await api('/me'); d.close(); toast(r.correo === 'enviado' ? 'Contraseña creada. Te enviamos un aviso a tu correo.' : 'Contraseña creada'); resolve();
-      } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; btn.textContent = txt; }
+        usuario = await api('/me'); d.close(); mostrarAviso(r.correo === 'enviado' ? 'Contraseña creada. Te enviamos un aviso a tu correo.' : 'Contraseña creada'); resolve();
+      } catch (ex) { err.textContent = ex.message; err.hidden = false; boton.disabled = false; boton.textContent = txt; }
     });
   });
 }
 
-async function route() {
-  const my = ++token;
+async function navegar() {
+  const turno = ++token;
   document.body.classList.remove('nav-open');
   const [raw, qs] = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('?');
   const permitidas = [...visibles.map(n => n.r), 'perfil'];
-  const name = permitidas.includes(raw) ? raw : (permitidas.includes('dashboard') ? 'dashboard' : permitidas[0]);
-  document.querySelectorAll('.nav a').forEach(a => (a.dataset.r === name ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
-  // Si se llega a una pantalla cuya sección está cerrada (p. ej. desde una notificación), la sección se abre para mostrarla
+  const pantalla = permitidas.includes(raw) ? raw : (permitidas.includes('dashboard') ? 'dashboard' : permitidas[0]);
+  document.querySelectorAll('.nav a').forEach(a => (a.dataset.r === pantalla ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  // Si se llega a una pantalla de una sección cerrada (p. ej. desde un aviso), la sección se abre.
+  // EN: Reaching a screen in a closed section (e.g. from a notice) opens that section.
   const grupoActual = document.querySelector('.nav a[aria-current]')?.closest('.nav-grupo');
   if (grupoActual?.querySelector('.nav-items').hidden) abrirSeccion(grupoActual, true);
 
-  if (!PAGES[name]) {
-    const [t, d] = SOON[name] || [name, ''];
+  if (!PANTALLAS[pantalla]) {
+    const [t, d] = PRONTO[pantalla] || [pantalla, ''];
     aplicarMarca(t);
-    main.innerHTML = `<div class="page-head"><div><h1>${esc(t)}</h1></div></div>
+    contenido.innerHTML = `<div class="page-head"><div><h1>${esc(t)}</h1></div></div>
       <div class="card empty"><h2>Este módulo llega en la siguiente fase</h2><p>${esc(d)}</p></div>`;
     return;
   }
-  main.innerHTML = skHead() + (name === 'dashboard' ? skKpis() + skBlocks() : '<div class="sk sk-block"></div>');
+  contenido.innerHTML = esqEncabezado() + (pantalla === 'dashboard' ? esqIndicadores() + esqBloques() : '<div class="sk sk-block"></div>');
   try {
-    const mod = await PAGES[name]();
-    if (my !== token) return;
-    const titulo = typeof mod.title === 'function' ? mod.title(user) : mod.title;
-    aplicarMarca(titulo);   // pestaña: «Pantalla · Empresa» (el nombre sale de Parámetros)
-    await mod.render(main, { user, params: new URLSearchParams(qs || ''), alive: () => my === token });
-    if (my === token) settleImages(main);
+    const mod = await PANTALLAS[pantalla]();
+    if (turno !== token) return;
+    const titulo = typeof mod.titulo === 'function' ? mod.titulo(usuario) : mod.titulo;
+    // Pestaña: «Pantalla · Empresa» (el nombre sale de Parámetros).
+    // EN: Tab: «Screen · Company» (the name comes from Settings).
+    aplicarMarca(titulo);
+    await mod.mostrar(contenido, { usuario, parametros: new URLSearchParams(qs || ''), vivo: () => turno === token });
+    if (turno === token) marcarImagenesCargadas(contenido);
   } catch (e) {
-    if (my !== token) return;
-    main.innerHTML = `<div class="card empty"><h2>No pudimos cargar esta pantalla</h2><p>${esc(e.message)}</p>
+    if (turno !== token) return;
+    contenido.innerHTML = `<div class="card empty"><h2>No pudimos cargar esta pantalla</h2><p>${esc(e.message)}</p>
       <p style="margin-top:1rem"><button class="btn primary" id="retry" type="button">Reintentar</button></p></div>`;
-    $('#retry').onclick = route;
+    $('#retry').onclick = navegar;
   }
-  main.focus({ preventScroll: true });
+  contenido.focus({ preventScroll: true });
 }
 
 (async () => {
-  watchImages();
+  vigilarImagenes();
   $('#menu').onclick = () => document.body.classList.toggle('nav-open');
   document.addEventListener('click', e => {
     if (!e.target.closest('.dd')) cerrarMenus();
     if (document.body.classList.contains('nav-open') && !e.target.closest('.sidebar, #menu')) document.body.classList.remove('nav-open');
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { cerrarMenus(); document.body.classList.remove('nav-open'); } });
-  // Las pantallas avisan cuando cambia el perfil (foto, nombre) para repintar el encabezado
-  window.addEventListener('perfil:cambio', async () => { try { user = await api('/me'); cabecera(); } catch { /* se reintenta en la siguiente acción */ } });
-  // Parámetros avisa cuando cambian el nombre o el logo de la empresa
+  // Las pantallas avisan cuando cambia el perfil (foto, nombre) para repintar el encabezado.
+  // Screens announce profile changes (photo, name) so the header repaints.
+  /* Se reintenta en la siguiente acción. | EN: Retried on the next action. */
+  window.addEventListener('perfil:cambio', async () => { try { usuario = await api('/me'); cabecera(); } catch { } });
+  // Parámetros avisa cuando cambian el nombre o el logo de la empresa.
+  // EN: Settings announces changes to the company name or logo.
   window.addEventListener('marca:cambio', () => aplicarMarca(undefined, true));
-  try { user = await api('/me'); } catch { return; }   // 401 ya redirige al inicio de sesión
+  // Un 401 ya redirige al ingreso. | EN: A 401 already redirects to login.
+  try { usuario = await api('/me'); } catch { return; }
   visibles = calcularVisibles();
   shell(); aplicarMarca(); cabecera(); notificaciones(); setInterval(notificaciones, 5 * 60 * 1000);
-  window.addEventListener('notificaciones:cambio', notificaciones);   // p. ej. tras cambiar la contraseña, el aviso sale enseguida
-  if (user.debeCambiarClave) await exigirCambioDeClave();
+  // P. ej. tras cambiar la contraseña, el aviso sale enseguida.
+  // EN: E.g. after a password change, the notice shows at once.
+  window.addEventListener('notificaciones:cambio', notificaciones);
+  if (usuario.debeCambiarClave) await exigirCambioDeClave();
   // Cambios sin guardar en la página actual: antes de cambiar de sección se pregunta con la ventana del sistema.
   // Mientras se responde, la dirección vuelve a la pantalla actual; si acepta salir, se va al destino.
   let hashActual = location.hash;
   window.addEventListener('hashchange', async () => {
-    if (salirDePaginaSilencioso()) { hashActual = location.hash; return route(); }
+    if (salirDePaginaSilencioso()) { hashActual = location.hash; return navegar(); }
     const destino = location.hash;
     history.replaceState(null, '', hashActual);
-    if (await salirDePagina()) location.hash = destino;   // ya sin cambios pendientes: vuelve a entrar aquí y navega
+    // Ya sin cambios pendientes: vuelve a entrar aquí y navega.
+    // EN: No pending changes now: re-enter here and navigate.
+    if (await salirDePagina()) location.hash = destino;
   });
-  // Cerrar la pestaña o recargar: el navegador solo permite su propio aviso (no se puede reemplazar por uno del sistema)
+  // Cerrar la pestaña o recargar: el navegador solo permite su propio aviso.
+  // EN: Closing the tab or reloading: the browser only allows its own prompt.
   window.addEventListener('beforeunload', e => { if (!salirDePaginaSilencioso()) { e.preventDefault(); e.returnValue = ''; } });
-  route();
+  navegar();
 })();

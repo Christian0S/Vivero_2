@@ -10,7 +10,7 @@ button, input, select { font: inherit; color: inherit; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .muted { color: var(--muted); }
 
-/* ── Esqueleto de carga ───────────────────────────── */
+/* ── Esqueleto de carga ── | EN: ── Loading skeleton ── */
 .sk { color: transparent !important; border-radius: 8px; pointer-events: none; user-select: none;
   background: linear-gradient(100deg, var(--surface-2) 30%, var(--border) 45%, var(--surface-2) 60%) 100% 50% / 300% 100%;
   animation: sk 1.3s ease-in-out infinite; }
@@ -23,7 +23,7 @@ button, input, select { font: inherit; color: inherit; }
 .media.done img { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .sk, .media:not(.done)::after { animation: none; } * { transition: none !important; } }
 
-/* ── Botones, campos, etiquetas ───────────────────── */
+/* ── Botones, campos, etiquetas ── | EN: ── Buttons, fields, labels ── */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 42px; padding: 0 1.1rem;
   border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); cursor: pointer; font-weight: 600;
   transition: background .15s, border-color .15s, transform .05s; text-decoration: none; color: var(--text); }
@@ -32,10 +32,12 @@ button, input, select { font: inherit; color: inherit; }
 .btn.primary { background: var(--brand-600); border-color: var(--brand-600); color: #fff; }
 .btn.primary:hover { background: var(--brand-700); border-color: var(--brand-700); }
 .btn.sm { min-height: 34px; padding: 0 .8rem; font-size: .875rem; }
-/* Deshabilitado (ej. «Guardar» sin cambios): gris plano, sin color de marca, sin efecto al pasar el mouse */
+/* Deshabilitado (ej. «Guardar» sin cambios): gris plano, sin color de marca ni efecto al pasar el mouse. */
+/* EN: Disabled (e.g. «Guardar» without changes): flat gray, no brand color or hover. */
 .btn[disabled], .btn[disabled]:hover, .btn.primary[disabled], .btn.primary[disabled]:hover {
   background: var(--surface-2); border-color: var(--border); border-style: dashed; color: var(--muted); cursor: not-allowed; transform: none; box-shadow: none; }
-/* Selector de archivos: el botón nativo se ve como un botón de la app, en azul para que contraste con el verde de la marca */
+/* Selector de archivos: el botón nativo se ve como uno de la app, en azul para contrastar con el verde. */
+/* EN: File picker: the native button looks like an app button, blue to contrast with the green. */
 input[type=file] { color: var(--muted); font: inherit; font-size: .875rem; }
 input[type=file]::file-selector-button { margin-right: .8rem; min-height: 38px; padding: 0 1rem; border-radius: var(--radius-sm); cursor: pointer;
   border: 1px solid var(--info); background: var(--info-bg); color: var(--info); font: inherit; font-weight: 600;
@@ -56,7 +58,7 @@ input[type=file]:focus-visible::file-selector-button { outline: 2px solid var(--
 .chip[aria-pressed="true"] { background: var(--brand-600); border-color: var(--brand-600); color: #fff; }
 .stars { color: #e0a82e; letter-spacing: 1px; white-space: nowrap; } .stars .off { color: var(--border); }
 
-/* ── Estructura de la aplicación ──────────────────── */
+/* ── Estructura de la aplicación ── | EN: ── App layout ── */
 .shell { display: grid; grid-template-columns: var(--sidebar) 1fr; min-height: 100vh; }
 .sidebar { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 1.25rem; padding: 1.25rem 1rem;
   background: var(--side-bg); color: var(--side-text); border-right: 1px solid var(--border); }
@@ -64,7 +66,7 @@ input[type=file]:focus-visible::file-selector-button { outline: 2px solid var(--
 .brand img { width: 38px; height: 38px; border-radius: 10px; background: var(--brand-100); padding: 4px; }
 .brand small { display: block; font-weight: 500; opacity: .7; font-size: .75rem; }
 .nav { display: grid; gap: .2rem; flex: 1; align-content: start; overflow-y: auto; min-height: 0; }
-/* Secciones del menú: se abren y se cierran con su título */
+/* Secciones del menú: se abren y se cierran con su título. | EN: Menu sections: open and close from their title. */
 .nav-grupo, .nav-items { display: grid; gap: .2rem; }
 .nav-items[hidden] { display: none; }
 .nav-seccion { display: flex; align-items: center; justify-content: space-between; gap: .5rem; width: 100%; margin-top: .7rem; padding: .35rem .8rem;
@@ -80,7 +82,8 @@ input[type=file]:focus-visible::file-selector-button { outline: 2px solid var(--
 .nav svg, .kpi svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .avatar { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%; background: var(--brand-200); color: var(--avatar-fg); font-weight: 700; font-size: .9rem; }
 .main { min-width: 0; padding: 1.75rem clamp(1rem, 3vw, 2.5rem) 3rem; max-width: 1280px; width: 100%; margin: 0 auto; }
-/* Al cambiar de pantalla el foco pasa al contenido (para lectores de pantalla): sin dibujar el borde de foco en todo el bloque */
+/* Al cambiar de pantalla el foco pasa al contenido (lectores de pantalla), sin dibujar su borde. */
+/* EN: On screen change focus moves to the content (screen readers), without drawing its outline. */
 .main:focus, .main:focus-visible { outline: none; }
 .page-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 1rem; margin-bottom: 1.5rem; }
 .page-head p { color: var(--muted); margin-top: .25rem; }
@@ -91,14 +94,15 @@ input[type=file]:focus-visible::file-selector-button { outline: 2px solid var(--
   body.nav-open::before { content: ""; position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 20; }
 }
 
-/* ── Tarjetas, KPIs, tablas ───────────────────────── */
+/* ── Tarjetas, KPIs, tablas ── | EN: ── Cards, KPIs, tables ── */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .card-pad { padding: 1.25rem; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.1rem 1.25rem .6rem; }
 .grid { display: grid; gap: 1rem; }
 .grid.kpis { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin-bottom: 1rem; }
 .grid.two { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
-/* auto-fill (no auto-fit): con una o dos tarjetas, cada una conserva su ancho normal en vez de estirarse a toda la fila */
+/* auto-fill (no auto-fit): con una o dos tarjetas, cada una conserva su ancho en vez de estirarse. */
+/* EN: auto-fill (not auto-fit): with one or two cards, each keeps its width instead of stretching. */
 .grid.cards { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 .kpi { display: flex; gap: 1rem; align-items: center; padding: 1.1rem 1.25rem; }
 .kpi .ico { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 12px; background: var(--brand-100); color: var(--brand-600); }
@@ -117,7 +121,8 @@ th { text-align: left; font-size: .75rem; text-transform: uppercase; letter-spac
 td { padding: .75rem 1.25rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
 tr:last-child td { border-bottom: 0; }
 tbody tr:hover { background: var(--surface-2); }
-/* Todas las tablas alineadas a la IZQUIERDA (también números y acciones): una sola regla evita confusiones al leer */
+/* Todas las tablas alineadas a la IZQUIERDA (también números y acciones): una sola regla. */
+/* EN: All tables left-aligned (numbers and actions too): a single rule. */
 td.num, th.num { text-align: left; font-variant-numeric: tabular-nums; }
 .prod { display: flex; align-items: center; gap: .8rem; min-width: 220px; }
 .prod .media { width: 44px; height: 44px; border-radius: 10px; flex: none; }
@@ -143,7 +148,7 @@ td.num, th.num { text-align: left; font-variant-numeric: tabular-nums; }
 .toast { padding: .8rem 1.1rem; border-radius: var(--radius-sm); background: var(--text); color: var(--bg); box-shadow: var(--shadow); max-width: 340px; }
 .toast.error { background: var(--danger); color: #fff; }
 
-/* ── Inicio de sesión ─────────────────────────────── */
+/* ── Inicio de sesión ── | EN: ── Login ── */
 .auth { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); min-height: 100vh; }
 .auth-art { position: relative; color: #fff; background: var(--brand-900); display: flex; align-items: flex-end; }
 .auth-art .media { position: absolute; inset: 0; } .auth-art .media img { filter: brightness(.9); }
@@ -154,9 +159,11 @@ td.num, th.num { text-align: left; font-variant-numeric: tabular-nums; }
 .auth-form { display: grid; place-items: center; padding: 2rem 1.25rem; }
 .auth-form form { width: min(400px, 100%); display: grid; gap: 1.1rem; }
 .auth-form .brand { padding: 0; color: var(--text); } .auth-form .brand img { background: var(--brand-100); }
-/* Contraseña con el ojo para verla: el globo de ayuda sale ARRIBA para no salirse de la ventana */
+/* Contraseña con el ojo para verla: el globo sale ARRIBA para no salirse de la ventana. */
+/* EN: Password eye: its tooltip goes ABOVE so it stays inside the window. */
 .pw { position: relative; } .pw .input { padding-right: 3rem; }
-/* Solo nuestro ojo: Edge e Internet Explorer agregan el suyo dentro del campo y se cruzaban */
+/* Solo nuestro ojo: Edge e Internet Explorer agregan el suyo dentro del campo y se cruzaban. */
+/* EN: Only our eye: Edge and Internet Explorer add their own inside the field and they overlapped. */
 .pw .input::-ms-reveal, .pw .input::-ms-clear { display: none; }
 .pw-ojo { position: absolute; right: .3rem; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 36px; height: 36px;
   border: 0; background: transparent; cursor: pointer; color: var(--muted); border-radius: 8px; }
@@ -168,19 +175,19 @@ td.num, th.num { text-align: left; font-variant-numeric: tabular-nums; }
 .demo div { display: flex; flex-wrap: wrap; gap: .5rem; }
 @media (max-width: 860px) { .auth { grid-template-columns: 1fr; } .auth-art { min-height: 200px; } }
 
-/* ── Piezas de esqueleto reutilizables ── */
+/* ── Piezas de esqueleto reutilizables ── | EN: ── Reusable skeleton pieces ── */
 .sk-line { height: 14px; margin: .35rem 0; } .sk-line.w40 { width: 40%; }
 .sk-title { height: 30px; width: 280px; max-width: 70%; margin-bottom: .6rem; }
 .sk-kpi { height: 84px; border-radius: var(--radius); }
 .sk-block { height: 220px; border-radius: var(--radius); }
 
-/* ── Interruptor de tema ── */
+/* ── Interruptor de tema ── | EN: ── Theme toggle ── */
 .theme-btn { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
 .theme-btn:hover { background: var(--surface-2); }
 .theme-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .theme-btn .i-sun, :root[data-tema="dark"] .theme-btn .i-moon { display: none; } :root[data-tema="dark"] .theme-btn .i-sun { display: block; }
 
-/* ── Catálogo público ── */
+/* ── Catálogo público ── | EN: ── Public catalog ── */
 .site-head { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--surface) 90%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
 .site-head .in, .container { max-width: 1200px; margin: 0 auto; padding-inline: clamp(1rem, 3vw, 2rem); }
 .site-head .in { display: flex; align-items: center; gap: .75rem; padding-block: .7rem; }
@@ -194,14 +201,15 @@ td.num, th.num { text-align: left; font-variant-numeric: tabular-nums; }
 .pcard .body { display: grid; gap: .5rem; padding: 1rem; }
 .pcard h3 { font-size: 1rem; line-height: 1.3; }
 .pcard .row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
-/* Catálogo: toda la tarjeta abre el detalle del producto */
+/* Catálogo: toda la tarjeta abre el detalle del producto. | EN: Catalog: the whole card opens the product detail. */
 .pcard-abrir { display: flex; flex-direction: column; width: 100%; height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .pcard-abrir .media img { transition: opacity .35s, transform .3s; }
 .pcard-abrir:hover .media img { transform: scale(1.03); }
-/* Inventario: el producto (foto y nombre) abre el detalle */
+/* Inventario: el producto (foto y nombre) abre el detalle. */
+/* EN: Inventory: the product (photo and name) opens the detail. */
 .prod-abrir { border: 0; background: none; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .prod-abrir:hover strong { text-decoration: underline; }
-/* Detalle del producto (catálogo e inventario) */
+/* Detalle del producto (catálogo e inventario). | EN: Product detail (catalog and inventory). */
 .detalle { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1.2rem; align-items: start; }
 @media (max-width: 640px) { .detalle { grid-template-columns: 1fr; } }
 .detalle-info { display: grid; gap: .55rem; }
@@ -214,7 +222,8 @@ td.num, th.num { text-align: left; font-variant-numeric: tabular-nums; }
 .galeria-grande .media { aspect-ratio: 1; border-radius: var(--radius-sm); }
 .galeria-grande .media img { object-fit: contain; background: var(--surface-2); }
 .galeria-grande.sin-fotos .media img { object-fit: cover; }
-/* Catálogo: contacto del vivero (encabezado, banner, sección y pie) */
+/* Catálogo: contacto de la empresa (encabezado, banner, sección y pie). */
+/* EN: Catalog: company contact (header, banner, section and footer). */
 .site-head .btn svg, .hero-contacto svg, .site-foot svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .hero-contacto { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin-top: 1rem; }
 .hero-contacto .btn:not(.primary) { background: rgba(255, 255, 255, .92); border-color: transparent; color: var(--brand-900, #12371f); }
@@ -234,7 +243,7 @@ td.num, th.num { text-align: left; font-variant-numeric: tabular-nums; }
 .pie-redes { display: flex; gap: .5rem; }
 .pie-red { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; color: #fff; border: 1px solid #5f9c7b; transition: background .15s, border-color .15s; }
 .pie-red:hover, .pie-red:focus-visible { background: #1d4a32; border-color: #fff; }
-/* Tarjetas de contacto: la tarjeta entera es el enlace */
+/* Tarjetas de contacto: la tarjeta entera es el enlace. | EN: Contact cards: the whole card is the link. */
 .pie-tarjetas { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .75rem; }
 .pie-tarjeta { display: flex; align-items: center; gap: .75rem; padding: .7rem .85rem; border-radius: 12px; background: #173d29; border: 1px solid #2c5e43;
   color: #fff; text-decoration: none; transition: background .15s, border-color .15s, transform .1s; }
@@ -244,7 +253,9 @@ a.pie-tarjeta:active { transform: translateY(1px); }
 .pie-tarjeta small { display: block; font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: #cfeedd; }
 .pie-tarjeta b { display: block; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .pie-base { border-top: 1px solid #2c5e43; padding: .8rem clamp(1rem, 3vw, 2.5rem); text-align: center; font-size: .82rem; color: #cfeedd; }
-@media (max-width: 560px) { .site-head .btn span { display: none; } #ir-contacto { display: none; } }   /* en el celular el encabezado queda con el ícono de WhatsApp */
+/* En el celular el encabezado queda con el ícono de WhatsApp. */
+/* EN: On mobile the header keeps only the WhatsApp icon. */
+@media (max-width: 560px) { .site-head .btn span { display: none; } #ir-contacto { display: none; } }
 .galeria-minis { display: flex; gap: .4rem; margin-top: .5rem; flex-wrap: wrap; }
 .galeria-minis button { width: 56px; height: 56px; padding: 0; border: 2px solid transparent; border-radius: 8px; overflow: hidden; background: var(--surface-2); cursor: pointer; }
 .galeria-minis button.activa { border-color: var(--brand-500); }
@@ -256,15 +267,15 @@ a.pie-tarjeta:active { transform: translateY(1px); }
 .auth-form .back { justify-self: start; font-size: .9rem; text-decoration: none; font-weight: 600; }
 .auth-form .theme-btn { position: fixed; top: 1rem; right: 1rem; }
 
-/* ── Ventanas modales y formularios ── */
+/* ── Ventanas modales y formularios ── | EN: ── Dialogs and forms ── */
 .dlg { border: 1px solid var(--border); border-radius: var(--radius); padding: 0; width: min(480px, calc(100vw - 2rem)); background: var(--surface); color: var(--text); box-shadow: 0 20px 60px rgba(0, 0, 0, .3); }
 .dlg::backdrop { background: rgba(8, 30, 18, .55); backdrop-filter: blur(2px); }
 .dlg-in { padding: 1.5rem; position: relative; }
-/* Catálogo: categoría que aún no tiene productos */
+/* Catálogo: categoría que aún no tiene productos. | EN: Catalog: category with no products yet. */
 .cat-pronto { display: grid; justify-items: center; gap: .7rem; }
 .cat-pronto .media { width: min(360px, 100%); aspect-ratio: 4 / 3; border-radius: var(--radius-sm); }
 .cat-pronto p { max-width: 46ch; }
-/* Documentos del usuario (4D) */
+/* Documentos del usuario. | EN: User documents. */
 .doc-subir { display: grid; gap: .6rem; padding: .9rem; border: 1px dashed var(--border); border-radius: var(--radius-sm); }
 .doc-subir-fila { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
 .doc-subir-fila input[type=file] { flex: 1; min-width: 200px; font-size: .85rem; }
@@ -278,20 +289,20 @@ a.pie-tarjeta:active { transform: translateY(1px); }
 .doc-previa img, .doc-previa iframe { width: 100%; max-height: 260px; height: 260px; object-fit: contain; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
 .doc-visor img, .doc-visor iframe { width: 100%; height: min(70vh, 720px); object-fit: contain; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
 .dlg.doc-dlg { width: min(900px, calc(100vw - 2rem)); }
-/* Galería con cambios pendientes */
+/* Galería con cambios pendientes. | EN: Gallery with pending changes. */
 .fotos-grid li.quitada img { opacity: .35; filter: grayscale(1); }
 .fotos-grid li .badge.info, .fotos-grid li .badge.danger { position: absolute; top: .4rem; left: .4rem; }
 .fotos-pend { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; justify-content: flex-end; margin-top: .7rem; padding-top: .7rem; border-top: 1px dashed var(--border); }
 .fotos-pend .foto-nota { margin: 0 auto 0 0; }
 .fotos-acts .btn.icon-sm { background: var(--surface); }
-/* Acciones con ícono también como enlace; WhatsApp en verde */
+/* Acciones con ícono también como enlace; WhatsApp en verde. | EN: Icon actions as links too; WhatsApp in green. */
 a.btn.icon-sm { display: inline-flex; align-items: center; justify-content: center; }
 .prov-acts { justify-content: flex-start; }
 .prov-acts a[href^="https://wa.me"] { color: #fff; background: var(--brand-600); border-color: var(--brand-600); }
 .btn.icon-sm.danger { border-color: var(--danger); color: var(--danger); }
-/* Proveedores con varias categorías */
+/* Proveedores con varias categorías. | EN: Suppliers with several categories. */
 .prov-cats { display: flex; gap: .3rem; flex-wrap: wrap; }
-/* 5B.11: selector de categorías con buscador */
+/* Selector de categorías con buscador. | EN: Category picker with search. */
 .selcat { display: grid; gap: .45rem; }
 .selcat-titulo { font-weight: 600; font-size: .875rem; }
 .selcat-elegidas { list-style: none; margin: 0; padding: .45rem; display: flex; flex-wrap: wrap; gap: .4rem; min-height: 2.6rem; border: 1px dashed var(--border); border-radius: var(--radius-sm); }
@@ -313,14 +324,16 @@ a.btn.icon-sm { display: inline-flex; align-items: center; justify-content: cent
 .selcat-lista [role=option]:hover, .selcat-lista [aria-selected="true"] { background: var(--brand-50); color: var(--brand-600); }
 .selcat-lista mark { background: none; color: inherit; font-weight: 700; text-decoration: underline; }
 .selcat-nota { padding: .5rem .6rem; color: var(--muted); font-size: .85rem; }
-/* 5B.11: aviso de número repetido dentro del formulario de proveedor */
+/* Aviso de número repetido dentro del formulario de proveedor. */
+/* EN: Duplicate number warning inside the supplier form. */
 .aviso-form { padding: .7rem .9rem; border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn); font-size: .9rem; display: grid; gap: .3rem; }
 .aviso-form[hidden] { display: none; }
 .aviso-form ul { margin: 0; padding-left: 1.1rem; }
 .aviso-form b > svg { width: 16px; height: 16px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#v-wa:disabled ~ .aviso-dup { display: none; }   /* «mismo número»: el aviso ya está en el teléfono */
+/* «Mismo número»: el aviso ya está en el teléfono. | EN: «Same number»: the warning is already on the phone field. */
+#v-wa:disabled ~ .aviso-dup { display: none; }
 .aviso-form.ok { background: var(--ok-bg); color: var(--ok); }
-/* Categorías */
+/* Categorías. | EN: Categories. */
 .cat-lista { display: grid; gap: 1rem; }
 .cat-card { padding: 1.1rem 1.25rem; display: grid; gap: .9rem; }
 .cat-card header { display: flex; gap: 1rem; align-items: flex-start; }
@@ -356,7 +369,7 @@ select.input { appearance: auto; }
 .matrix td.chk input:disabled { cursor: not-allowed; opacity: .6; }
 .toast.error { background: var(--danger); color: #fff; }
 
-/* ── Encabezado nuevo (campana, tema y menú de usuario) ── */
+/* ── Encabezado (campana, tema y menú de usuario) ── | EN: ── Header (bell, theme and user menu) ── */
 .content { min-width: 0; display: flex; flex-direction: column; }
 .appbar { position: sticky; top: 0; z-index: 15; display: flex; align-items: center; gap: .6rem; min-height: 64px; padding: .6rem clamp(1rem, 3vw, 2.5rem);
   background: color-mix(in srgb, var(--surface) 90%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
@@ -375,7 +388,8 @@ select.input { appearance: auto; }
 .dd-item:hover, .dd-item:focus-visible { background: var(--surface-2); }
 .dd-item small { display: block; color: var(--muted); }
 .dd-sep { border-top: 1px solid var(--border); }
-/* Campana: cada aviso es una tarjeta con un borde de color según su clase */
+/* Campana: cada aviso es una tarjeta con un borde de color según su clase. */
+/* EN: Bell: each notice is a card with a colored border by type. */
 .notif-tarjetas { display: grid; gap: .5rem; padding: .6rem; max-height: min(420px, 70vh); overflow-y: auto; }
 .notif-card { position: relative; border: 1px solid var(--border); border-left: 4px solid var(--warn); border-radius: var(--radius-sm); background: var(--surface); transition: background .12s, box-shadow .12s; }
 .notif-card:hover { background: var(--surface-2); box-shadow: 0 1px 4px rgb(0 0 0 / .06); }
@@ -388,9 +402,12 @@ select.input { appearance: auto; }
 .notif-contacto_catalogo { border-left-color: var(--info); }
 .notif-x { position: absolute; top: .45rem; right: .45rem; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 1px solid transparent; border-radius: 50%;
   background: var(--danger-bg); color: var(--danger); font-size: 1.1rem; font-weight: 700; line-height: 1; cursor: pointer; }
-.notif-x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; }   /* dibujada: queda centrada con cualquier fuente */
+/* Dibujada: queda centrada con cualquier fuente. | EN: Drawn: stays centered with any font. */
+.notif-x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; }
 .notif-x:hover, .notif-x:focus-visible { background: var(--danger); color: #fff; }
-.notif-x[data-tip]::after { left: auto; right: calc(100% + 6px); }   /* el globo «Eliminar» sale a la izquierda (a la derecha se corta) */
+/* El globo «Eliminar» sale a la izquierda (a la derecha se corta). */
+/* EN: The «Eliminar» tooltip goes left (it gets cut on the right). */
+.notif-x[data-tip]::after { left: auto; right: calc(100% + 6px); }
 .notif-vacia { padding: 1.6rem 1rem; text-align: center; color: var(--muted); }
 .user-btn { display: flex; align-items: center; gap: .6rem; padding: .25rem .7rem .25rem .25rem; border: 1px solid var(--border); border-radius: 99px; background: var(--surface); color: inherit; cursor: pointer; font: inherit; }
 .user-btn:hover { background: var(--surface-2); }
@@ -400,14 +417,15 @@ select.input { appearance: auto; }
 .user-btn-txt small { color: var(--muted); }
 .avatar { overflow: hidden; }
 .avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
-/* 5B.1: el logo de una empresa se ve completo (sin recortar), sobre fondo claro */
+/* El logo de una empresa se ve completo (sin recortar), sobre fondo claro. */
+/* EN: A company logo is shown whole (uncropped) on a light background. */
 .avatar.logo:has(img) { background: #fff; border: 1px solid var(--border, #dde7e0); }
 .avatar.logo img { object-fit: contain; padding: 12%; }
 .avatar.xl { width: 96px; height: 96px; font-size: 1.9rem; }
 @media (max-width: 900px) { .menu-btn { display: inline-grid; } .appbar-brand { display: block; } }
 @media (max-width: 640px) { .user-btn-txt, .user-btn > svg { display: none; } .user-btn { padding: .25rem; } }
 
-/* ── Mi perfil y parámetros ── */
+/* ── Mi perfil y parámetros ── | EN: ── Profile and settings ── */
 .perfil-foto { display: flex; align-items: center; gap: 1.25rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
 .perfil-foto .acts { justify-content: flex-start; }
 .field-error { color: var(--danger); font-size: .8rem; }
@@ -420,8 +438,10 @@ select.input { appearance: auto; }
 .param-grid { display: grid; gap: 1.1rem 1.25rem; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); align-items: start; }
 .param-grid .field { align-content: start; }
 .param-grid .field.ancho { grid-column: 1 / -1; }
-tr.fila-eliminada td { color: var(--muted); background: var(--surface-2); }   /* 5B.7: repositorio eliminado (se conserva)*/
-/* 5B.3: redes sociales, una fila por red: ícono, enlace, «Mostrar en el catálogo» y acciones */
+/* Repositorio eliminado (se conserva). | EN: Deleted repository (kept). */
+tr.fila-eliminada td { color: var(--muted); background: var(--surface-2); }
+/* Redes sociales, una fila por red: ícono, enlace, «Mostrar en el catálogo» y acciones. */
+/* EN: Social networks, one row each: icon, link, «Mostrar en el catálogo» and actions. */
 .redes-lista { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .6rem; }
 .red-fila { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto; align-items: center; gap: .6rem 1rem; padding: .75rem 1rem;
   border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
@@ -437,7 +457,7 @@ tr.fila-eliminada td { color: var(--muted); background: var(--surface-2); }   /*
 .redes-agregar select { width: auto; min-width: 200px; }
 .redes-agregar .btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 @media (max-width: 720px) { .red-fila { grid-template-columns: 44px minmax(0, 1fr); } .red-ver, .red-fila .acts { grid-column: 2; justify-content: flex-start; } }
-/* Parámetros por pestañas: una sección a la vez */
+/* Parámetros por pestañas: una sección a la vez. | EN: Settings in tabs: one section at a time. */
 .param-card { padding: 0; overflow: hidden; }
 .param-tabs { display: flex; gap: .25rem; overflow-x: auto; overflow-y: hidden; padding: .5rem .75rem 0; border-bottom: 1px solid var(--border); background: var(--surface-2); scrollbar-width: thin; }
 .param-tab { position: relative; display: inline-flex; align-items: center; gap: .45rem; white-space: nowrap; padding: .75rem 1rem; border: 0; background: none;
@@ -458,11 +478,11 @@ tr.fila-eliminada td { color: var(--muted); background: var(--surface-2); }   /*
 #form-prueba .btn svg { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 2; }
 #prueba-res { margin-top: 1rem; max-width: 640px; }
 
-/* ── Formulario de producto ── */
+/* ── Formulario de producto ── | EN: ── Product form ── */
 .dlg.wide { width: min(640px, calc(100vw - 2rem)); }
 .dlg.amplio { width: min(780px, calc(100vw - 2rem)); }
-/* Ventanas de editar: mismas columnas y anchos en todas. Etiquetas cortas (una línea) para que los campos de una fila queden alineados;
-   las explicaciones van como nota debajo del campo. */
+/* Ventanas de editar: mismas columnas y anchos en todas. Etiquetas cortas (una línea) para que los campos de una fila
+   queden alineados; las explicaciones van como nota debajo del campo. */
 .form-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
 .form-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; align-items: start; }
 .form-3 .field { align-content: start; }
@@ -473,19 +493,23 @@ tr.fila-eliminada td { color: var(--muted); background: var(--surface-2); }   /*
 .field legend { padding: 0; margin-bottom: .35rem; }
 fieldset.field { border: 0; padding: 0; margin: 0; min-width: 0; }
 .field label.check { white-space: normal; font-weight: 500; }
-@media (max-width: 640px) { .field label, .field .field-label { white-space: normal; } }   /* en el celular la etiqueta se parte antes que cortarse */
+/* En el celular la etiqueta se parte antes que cortarse. | EN: On mobile the label wraps instead of being cut. */
+@media (max-width: 640px) { .field label, .field .field-label { white-space: normal; } }
 .caracts > .form-section { border-top: 1px solid var(--border); padding-top: 1rem; margin: .4rem 0 .9rem; }
 .check-campo { min-height: 44px; }
-/* Valor calculado (no se escribe): mismo alto que un campo */
+/* Valor calculado (no se escribe): mismo alto que un campo. */
+/* EN: Computed value (not typed): same height as a field. */
 .valor-calc { display: flex; align-items: center; min-height: 44px; padding: 0 .9rem; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px dashed var(--border); font-weight: 700; font-variant-numeric: tabular-nums; }
 .precio-nota { margin-top: -.4rem; font-size: .8rem; color: var(--muted); }
 .precio-nota:empty { display: none; }
 .form-notas { display: grid; gap: .3rem; padding: .7rem .9rem; border-radius: var(--radius-sm); background: var(--surface-2); font-size: .85rem; color: var(--muted); }
 .input:disabled { background: var(--surface-2); color: var(--muted); cursor: not-allowed; }
-/* Secciones de un formulario: una línea las separa (menos la primera) */
+/* Secciones de un formulario: una línea las separa (menos la primera). */
+/* EN: Form sections: a line separates them (except the first). */
 .form-grid > .form-section { border-top: 1px solid var(--border); padding-top: 1rem; margin-top: .4rem; }
 .form-grid > .form-error + .form-section, .form-grid > .form-section:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
-/* Confirmación del sistema: angosta y encima de cualquier otra ventana */
+/* Confirmación del sistema: angosta y encima de cualquier otra ventana. */
+/* EN: System confirm: narrow and above any other dialog. */
 .dlg.dlg-confirmar { width: min(420px, calc(100vw - 2rem)); }
 .dlg-confirmar p { margin: .5rem 0 1.2rem; }
 .btn.danger-solid { background: var(--danger); border-color: var(--danger); color: #fff; }
@@ -495,10 +519,12 @@ textarea.input { min-height: 84px; padding: .6rem .9rem; resize: vertical; line-
 .row-off td.acts-col { opacity: 1; }
 .preview { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .8rem 1rem; border-radius: var(--radius-sm); background: var(--brand-50); border: 1px dashed var(--brand-500); }
 .preview strong { font-size: 1.25rem; }
-/* Los campos no se estiran con la fila: todos los inputs quedan de la misma altura aunque uno tenga nota debajo */
+/* Los campos no se estiran con la fila: todos quedan del mismo alto aunque uno tenga nota. */
+/* EN: Fields do not stretch with the row: same height even if one has a note. */
 .form-2 { align-items: start; }
 .form-2 .field { align-content: start; }
-/* Precio de venta: el sugerido se ve en grande y se puede cambiar. El foco se marca en el recuadro, no en el input */
+/* Precio de venta: el sugerido se ve grande y se puede cambiar; el foco se marca en el recuadro. */
+/* EN: Sale price: the suggested one is large and editable; focus shows on the box. */
 .preview.precio-venta { justify-content: flex-start; gap: .4rem; padding: 0 .9rem; min-height: 44px; border-style: solid; transition: border-color .15s, box-shadow .15s; }
 .preview.precio-venta .muted { font-size: 1.25rem; font-weight: 700; }
 .preview.precio-venta input, .preview.precio-venta input:focus, .preview.precio-venta input:focus-visible {
@@ -507,10 +533,12 @@ textarea.input { min-height: 84px; padding: .6rem .9rem; resize: vertical; line-
 .field .hint.error { color: var(--danger); }
 .field .hint.aviso-dup { color: var(--warn); font-weight: 600; } .field .hint.aviso-dup.error { color: var(--danger); }
 .field .hint .btn.sm { min-height: 24px; padding: 0 .5rem; font-size: .75rem; margin-left: .3rem; vertical-align: middle; }
-/* Acciones de tabla: a la izquierda, solo íconos, con globo de ayuda */
+/* Acciones de tabla: a la izquierda, solo íconos, con globo de ayuda. */
+/* EN: Table actions: on the left, icons only, with tooltips. */
 th.acts-col, td.acts-col { width: 1%; white-space: nowrap; padding-right: .2rem; }
 td.acts-col .acts { justify-content: flex-start; flex-wrap: nowrap; gap: .3rem; }
-/* 5B.10: fila de una empresa proveedora en Usuarios: «Cuentas» con su número, en lugar de un ícono suelto */
+/* Fila de una empresa proveedora en Usuarios: «Cuentas» con su número en vez de un ícono suelto. */
+/* EN: Supplier company row in Users: «Cuentas» with its count instead of a lone icon. */
 .btn-cuentas { gap: .45rem; padding: 0 .7rem 0 .6rem; white-space: nowrap; }
 .btn-cuentas svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .cuentas-n { display: inline-grid; place-items: center; min-width: 1.35rem; height: 1.35rem; padding: 0 .3rem; border-radius: 999px; background: var(--brand-100); color: var(--brand-700, var(--text)); font-size: .75rem; font-weight: 700; }
@@ -519,15 +547,20 @@ td.acts-col .acts { justify-content: flex-start; flex-wrap: nowrap; gap: .3rem; 
 [data-tip]::after { content: attr(data-tip); position: absolute; left: calc(100% + 6px); top: 50%; transform: translateY(-50%); z-index: 5;
   background: var(--text); color: var(--surface); font-size: .75rem; font-weight: 600; padding: .25rem .5rem; border-radius: 6px;
   white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s; }
-/* Globo de una acción de borrar (papelera, «×» de la campana): en rojo, como la acción que describe */
+/* Globo de una acción de borrar (papelera, «×» de la campana): en rojo. */
+/* EN: Tooltip of a delete action (trash, bell «×»): red. */
 [data-peligro][data-tip]::after, .notif-x[data-tip]::after { background: var(--danger); color: #fff; }
 [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; transition-delay: .25s; }
-@media (hover: none) { [data-tip]:hover::after { opacity: 0; } }   /* en pantallas táctiles no queda pegado tras tocar */
-/* Oculto no ocupa ancho: así un globo del borde derecho no agranda la página (barra horizontal) */
+/* En pantallas táctiles no queda pegado tras tocar. | EN: On touch screens it does not stick after a tap. */
+@media (hover: none) { [data-tip]:hover::after { opacity: 0; } }
+/* Oculto no ocupa ancho: un globo del borde derecho no agranda la página. */
+/* EN: Hidden takes no width: a right-edge tooltip does not widen the page. */
 [data-tip]:not(:hover):not(:focus-visible)::after { max-width: 0; padding-inline: 0; overflow: hidden; }
-/* Si a la derecha no cabe en la pantalla, sale a la izquierda (lo decide ui.js al pasar el mouse o enfocar) */
+/* Si a la derecha no cabe, sale a la izquierda (lo decide ui.js al pasar el mouse o enfocar). */
+/* EN: If it does not fit on the right, it goes left (ui.js decides on hover or focus). */
 [data-tip][data-tip-izq]::after { left: auto; right: calc(100% + 6px); }
-/* Encabezado del formulario de edición: la foto actual del producto */
+/* Encabezado del formulario de edición: la foto actual del producto. */
+/* EN: Edit form header: the product's current photo. */
 .dlg-prod { display: flex; align-items: center; gap: .9rem; }
 .dlg-prod .media.foto-actual { width: 72px; height: 72px; border-radius: 12px; flex: none; border: 1px solid var(--border); }
 .dlg-prod p { font-size: .85rem; margin-top: .15rem; }
@@ -536,19 +569,24 @@ td.acts-col .acts { justify-content: flex-start; flex-wrap: nowrap; gap: .3rem; 
   border-radius: 50%; background: var(--surface); box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
 .foto-editable [data-foto="quitar"] { right: auto; left: -8px; color: var(--danger); }
 .foto-editable.subiendo .media { opacity: .45; }
-/* 5B.2: imágenes anchas (banner, fondo del ingreso, categoría): vista previa rectangular, la imagen llena el espacio */
+/* Imágenes anchas (banner, fondo del ingreso, categoría): vista previa rectangular que se llena. */
+/* EN: Wide images (banner, login background, category): filled rectangular preview. */
 .logo-editor.ancha { flex-direction: column; align-items: flex-start; gap: .6rem; width: 100%; min-width: 0; }
 .logo-editor.ancha .foto-editable { width: 100%; max-width: 440px; }
 .logo-editor.ancha > div { min-width: 0; max-width: 100%; }
-.field:has(.logo-editor.ancha) { min-width: 0; }   /* la imagen grande no ensancha el formulario */
+/* La imagen grande no ensancha el formulario. | EN: The large image does not widen the form. */
+.field:has(.logo-editor.ancha) { min-width: 0; }
 .img-ancha { width: 100%; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
 .img-ancha img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .logo-editor.ancha .foto-editable .btn.icon-sm { right: 8px; bottom: 8px; }
 .logo-editor.ancha .foto-editable .btn.icon-sm[data-foto="quitar"] { left: auto; right: 48px; }
-.logo-editor.ancha .foto-editable [data-tip]::after { left: auto; right: calc(100% + 6px); }   /* el globo, hacia adentro: a la derecha desbordaría la ventana */
+/* El globo, hacia adentro: a la derecha desbordaría la ventana. */
+/* EN: Tooltip inward: on the right it would overflow the dialog. */
+.logo-editor.ancha .foto-editable [data-tip]::after { left: auto; right: calc(100% + 6px); }
 .foto-editable.subiendo .btn.icon-sm svg { animation: girar 1s linear infinite; }
 @keyframes girar { to { transform: rotate(360deg); } }
-/* Inventario: precio destacado y unidades con color en el número */
+/* Inventario: precio destacado y unidades con color en el número. */
+/* EN: Inventory: highlighted price and colored unit counts. */
 td.precio-col { font-weight: 700; font-size: 1rem; white-space: nowrap; }
 .uds { display: inline-block; min-width: 2.2rem; padding: .1rem .5rem; border-radius: 99px; font-weight: 700; text-align: center; }
 .uds small { font-size: .72rem; font-weight: 600; margin-left: .15rem; }
@@ -556,7 +594,7 @@ td.precio-col { font-weight: 700; font-size: 1rem; white-space: nowrap; }
 .uds.medio { color: var(--info); background: var(--info-bg); }
 .uds.bajo { color: var(--warn); background: var(--warn-bg); }
 .uds.agotado { color: var(--danger); background: var(--danger-bg); }
-/* Fotos del producto (formulario de edición) */
+/* Fotos del producto (formulario de edición). | EN: Product photos (edit form). */
 .fotos { border-top: 1px solid var(--border); padding-top: 1rem; }
 .fotos-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
 .fotos-head .hint { color: var(--muted); font-size: .8rem; margin-top: .2rem; }
@@ -569,7 +607,7 @@ td.precio-col { font-weight: 700; font-size: 1rem; white-space: nowrap; }
 .fotos-acts .btn.danger { border-color: var(--danger); color: var(--danger); }
 .fotos-vacio { font-size: .85rem; margin-top: .6rem; }
 
-/* ── Copiar teléfono, secciones de formularios ── */
+/* ── Copiar teléfono, secciones de formularios ── | EN: ── Copy phone, form sections ── */
 .copiable { padding: 0; border: 0; background: none; color: var(--brand-600); font: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; text-align: left; }
 .copiable:hover { color: var(--brand-700); text-decoration-style: solid; }
 .form-section { margin: .25rem 0 -.25rem; font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
@@ -577,9 +615,10 @@ td.precio-col { font-weight: 700; font-size: 1rem; white-space: nowrap; }
 .form-grid .check input { width: 18px; height: 18px; accent-color: var(--brand-600); }
 .datos-lista { display: grid; gap: .6rem; margin: 0; } .datos-lista div { display: grid; grid-template-columns: 130px 1fr; gap: .75rem; align-items: baseline; } .datos-lista dt { color: var(--muted); font-size: .85rem; } .datos-lista dd { margin: 0; }
 
-/* 5B.4: celdas que no se parten (fechas del historial de personas) */
+/* Celdas que no se parten (fechas del historial de personas). | EN: Non-wrapping cells (people history dates). */
 .nowrap { white-space: nowrap; }
-/* 5B.14: catálogo del proveedor («Mis artículos» y detalle del proveedor) */
+/* Catálogo del proveedor («Mis artículos» y ficha del proveedor). */
+/* EN: Supplier catalog («Mis artículos» and the supplier card). */
 .cat-prov-barra { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-bottom: .8rem; }
 .cat-prov-barra input[type=search] { flex: 1 1 220px; min-width: 0; }
 .cat-prov-barra [data-nuevo] { margin-left: auto; }
@@ -591,7 +630,8 @@ td.precio-col { font-weight: 700; font-size: 1rem; white-space: nowrap; }
 .cat-compacta .prod { min-width: 0; }
 #a-foto .logo-editor.ancha .foto-editable { max-width: 220px; }
 
-/* 5B.15: proveedores que suministran un producto (formulario y detalle del Inventario) */
+/* Proveedores que suministran un producto (formulario y detalle del Inventario). */
+/* EN: Suppliers of a product (Inventory form and detail). */
 .provs { display: grid; gap: .6rem; }
 .provs-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; }
 .provs-fila { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(0, 1.6fr) auto; gap: .5rem; align-items: center; padding: .4rem .5rem; border: 1px solid var(--border); border-radius: var(--radius, 10px); background: var(--surface-2); }
@@ -603,22 +643,25 @@ td.precio-col { font-weight: 700; font-size: 1rem; white-space: nowrap; }
 .provs-detalle h3 { margin: 0 0 .5rem; font-size: 1rem; }
 .provs-detalle td, .provs-detalle th { padding-inline: .5rem; }
 
-/* 5B.12: proveedor inactivo (sigue en la lista, marcado) */
+/* Proveedor inactivo (sigue en la lista, marcado). | EN: Inactive supplier (still listed, flagged). */
 .prov-card.inactivo { background: var(--surface-2); }
 .prov-card.inactivo header .avatar, .prov-card.inactivo header img { filter: grayscale(1); opacity: .75; }
 label.radio { display: flex; align-items: center; gap: .5rem; padding: .35rem 0; font-weight: 500; cursor: pointer; }
 label.radio input { width: 1.1rem; height: 1.1rem; accent-color: var(--brand-600); }
 
-/* 5B.13: filtros comunes (listas desplegables de estado y categoría, con su nombre arriba, en la fila de la búsqueda) */
+/* Filtros comunes (listas de estado y categoría con su nombre arriba, en la fila de búsqueda). */
+/* EN: Shared filters (status and category dropdowns, labeled above, in the search row). */
 .toolbar:has(.filtro) { align-items: flex-end; }
 .filtro { display: flex; flex-direction: column; gap: .25rem; }
 .filtro label { font-weight: 600; font-size: .8rem; color: var(--muted); }
 .toolbar .filtro .input { width: auto; min-width: 10rem; max-width: 14rem; }
 .toolbar:has(.filtro) .switch { min-height: 2.75rem; }
-.toolbar > input[type="search"].input { max-width: 26rem; flex: 0 1 26rem; }   /* que el ejemplo del buscador se lea completo */
+/* Que el ejemplo del buscador se lea completo. | EN: Let the search placeholder show in full. */
+.toolbar > input[type="search"].input { max-width: 26rem; flex: 0 1 26rem; }
 @media (max-width: 640px) { .toolbar .filtro { flex: 1 1 calc(50% - .75rem); } .toolbar .filtro .input { width: 100%; min-width: 0; max-width: none; } }
 
-/* 5C: plantillas de WhatsApp. La burbuja imita un mensaje enviado (verde claro, o verde oscuro en modo oscuro). */
+/* Plantillas de WhatsApp: la burbuja imita un mensaje enviado (verde claro, u oscuro en modo oscuro). */
+/* EN: WhatsApp templates: the bubble mimics a sent message (light green, dark in dark mode). */
 .pla-lista { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
 .pla-card { padding: 1rem 1.1rem; display: grid; gap: .8rem; align-content: start; }
 .pla-card header { display: flex; gap: .8rem; justify-content: space-between; align-items: flex-start; }
@@ -635,8 +678,9 @@ label.radio input { width: 1.1rem; height: 1.1rem; accent-color: var(--brand-600
 .btn.disabled { opacity: .55; pointer-events: none; }
 @media (max-width: 640px) { .pla-lista { grid-template-columns: 1fr; } .pla-dos { grid-template-columns: 1fr; } }
 
-/* 5D: ficha del proveedor por pestañas e historial de contacto */
-/* Ícono dentro de un botón con texto (ej. «Escribir por WhatsApp», «Anotar contacto»): sin peso, las reglas propias de cada botón mandan */
+/* Ficha del proveedor por pestañas e historial de contacto.
+   Ícono dentro de un botón con texto (ej. «Escribir por WhatsApp», «Anotar contacto»): sin peso, las reglas de cada
+   botón mandan. */
 :where(.btn) > svg { width: 1.05rem; height: 1.05rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 :where(.btn) > svg + span { white-space: nowrap; }
 .fic-tabs { display: flex; gap: .2rem; overflow-x: auto; overflow-y: hidden; margin: 1.1rem 0 1rem; border-bottom: 1px solid var(--border); scrollbar-width: thin; }
