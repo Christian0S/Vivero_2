@@ -1,6 +1,6 @@
 // Sesiones: acceso corto (10 min) + renovación larga y ROTATIVA (7 días, tope de 30).
 // EN: Sessions: short access token (10 min) + long ROTATING refresh token (7 days, 30 max).
-const { PROHIBIDOS_PROVEEDOR } = require('../../shared/auth');
+const { ROL_BASE } = require('../../shared/roles');
 const crypto = require('crypto');
 const { firmarAcceso, TTL_SEG } = require('./tokens');
 
@@ -17,18 +17,24 @@ function ponerCookies(res, access, refresh) {
 }
 function quitarCookies(res) { res.clearCookie('access', { path: '/' }); res.clearCookie('refresh', { path: '/api/auth' }); }
 
-// El administrador siempre tiene TODOS los permisos (también los que se creen después).
-// EN: The administrator always has ALL permissions (including future ones).
+// El administrador siempre tiene TODOS los permisos (también los que se creen después). Regla fija: un rol externo solo
+// recibe permisos del portal y uno interno solo del apartado principal, aunque la base dijera otra cosa. Un rol
+// desactivado no da permisos.
+// EN: The administrator always has ALL permissions (including future ones). Fixed rule: external roles only get portal
+// permissions and internal ones only main-app ones, whatever the DB says. A deactivated role grants nothing.
 async function permisosDe(db, rol) {
-  const filas = rol === 'administrador'
-    ? await db.all('SELECT "PrmCod" AS permiso FROM "Permiso" ORDER BY 1')
-    : await db.all('SELECT "RolPrmPrmCod" AS permiso FROM "RolPermiso" WHERE "RolPrmRolNom" = $1 ORDER BY 1', [rol]);
-  const lista = filas.map(f => f.permiso);
-  // Regla fija. | EN: Fixed rule.
-  return rol === 'proveedor' ? lista.filter(p => !PROHIBIDOS_PROVEEDOR.includes(p)) : lista;
+  const filas = await db.all(`SELECT p."PrmCod" AS permiso FROM "Permiso" p JOIN "Rol" r ON r."RolNom" = $1 AND r."RolAct"
+    WHERE r."RolNom" = $2 OR (EXISTS (SELECT 1 FROM "RolPermiso" rp WHERE rp."RolPrmRolNom" = r."RolNom" AND rp."RolPrmPrmCod" = p."PrmCod" AND rp."RolPrmAct")
+      AND p."PrmAlc" IN ('ambos', CASE WHEN r."RolExt" THEN 'portal' ELSE 'interno' END))
+    ORDER BY 1`, [rol, ROL_BASE.ADMIN]);
+  return filas.map(f => f.permiso);
 }
+// El token lleva el nombre visible del rol y si es externo.
+// EN: The token carries the role's visible name and whether it is external.
 async function emitirAcceso(db, u) {
-  return firmarAcceso({ id: u.id, email: u.email, rol: u.rol, permisos: await permisosDe(db, u.rol), debeCambiarClave: u.debe_cambiar_clave });
+  const r = await db.get('SELECT "RolEti", "RolExt" FROM "Rol" WHERE "RolNom" = $1', [u.rol]);
+  return firmarAcceso({ id: u.id, email: u.email, rol: u.rol, rolNombre: r?.etiqueta || u.rol, externo: !!r?.externo,
+    permisos: await permisosDe(db, u.rol), debeCambiarClave: u.debe_cambiar_clave });
 }
 async function iniciarFamilia(db, cuentaId, req) {
   const token = nuevoToken();

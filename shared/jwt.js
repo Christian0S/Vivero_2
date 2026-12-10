@@ -19,7 +19,7 @@ async function iniciarVerificador() {
 async function verificar(token) {
   const { payload } = await jose.jwtVerify(token, publica, { issuer: EMISOR, audience: AUDIENCE, algorithms: ['EdDSA'] });
   return {
-    id: payload.sub, email: payload.email, rol: payload.rol,
+    id: payload.sub, email: payload.email, rol: payload.rol, rolNombre: payload.rn || payload.rol, externo: payload.ext === true,
     permisos: Array.isArray(payload.perm) ? payload.perm : [], debeCambiarClave: !!payload.dcc,
   };
 }

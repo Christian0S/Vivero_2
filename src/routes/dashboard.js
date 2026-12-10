@@ -1,7 +1,7 @@
 // Resumen para la pantalla de inicio; el contenido depende del rol.
 // EN: Summary for the home screen; content depends on the role.
 const express = require('express');
-const { exigirSesion, exigirPermiso } = require('../../shared/auth');
+const { exigirSesion, exigirPermiso, tiene } = require('../../shared/auth');
 const ABIERTAS = `"OrdComEst" NOT IN ('completada','calificada','rechazada')`;
 
 module.exports = ({ negocio }) => {
@@ -9,9 +9,10 @@ module.exports = ({ negocio }) => {
   r.use(exigirSesion(), exigirPermiso('dashboard.ver'));
 
   r.get('/', async (req, res) => {
-    if (req.usuario.rol === 'proveedor') {
+    // Rol externo: el portal de su empresa. | EN: External role: their company's portal.
+    if (req.usuario.externo) {
       const p = await negocio.get('SELECT "PrvId", "PrvNom" FROM "Proveedor" WHERE $1 IN ("PrvCueId", "PrvTitCueId")', [req.usuario.id]);
-      if (!p) return res.json({ rol: 'proveedor', proveedor: null });
+      if (!p) return res.json({ rol: req.usuario.rol, externo: true, proveedor: null });
       // OJO: el proveedor NUNCA recibe calificaciones ni promedios (ni los suyos).
       // EN: NOTE: suppliers NEVER get ratings or averages (not even their own).
       const [abiertas, completadas, porConfirmar, porEstado, recientes] = await Promise.all([
@@ -21,7 +22,7 @@ module.exports = ({ negocio }) => {
         negocio.all('SELECT "OrdComEst", COUNT(*) n FROM "OrdenCompra" WHERE "OrdComPrvId" = $1 GROUP BY "OrdComEst"', [p.id]),
         negocio.all('SELECT "OrdComId", "OrdComNom", "OrdComEst", "OrdComTot", "OrdComFecEnt" FROM "OrdenCompra" WHERE "OrdComPrvId" = $1 ORDER BY "OrdComFecEnt" DESC NULLS LAST LIMIT 6', [p.id]),
       ]);
-      return res.json({ rol: 'proveedor', proveedor: p.nombre,
+      return res.json({ rol: req.usuario.rol, externo: true, proveedor: p.nombre,
         kpis: { abiertas: abiertas.n, completadas: completadas.n, porConfirmar: porConfirmar.n }, ordenesPorEstado: porEstado, recientes });
     }
     const [productos, bajo, proveedores, abiertas, porEstado, lista, top] = await Promise.all([
@@ -41,9 +42,10 @@ module.exports = ({ negocio }) => {
         LEFT JOIN "Categoria" c ON c."CatId" = v."PrvCatId"
         ORDER BY d."PrvDesPro" DESC, d."PrvDesCan" DESC LIMIT 5`),
     ]);
-    res.json({ rol: req.usuario.rol,
+    // Calificaciones y mejores proveedores: solo con su permiso. | EN: Ratings and top suppliers: only with the permission.
+    res.json({ rol: req.usuario.rol, externo: false,
       kpis: { productos: productos.n, bajoStock: bajo.n, proveedores: proveedores.n, ordenesAbiertas: abiertas.n },
-      ordenesPorEstado: porEstado, bajoStock: lista, topProveedores: top });
+      ordenesPorEstado: porEstado, bajoStock: lista, topProveedores: tiene(req.usuario, 'proveedores.calificaciones') ? top : null });
   });
   return r;
 };

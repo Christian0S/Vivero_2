@@ -19,7 +19,7 @@ function primerApellido(a) {
 function perfil(u) {
   const pn = primerNombre(u.nombre), pa = primerApellido(u.apellidos);
   return {
-    id: u.id, email: u.email, rol: u.rol, nombre: u.nombre, apellidos: u.apellidos,
+    id: u.id, email: u.email, rol: u.rol, rolNombre: u.rolNombre || u.rol, externo: !!u.externo, nombre: u.nombre, apellidos: u.apellidos,
     permisos: u.permisos || [], debeCambiarClave: !!u.debeCambiarClave,
     telefono: u.telefono || '', fotoUrl: u.foto_url ? u.foto_url : (u.fotoId ?? u.foto_id) ? `/api/archivos/${u.fotoId ?? u.foto_id}` : null,
     tipoDoc: u.tipo_doc || '', numeroDoc: u.numero_doc || '', cargo: u.cargo || '', ciudad: u.ciudad || '', direccion: u.direccion || '',

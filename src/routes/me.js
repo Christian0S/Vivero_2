@@ -23,7 +23,7 @@ module.exports = ({ negocio }) => {
     const yo = perfil({ ...req.usuario, ...(p || {}), nombre: p?.nombre || '', apellidos: p?.apellidos || '' });
     // La cuenta de un proveedor es la de su EMPRESA: imagen = logo de la empresa; perfil = persona de contacto.
     // EN: A supplier account belongs to its COMPANY: image = company logo; profile = contact person.
-    if (req.usuario.rol === 'proveedor') {
+    if (req.usuario.externo) {
       // Cuenta de contacto o del Titular. | EN: Contact or Titular account.
       const e = await empresaDeCuenta(negocio, req.usuario.id);
       yo.empresa = e ? { id: e.id, nombre: e.nombre, logoUrl: logos.urlProveedor(e.logo_archivo), tipo: e.tipo_cuenta } : null;
@@ -59,7 +59,7 @@ module.exports = ({ negocio }) => {
   r.put('/foto', express.raw({ type: ['image/webp', 'image/jpeg', 'image/png'], limit: repos.TECHO }), async (req, res) => {
     const buf = req.body;
     if (!Buffer.isBuffer(buf) || !buf.length) return res.status(415).json({ error: 'Envía una imagen WebP, JPEG o PNG' });
-    if (req.usuario.rol === 'proveedor') return res.status(403).json({ error: 'La carga de archivos es solo para el personal interno. El logo de tu empresa se cambia en Mi empresa.' });
+    if (req.usuario.externo) return res.status(403).json({ error: 'La carga de archivos es solo para el personal interno. El logo de tu empresa se cambia en Mi empresa.' });
     const repo = await repos.obtener(negocio, 'FOTPER');
     const mal = repos.comprobar(repo, buf.length, String(req.get('content-type')).split(';')[0]);
     if (mal) return res.status(mal.status).json({ error: mal.error });

@@ -39,11 +39,14 @@ module.exports = ({ negocio }) => {
   // La cuenta de un proveedor es DE LA EMPRESA, y cada empresa tiene hasta dos cuentas (ver src/companies.js): CONTACTO
   // (PrvCueId; sus datos son los de la persona de contacto actual) y TITULAR (PrvTitCueId; cambia al contacto). Valida
   // el vínculo cuenta-empresa antes de tocar nada. empresaId null = sin empresa. Devuelve un mensaje de error o null.
-  async function revisarEmpresa(cuentaId, empresaId, rol, tipo) {
+  // Un rol es externo (portal de proveedores) según identidad, que es donde viven los roles.
+  // EN: Whether a role is external (supplier portal) comes from identity, where roles live.
+  const esExterno = async (req, rol) => !!(await identidad(req, 'GET', '/roles')).find(x => x.nombre === rol)?.externo;
+  async function revisarEmpresa(req, cuentaId, empresaId, rol, tipo) {
     if (empresaId === null) return null;
     if (!Number.isInteger(empresaId) || empresaId < 1) return 'La empresa proveedora no es válida';
     if (!E.TIPOS.includes(tipo)) return 'El tipo de cuenta de la empresa debe ser «contacto» (Personal) o «titular»';
-    if (rol !== 'proveedor') return 'Solo una cuenta con rol Proveedor se vincula a una empresa proveedora';
+    if (!(await esExterno(req, rol))) return 'Solo una cuenta con un rol externo (por ejemplo, Proveedor) se vincula a una empresa proveedora';
     const e = await negocio.get('SELECT "PrvId", "PrvNom", "PrvAct", "PrvCueId", "PrvTitCueId" FROM "Proveedor" WHERE "PrvId" = $1', [empresaId]);
     if (!e) return 'La empresa proveedora no existe';
     if (tipo === 'contacto' && e.cuenta_id && e.cuenta_id !== cuentaId) return `${e.nombre} ya tiene su personal. Si cambió la persona, usa «Cambiar personal» en esa cuenta.`;
@@ -65,8 +68,8 @@ module.exports = ({ negocio }) => {
     }
     // La cuenta de una empresa proveedora se muestra con el logo de la empresa.
     // EN: A supplier company's account is shown with the company logo.
-    const fotoDe = c => (c.rol === 'proveedor' ? { foto_id: null, foto_url: e.get(c.id)?.logo_url || null } : {});
-    res.json(cuentas.map(c => ({ ...perfil({ ...(p.get(c.id) || {}), ...fotoDe(c), id: c.id, email: c.email, rol: c.rol, nombre: p.get(c.id)?.nombre || '', apellidos: p.get(c.id)?.apellidos || '' }),
+    const fotoDe = c => (c.rolExterno ? { foto_id: null, foto_url: e.get(c.id)?.logo_url || null } : {});
+    res.json(cuentas.map(c => ({ ...perfil({ ...(p.get(c.id) || {}), ...fotoDe(c), id: c.id, email: c.email, rol: c.rol, rolNombre: c.rolNombre, externo: c.rolExterno, nombre: p.get(c.id)?.nombre || '', apellidos: p.get(c.id)?.apellidos || '' }),
       activo: c.activo, debeCambiarClave: c.debe_cambiar_clave, ultimoAcceso: c.ultimo_acceso, creadaEn: c.creada_en, bloqueadaHasta: c.bloqueado_hasta,
       empresa: e.get(c.id) ? { id: e.get(c.id).id, nombre: e.get(c.id).nombre, tipo: e.get(c.id).tipo, ...(e.get(c.id).tipo === 'titular' ? { sinPersonal: e.get(c.id).sinPersonal } : {}) } : null })));
   });
@@ -120,7 +123,7 @@ module.exports = ({ negocio }) => {
     const { error, datos } = validarPerfil(b, { creando: true });
     if (error) return res.status(400).json({ error });
     const empresaId = leerEmpresaId(b) ?? null;
-    const errEmpresa = await revisarEmpresa(null, empresaId, b.rol, leerTipo(b));
+    const errEmpresa = await revisarEmpresa(req, null, empresaId, b.rol, leerTipo(b));
     if (errEmpresa) return res.status(empresaId && yaTiene(errEmpresa) ? 409 : 400).json({ error: errEmpresa });
     const c = await identidad(req, 'POST', '/cuentas', { email: b.email, rol: b.rol });
     try {
@@ -150,7 +153,7 @@ module.exports = ({ negocio }) => {
     // EN: Validated against the resulting role (new or current).
     if (empresaId !== undefined) {
       const rol = b.rol ?? (await identidad(req, 'GET', '/cuentas')).find(c => c.id === req.params.id)?.rol;
-      const errEmpresa = await revisarEmpresa(req.params.id, empresaId, rol, leerTipo(b));
+      const errEmpresa = await revisarEmpresa(req, req.params.id, empresaId, rol, leerTipo(b));
       if (errEmpresa) return res.status(yaTiene(errEmpresa) ? 409 : 400).json({ error: errEmpresa });
     }
     const cuenta = {}; for (const k of CAMPOS_CUENTA) if (k in b) cuenta[k] = b[k];
@@ -162,8 +165,8 @@ module.exports = ({ negocio }) => {
       await negocio.run(`UPDATE "Perfil" SET ${pares.map(([c], i) => `${P(c)} = $${i + 1}`).join(', ')} WHERE "PerCueId" = $${vals.length}`, vals);
     }
     if (empresaId !== undefined) await E.vincular(negocio, { cuentaId: req.params.id, empresaId, tipo: leerTipo(b), porId: req.usuario.id });
-    // Deja de ser proveedor: se desvincula. | EN: No longer a supplier: unlink it.
-    else if ('rol' in b && b.rol !== 'proveedor') await E.vincular(negocio, { cuentaId: req.params.id, empresaId: null, porId: req.usuario.id });
+    // Deja de ser externo: se desvincula. | EN: No longer external: unlink it.
+    else if ('rol' in b && !(await esExterno(req, b.rol))) await E.vincular(negocio, { cuentaId: req.params.id, empresaId: null, porId: req.usuario.id });
     await auditar(req, 'usuario_modificado', `${req.params.id}: ${Object.keys(b).join(', ')}`);
     res.json({ ok: true });
   });
@@ -191,6 +194,20 @@ module.exports = ({ negocio }) => {
   r.put('/permisos', exigirPermiso('permisos.admin'), async (req, res) => {
     const salida = await identidad(req, 'PUT', '/permisos', req.body);
     await auditar(req, 'permisos_modificados', JSON.stringify(req.body));
+    res.json(salida);
+  });
+
+  // Roles (6A): viven en identidad; aquí se reenvían y quedan en la auditoría del negocio.
+  // EN: Roles (6A): they live in identity; forwarded here and logged in the business audit.
+  r.get('/roles', exigirPermiso('usuarios.admin', 'permisos.admin'), async (req, res) => res.json(await identidad(req, 'GET', '/roles')));
+  r.post('/roles', exigirPermiso('permisos.admin'), async (req, res) => {
+    const salida = await identidad(req, 'POST', '/roles', req.body);
+    await auditar(req, 'rol_creado', JSON.stringify({ rol: salida.nombre, etiqueta: salida.etiqueta, padre: salida.padre }));
+    res.status(201).json(salida);
+  });
+  r.patch('/roles/:nombre', exigirPermiso('permisos.admin'), async (req, res) => {
+    const salida = await identidad(req, 'PATCH', `/roles/${encodeURIComponent(req.params.nombre)}`, req.body);
+    await auditar(req, 'rol_modificado', JSON.stringify({ rol: req.params.nombre, ...req.body }));
     res.json(salida);
   });
   return r;

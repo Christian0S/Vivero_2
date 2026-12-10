@@ -9,12 +9,23 @@ const avisos = require('../lib/notices');
 const { equipo } = require('../lib/device');
 const { hastaSql, bloqueadoHasta } = require('../lib/lockout');
 const correo = require('../../shared/mail');
-const { exigirSesion, exigirPermiso, PROHIBIDOS_PROVEEDOR } = require('../../shared/auth');
+const { exigirSesion, exigirPermiso } = require('../../shared/auth');
+const { ROL_BASE } = require('../../shared/roles');
+const Roles = require('./roles');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const r = express.Router();
 r.use(exigirSesion({ bearer: true }));
+r.use(Roles.router);
+// Un rol que no se puede asignar: devuelve el mensaje de error, o null si sirve.
+// EN: A role that cannot be assigned: returns the error message, or null if it is fine.
+async function rolNoAsignable(nombre) {
+  const x = await Roles.uno(nombre);
+  if (!x) return 'El rol no existe';
+  if (nombre === ROL_BASE.EXTERNO) return 'El rol Externo solo agrupa a los roles externos: elige uno de ellos (por ejemplo, Proveedor)';
+  return Roles.asignable(x) ? null : `El rol «${x.etiqueta}» está desactivado`;
+}
 
 // Último cambio de contraseña de la PROPIA cuenta (7 días), para el aviso de la campana.
 // EN: Last password change of the user's OWN account (7 days), for the bell notice.
@@ -25,8 +36,9 @@ r.get('/mi-seguridad', async (req, res) => {
 });
 
 r.get('/cuentas', exigirPermiso('usuarios.admin'), async (req, res) =>
-  res.json(await db.all(`SELECT "CueId", "CueEma", "CueRolNom", "CueAct", "CueDebCamCla", "CueUltAcc", "CueCreEn", ${hastaSql('lower(c."CueEma")')} AS bloqueado_hasta
-    FROM "Cuenta" c ORDER BY lower("CueEma")`)));
+  res.json(await db.all(`SELECT "CueId", "CueEma", "CueRolNom", "CueAct", "CueDebCamCla", "CueUltAcc", "CueCreEn", ${hastaSql('lower(c."CueEma")')} AS bloqueado_hasta,
+      r."RolEti" AS "rolNombre", r."RolExt" AS "rolExterno"
+    FROM "Cuenta" c JOIN "Rol" r ON r."RolNom" = c."CueRolNom" ORDER BY lower("CueEma")`)));
 
 // Quita el bloqueo por intentos fallidos sin esperar los 15 minutos. No borra nada: deja un evento «desbloqueo»
 // y los fallos anteriores a él dejan de contar.
@@ -63,7 +75,8 @@ r.post('/correo/prueba', exigirPermiso('parametros.admin'), async (req, res) => 
 r.post('/cuentas', exigirPermiso('usuarios.admin'), async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase(), rol = String(req.body?.rol || '');
   if (!EMAIL.test(email) || email.length > 120) return res.status(400).json({ error: 'El correo no es válido' });
-  if (!(await db.get('SELECT 1 FROM "Rol" WHERE "RolNom" = $1', [rol]))) return res.status(400).json({ error: 'El rol no existe' });
+  const malRol = await rolNoAsignable(rol);
+  if (malRol) return res.status(400).json({ error: malRol });
   const clave = claveTemporal();
   try {
     const c = await db.get('INSERT INTO "Cuenta"("CueEma", "CuePas", "CueRolNom", "CueDebCamCla") VALUES ($1,$2,$3,true) RETURNING "CueId"', [email, await hash(clave), rol]);
@@ -88,8 +101,13 @@ r.patch('/cuentas/:id', exigirPermiso('usuarios.admin'), async (req, res) => {
   if (email !== actual.email && (!EMAIL.test(email) || email.length > 120)) return res.status(400).json({ error: 'El correo no es válido' });
   if (typeof activo !== 'boolean') return res.status(400).json({ error: 'Estado inválido' });
   if (id === req.usuario.id && (rol !== actual.rol || activo === false || email !== actual.email)) return res.status(400).json({ error: 'No puedes cambiar tu propio rol, tu correo ni desactivar tu cuenta' });
-  if (actual.rol === 'administrador' && actual.activo && (rol !== 'administrador' || !activo)) {
-    const otros = await db.get(`SELECT COUNT(*)::int n FROM "Cuenta" WHERE "CueRolNom" = 'administrador' AND "CueAct" AND "CueId" <> $1`, [id]);
+  // Rol nuevo, o reactivar una cuenta: el rol debe poder asignarse. | EN: New role, or reactivating: role must be assignable.
+  if (rol !== actual.rol || (activo && !actual.activo)) {
+    const malRol = await rolNoAsignable(rol);
+    if (malRol) return res.status(400).json({ error: malRol });
+  }
+  if (actual.rol === ROL_BASE.ADMIN && actual.activo && (rol !== ROL_BASE.ADMIN || !activo)) {
+    const otros = await db.get(`SELECT COUNT(*)::int n FROM "Cuenta" WHERE "CueRolNom" = $2 AND "CueAct" AND "CueId" <> $1`, [id, ROL_BASE.ADMIN]);
     if (otros.n === 0) return res.status(400).json({ error: 'Debe quedar al menos un administrador activo' });
   }
   try { await db.run('UPDATE "Cuenta" SET "CueRolNom" = $1, "CueAct" = $2, "CueEma" = $3 WHERE "CueId" = $4', [rol, activo, email, id]); }
@@ -132,8 +150,9 @@ const texto = (v, max) => String(v ?? '').trim().slice(0, max);
 // Avisos: quienes administran proveedores (cuentas activas con el permiso) y el Titular.
 // EN: Notices: supplier admins (active accounts with the permission) and the Titular.
 async function avisarResponsables(titularId, datos) {
-  const responsables = await db.all(`SELECT DISTINCT c."CueEma" FROM "Cuenta" c LEFT JOIN "RolPermiso" rp ON rp."RolPrmRolNom" = c."CueRolNom" AND rp."RolPrmPrmCod" = 'proveedores.editar'
-    WHERE c."CueAct" AND (c."CueRolNom" = 'administrador' OR rp."RolPrmPrmCod" IS NOT NULL OR c."CueId" = $1)`, [titularId]);
+  const responsables = await db.all(`SELECT DISTINCT c."CueEma" FROM "Cuenta" c JOIN "Rol" r ON r."RolNom" = c."CueRolNom"
+    LEFT JOIN "RolPermiso" rp ON rp."RolPrmRolNom" = c."CueRolNom" AND rp."RolPrmPrmCod" = 'proveedores.editar' AND rp."RolPrmAct"
+    WHERE c."CueAct" AND ((r."RolAct" AND (c."CueRolNom" = $2 OR (rp."RolPrmPrmCod" IS NOT NULL AND NOT r."RolExt"))) OR c."CueId" = $1)`, [titularId, ROL_BASE.ADMIN]);
   const enviados = await Promise.all(responsables.map(x => avisos.contactoCambiado(x.email, datos).catch(() => ({ estado: 'error' }))));
   return enviados.filter(x => x.estado === 'enviado').length;
 }
@@ -152,7 +171,7 @@ r.post('/cuentas/:id/nuevo-contacto', exigirPermiso('usuarios.admin', 'proveedor
   if (!proveedor || !despues) return res.status(400).json({ error: 'Faltan la empresa o el nombre de la persona nueva' });
   const actual = await db.get('SELECT "CueId", "CueEma", "CueRolNom" FROM "Cuenta" WHERE "CueId" = $1', [id]);
   if (!actual) return res.status(404).json({ error: 'La cuenta no existe' });
-  if (actual.rol !== 'proveedor') return res.status(400).json({ error: 'Solo se usa en la cuenta de una empresa proveedora' });
+  if (!(await Roles.uno(actual.rol))?.externo) return res.status(400).json({ error: 'Solo se usa en la cuenta de una empresa proveedora' });
   const email = b.email === undefined || b.email === '' ? actual.email : String(b.email).trim().toLowerCase();
   if (email !== actual.email && (!EMAIL.test(email) || email.length > 120)) return res.status(400).json({ error: 'El correo no es válido' });
   const clave = claveTemporal();
@@ -182,40 +201,13 @@ r.post('/cuentas/contacto-empresa', exigirPermiso('usuarios.admin', 'proveedor.c
   if (!despues) return res.status(400).json({ error: 'Falta el nombre de la persona' });
   const clave = claveTemporal();
   let c;
-  try { c = await db.get(`INSERT INTO "Cuenta"("CueEma", "CuePas", "CueRolNom", "CueDebCamCla") VALUES ($1,$2,'proveedor',true) RETURNING "CueId"`, [email, await hash(clave)]); }
+  try { c = await db.get(`INSERT INTO "Cuenta"("CueEma", "CuePas", "CueRolNom", "CueDebCamCla") VALUES ($1,$2,$3,true) RETURNING "CueId"`, [email, await hash(clave), ROL_BASE.PROVEEDOR]); }
   catch (e) { if (e.code === '23505') return res.status(409).json({ error: 'Ya existe una cuenta con ese correo' }); throw e; }
   await evento(db, req, { cuentaId: c.id, email, tipo: 'cuenta_creada', actorId: req.usuario.id, detalle: `rol proveedor; personal de ${t.empresa}, por el ${esAdmin ? 'administrador' : 'titular'}` });
   const correo = await avisos.contactoNuevo(email, clave, { proveedor: t.empresa, nombre: despues });
   const por = esAdmin ? 'administrador' : 'titular';
   const avisados = await avisarResponsables(t.titularId, { proveedor: t.empresa, antes: '', despues, cuenta: email, por });
   res.status(201).json({ id: c.id, email, claveTemporal: clave, correo: correo.estado, por, avisados });
-});
-
-// Matriz de permisos: ven usuarios.admin o permisos.admin; cambia solo permisos.admin.
-// EN: Permission matrix: usuarios.admin or permisos.admin can view; only permisos.admin can change.
-r.get('/permisos', exigirPermiso('usuarios.admin', 'permisos.admin'), async (req, res) => {
-  const [roles, permisos, asignados] = await Promise.all([
-    db.all('SELECT "RolNom", "RolDes" FROM "Rol" ORDER BY "RolNom"'),
-    db.all('SELECT "PrmCod", "PrmDes" FROM "Permiso" ORDER BY "PrmCod"'),
-    db.all('SELECT "RolPrmRolNom", "RolPrmPrmCod" FROM "RolPermiso"'),
-  ]);
-  res.json({ roles, permisos, asignados, prohibidosProveedor: PROHIBIDOS_PROVEEDOR });
-});
-
-r.put('/permisos', exigirPermiso('permisos.admin'), async (req, res) => {
-  const { rol, permiso, otorgado } = req.body || {};
-  if (typeof otorgado !== 'boolean') return res.status(400).json({ error: 'Falta indicar si se otorga o se quita' });
-  if (rol === 'administrador') return res.status(400).json({ error: 'El administrador siempre tiene todos los permisos' });
-  if (!(await db.get('SELECT 1 FROM "Rol" WHERE "RolNom" = $1', [rol])) || !(await db.get('SELECT 1 FROM "Permiso" WHERE "PrmCod" = $1', [permiso])))
-    return res.status(400).json({ error: 'Rol o permiso inexistente' });
-  if (otorgado && rol === 'proveedor' && PROHIBIDOS_PROVEEDOR.includes(permiso))
-    return res.status(400).json({ error: 'Ese permiso daría acceso a los productos, las categorías y los datos de todos los proveedores: no se otorga al rol Proveedor' });
-  if (otorgado) await db.run('INSERT INTO "RolPermiso"("RolPrmRolNom", "RolPrmPrmCod") VALUES ($1,$2) ON CONFLICT DO NOTHING', [rol, permiso]);
-  else await db.run('DELETE FROM "RolPermiso" WHERE "RolPrmRolNom" = $1 AND "RolPrmPrmCod" = $2', [rol, permiso]);
-  await evento(db, req, { tipo: 'permisos_modificados', actorId: req.usuario.id, detalle: `${otorgado ? 'otorgó' : 'quitó'} ${permiso} a ${rol}` });
-  // Rige para quien entre o renueve desde ahora (máx. 10 min).
-  // EN: Applies to anyone who logs in or refreshes from now on (10 min max).
-  res.json({ rol, permiso, otorgado });
 });
 
 module.exports = r;

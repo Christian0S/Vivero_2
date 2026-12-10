@@ -4,8 +4,7 @@ import { seccionDocumentos } from '../documents.js';
 import { reducirImagen } from '../image.js';
 // La cuenta de un proveedor es la de su EMPRESA; su «perfil» es el de la persona que hoy la atiende.
 // EN: A supplier account belongs to its COMPANY; its «profile» is the person currently using it.
-export const titulo = u => (u?.rol !== 'proveedor' ? 'Mi perfil' : u?.empresa?.tipo === 'titular' ? 'Titular' : 'Personal');
-const ROL = { administrador: 'Administrador', gerente: 'Gerente', empleado: 'Empleado', proveedor: 'Proveedor' };
+export const titulo = u => (!u?.externo ? 'Mi perfil' : u?.empresa?.tipo === 'titular' ? 'Titular' : 'Personal');
 
 // La foto se reduce en el navegador (cuadrada de 256 px); el servidor solo valida y guarda.
 // EN: The photo is shrunk in the browser (256 px square); the server only validates and saves.
@@ -14,7 +13,7 @@ const reducir = file => reducirImagen(file, { lado: 256, cuadrada: true });
 export async function mostrar(root, { usuario, vivo }) {
   let yo = await api('/me');
   // Subir archivos es solo para el personal interno. | EN: File upload is for internal staff only.
-  const proveedor = yo.rol === 'proveedor', puedeSubir = !proveedor;
+  const proveedor = !!yo.externo, puedeSubir = !proveedor;
   // El Titular ve sus propios datos (no los del Personal). | EN: The Titular sees its own data (not the Personal's).
   const titular = yo.empresa?.tipo === 'titular';
   if (!vivo()) return;
@@ -45,7 +44,7 @@ export async function mostrar(root, { usuario, vivo }) {
           <p class="form-section">Los define el administrador</p>
           <div class="form-2">
             <div class="field"><label>Correo electrónico</label><input class="input" value="${esc(yo.email)}" disabled></div>
-            <div class="field"><label>Rol</label><input class="input" value="${esc(ROL[yo.rol] || yo.rol)}" disabled></div>
+            <div class="field"><label>Rol</label><input class="input" value="${esc(yo.rolNombre || yo.rol)}" disabled></div>
             <div class="field"><label>Documento</label><input class="input" value="${esc(`${yo.tipoDoc} ${yo.numeroDoc}`.trim() || 'Sin registrar')}" disabled></div>
             <div class="field"><label>Cargo</label><input class="input" value="${esc(yo.cargo || 'Sin registrar')}" disabled></div>
           </div>

@@ -2,30 +2,31 @@ import { api } from './api.js';
 import { esc, icon, mostrarAviso, dialogo, avatar, BOTON_TEMA, vigilarImagenes, marcarImagenesCargadas, esqIndicadores, esqBloques, esqEncabezado, salirDePagina, salirDePaginaSilencioso, ojosClave } from './ui.js';
 import { aplicarMarca } from './brand.js';
 
-// Un solo menú para todos los roles, agrupado por secciones (g). Las pantallas reales se muestran según PERMISOS; las
-// «pronto», según rol. Una sección sin opciones visibles no se muestra.
+// Un solo menú para todos los roles, agrupado por secciones (g). Cada opción se muestra según su PERMISO; las de «Mi
+// empresa» además solo para roles externos (externo: true). Una sección sin opciones visibles no se muestra.
+// EN: One menu for every role, grouped by section. Each entry shows by PERMISSION; «Mi empresa» ones only for external roles.
 const SECCIONES = { '': '', op: 'Operación', personal: 'Personal', config: 'Configuración', control: 'Control', empresa: 'Mi empresa' };
 const NAV = [
   { g: '', r: 'dashboard', t: 'Inicio', i: 'home', perm: 'dashboard.ver' },
   { g: 'op', r: 'inventario', t: 'Inventario', i: 'box', perm: 'inventario.ver' },
   { g: 'op', r: 'proveedores', t: 'Proveedores', i: 'truck', perm: 'proveedores.ver' },
-  { g: 'op', r: 'ordenes', t: 'Órdenes de compra', i: 'cart', soon: 1, roles: ['administrador', 'gerente'] },
-  { g: 'op', r: 'ordenes', t: 'Recepción de pedidos', i: 'cart', soon: 1, roles: ['empleado'] },
+  { g: 'op', r: 'ordenes', t: 'Órdenes de compra', i: 'cart', soon: 1, perm: 'ordenes.ver' },
+  { g: 'op', r: 'recepcion', t: 'Recepción de pedidos', i: 'cart', soon: 1, perm: 'recepcion.ver' },
   { g: 'personal', r: 'usuarios', t: 'Usuarios', i: 'users', perm: 'usuarios.admin' },
   { g: 'config', r: 'categorias', t: 'Categorías', i: 'tag', perm: 'categorias.admin' },
   { g: 'config', r: 'plantillas', t: 'Mensajes de WhatsApp', i: 'chat', perm: 'plantillas.admin' },
   { g: 'config', r: 'parametros', t: 'Parámetros', i: 'settings', perm: 'parametros.admin' },
   { g: 'config', r: 'permisos', t: 'Permisos', i: 'shield', perm: 'permisos.admin' },
   { g: 'config', r: 'repositorios', t: 'Repositorios', i: 'folder', perm: 'repositorios.admin' },
-  { g: 'control', r: 'auditoria', t: 'Auditoría', i: 'clipboard', soon: 1, roles: ['administrador', 'gerente'] },
-  { g: 'empresa', r: 'mi-empresa', t: 'Mi empresa', i: 'truck', perm: 'proveedor.editar_propio', roles: ['proveedor'] },
+  { g: 'control', r: 'auditoria', t: 'Auditoría', i: 'clipboard', soon: 1, perm: 'auditoria.ver' },
+  { g: 'empresa', r: 'mi-empresa', t: 'Mi empresa', i: 'truck', perm: 'proveedor.editar_propio', externo: true },
   // Catálogo de la empresa. | EN: The company's catalog.
-  { g: 'empresa', r: 'mis-articulos', t: 'Mis artículos', i: 'box', perm: 'proveedor.catalogo', roles: ['proveedor'] },
+  { g: 'empresa', r: 'mis-articulos', t: 'Mis artículos', i: 'box', perm: 'proveedor.catalogo', externo: true },
   // La cuenta es de la empresa; el perfil es de quien la usa («Personal»).
   // EN: The account belongs to the company; the profile to whoever uses it («Personal»).
-  { g: 'empresa', r: 'perfil', t: 'Personal', i: 'users', roles: ['proveedor'] },
-  { g: 'empresa', r: 'pedidos', t: 'Mis pedidos', i: 'cart', soon: 1, roles: ['proveedor'] },
-  { g: 'empresa', r: 'cotizaciones', t: 'Cotizaciones', i: 'file', soon: 1, roles: ['proveedor'] },
+  { g: 'empresa', r: 'perfil', t: 'Personal', i: 'users', externo: true },
+  { g: 'empresa', r: 'pedidos', t: 'Mis pedidos', i: 'cart', soon: 1, externo: true },
+  { g: 'empresa', r: 'cotizaciones', t: 'Cotizaciones', i: 'file', soon: 1, externo: true },
 ];const PANTALLAS = {
   dashboard: () => import('./pages/dashboard.js'),
   inventario: () => import('./pages/inventory.js'),
@@ -43,19 +44,19 @@ const NAV = [
 };
 const PRONTO = {
   ordenes: ['Órdenes de compra', 'Un solo flujo reemplaza los cuatro listados del prototipo: solicitar, cotizar con varios proveedores, comparar, aceptar, recibir y validar, y calificar. Cada orden cambia de estado en vez de copiarse a otra lista.'],
+  recepcion: ['Recepción de pedidos', 'Registra lo que llega de cada orden: cantidades recibidas, novedades y fotos, y confirma la entrega al proveedor.'],
   auditoria: ['Auditoría', 'Quién cambió qué y cuándo, con un catálogo corto de acciones (crear, editar, cotizar, aceptar, validar, calificar).'],
   pedidos: ['Mis pedidos', 'Las órdenes de compra que recibes, con su estado, fecha de entrega y la confirmación de despacho.'],
   cotizaciones: ['Cotizaciones', 'Responde las solicitudes de cotización con precios y plazos, y consulta cuáles fueron aceptadas o rechazadas y por qué.'],
 };
-const ROL = { administrador: 'Administrador', gerente: 'Gerente', empleado: 'Empleado', proveedor: 'Proveedor' };
 
 const $ = s => document.querySelector(s);
 const contenido = $('#main');
 let token = 0, usuario, visibles = [];
 
-// Una entrada se muestra si cumple su permiso Y su rol (cuando declara ambos).
-// EN: An entry shows if it meets its permission AND role (when both are set).
-const calcularVisibles = () => NAV.filter(n => (!n.perm || usuario.permisos.includes(n.perm)) && (!n.roles || n.roles.includes(usuario.rol)));
+// Una entrada se muestra si cumple su permiso y, si lo declara, el tipo de rol (externo o interno).
+// EN: An entry shows if it meets its permission and, when declared, the role type (external or internal).
+const calcularVisibles = () => NAV.filter(n => (!n.perm || usuario.permisos.includes(n.perm)) && (n.externo === undefined || n.externo === !!usuario.externo));
 
 async function salir() { try { await api('/auth/logout', { method: 'POST' }); } finally { location.replace('/login.html'); } }
 
@@ -109,7 +110,7 @@ function menu(btnId, panelId, alAbrir) {
   };
 }
 function cabecera() {
-  const rol = ROL[usuario.rol] || usuario.rol;
+  const rol = usuario.rolNombre || usuario.rol;
   $('#appbar-actions').innerHTML = `
     <div class="dd"><button class="btn icon" id="btn-notif" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Notificaciones">${icon('bell')}<span class="dot" id="notif-n" hidden></span></button>
       <div class="dd-panel" id="panel-notif" hidden><div class="dd-head"><strong>Notificaciones</strong></div><div id="notif-lista"></div></div></div>
@@ -118,7 +119,7 @@ function cabecera() {
         <span class="user-btn-txt"><strong>${esc(usuario.nombreCorto)}</strong><small>${esc(rol)}</small></span>${icon('chevron')}</button>
       <div class="dd-panel" id="panel-user" hidden>
         <div class="dd-head"><strong>${esc(usuario.nombreCorto)}</strong><small class="muted" style="display:block">${esc(usuario.email)}</small></div>
-        <a class="dd-item" href="#/perfil">${usuario.rol !== 'proveedor' ? 'Mi perfil' : esTitular() ? 'Titular' : 'Personal'}</a>
+        <a class="dd-item" href="#/perfil">${!usuario.externo ? 'Mi perfil' : esTitular() ? 'Titular' : 'Personal'}</a>
         <button class="dd-item dd-sep" id="logout" type="button">Cerrar sesión</button></div></div>`;
   menu('btn-user', 'panel-user'); menu('btn-notif', 'panel-notif', notificaciones);
   // Con cambios sin guardar, pregunta primero. | EN: With unsaved changes, ask first.

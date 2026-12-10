@@ -51,7 +51,7 @@ module.exports = ({ negocio }) => {
     const id = req.params.cuentaId;
     if (!UUID.test(id) || !(await existe(id))) return res.status(404).json({ error: 'El usuario no existe' });
     if (!puede(req, id)) return res.status(403).json({ error: 'No puedes subir documentos a otra persona' });
-    if (req.usuario.rol === 'proveedor' || await esCuentaProveedor(id)) return res.status(403).json({ error: NO_PROVEEDOR });
+    if (req.usuario.externo || await esCuentaProveedor(id)) return res.status(403).json({ error: NO_PROVEEDOR });
     const tipo = String(req.query.tipo || ''), titulo = String(req.query.titulo || '').trim();
     if (!TIPOS[tipo]) return res.status(400).json({ error: 'Elige el tipo de documento' });
     if (titulo.length < 2 || titulo.length > 80) return res.status(400).json({ error: 'El título debe tener entre 2 y 80 caracteres' });

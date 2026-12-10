@@ -5,9 +5,10 @@
 const COLUMNAS = {
   identidad: {
     cuenta: { id: 'CueId', email: 'CueEma', password_hash: 'CuePas', rol: 'CueRolNom', activo: 'CueAct', creada_en: 'CueCreEn', ultimo_acceso: 'CueUltAcc', debe_cambiar_clave: 'CueDebCamCla' },
-    rol: { nombre: 'RolNom', descripcion: 'RolDes' },
-    permiso: { codigo: 'PrmCod', descripcion: 'PrmDes' },
-    rol_permiso: { rol: 'RolPrmRolNom', permiso: 'RolPrmPrmCod' },
+    rol: { nombre: 'RolNom', descripcion: 'RolDes', etiqueta: 'RolEti', padre: 'RolPadNom', externo: 'RolExt', base: 'RolBas', activo: 'RolAct',
+      creado_en: 'RolCreEn', creado_por: 'RolCrePor', actualizado_en: 'RolActEn', actualizado_por: 'RolActPor' },
+    permiso: { codigo: 'PrmCod', descripcion: 'PrmDes', pantalla: 'PrmPan', clase: 'PrmCla', alcance: 'PrmAlc', orden: 'PrmOrd' },
+    rol_permiso: { rol: 'RolPrmRolNom', permiso: 'RolPrmPrmCod', activo: 'RolPrmAct', creado_en: 'RolPrmCreEn', creado_por: 'RolPrmCrePor', actualizado_en: 'RolPrmActEn', actualizado_por: 'RolPrmActPor' },
     sesion: { id: 'SesId', cuenta_id: 'SesCueId', familia: 'SesFam', refresh_huella: 'SesRefHue', familia_inicio: 'SesFamIni', expira_en: 'SesExpEn', rotada_en: 'SesRotEn', revocada: 'SesRev', ip: 'SesIp', agente: 'SesAge', creada_en: 'SesCreEn' },
     evento_seguridad: { id: 'BitSegId', cuenta_id: 'BitSegCueId', email_intentado: 'BitSegEmaInt', tipo: 'BitSegTip', ip: 'BitSegIp', agente: 'BitSegAge', creado_en: 'BitSegCreEn', actor_id: 'BitSegActCueId', detalle: 'BitSegDet' },
   },

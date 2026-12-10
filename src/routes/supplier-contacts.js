@@ -4,7 +4,7 @@
 // mismo día) o quien tenga «contactos.anular» (gerente; el administrador tiene todos). Los WhatsApp automáticos no se
 // anulan: son el registro de lo que se abrió.
 const express = require('express');
-const { exigirSesion, exigirPermiso, tiene } = require('../../shared/auth');
+const { exigirSesion, exigirPermiso, soloInterno, tiene } = require('../../shared/auth');
 const V = require('../../shared/validation');
 
 const MEDIOS = [
@@ -22,9 +22,9 @@ module.exports = ({ negocio }) => {
   const r = express.Router();
   r.use(exigirSesion());
   const idValido = s => (/^[1-9][0-9]{0,9}$/.test(String(s)) && Number(s) <= 2147483647 ? Number(s) : null);
-  // Interno de la empresa: el proveedor no entra aunque algún día tuviera el permiso.
-  // EN: Company-internal: the supplier never gets in, even with the permission.
-  const interno = (req, res, next) => (req.usuario.rol === 'proveedor' ? res.status(403).json({ error: 'El historial de contacto es interno de la empresa' }) : next());
+  // Interno de la empresa: un rol externo no entra aunque algún día tuviera el permiso.
+  // EN: Company-internal: an external role never gets in, even with the permission.
+  const interno = soloInterno('El historial de contacto es interno de la empresa');
   const ver = [exigirPermiso('proveedores.ver'), interno];
 
   const FILAS = `SELECT c."ConPrvId", c."ConPrvPrvId", c."ConPrvMed", c."ConPrvFec", c."ConPrvPrvConId", c."ConPrvNot", c."ConPrvPla", c."ConPrvPro", c."ConPrvTex",

@@ -13,9 +13,9 @@ async function iniciarFirmador() {
   if (!fs.existsSync(f)) { console.error(`No se encuentra la llave privada (${f}). Corre: npm run setup:env`); process.exit(1); }
   privada = await jose.importPKCS8(fs.readFileSync(f, 'utf8'), 'EdDSA');
 }
-async function firmarAcceso({ id, email, rol, permisos, debeCambiarClave }) {
+async function firmarAcceso({ id, email, rol, rolNombre, externo, permisos, debeCambiarClave }) {
   const ahora = Math.floor(Date.now() / 1000);
-  return new jose.SignJWT({ email, rol, perm: permisos, dcc: !!debeCambiarClave })
+  return new jose.SignJWT({ email, rol, rn: rolNombre || rol, ext: !!externo, perm: permisos, dcc: !!debeCambiarClave })
     .setProtectedHeader({ alg: 'EdDSA', typ: 'JWT' })
     .setSubject(id).setIssuer(EMISOR).setAudience(AUDIENCE)
     .setIssuedAt(ahora).setExpirationTime(ahora + TTL_SEG()).setJti(crypto.randomUUID())

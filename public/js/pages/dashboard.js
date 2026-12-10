@@ -22,7 +22,7 @@ export async function mostrar(root, { usuario, vivo }) {
   const nombre = usuario.primerNombre;
   const encabezado = `<div class="page-head"><div><h1>${saludo()}${nombre ? ', ' + esc(nombre) : ''}</h1><p>${fecha}</p></div></div>`;
 
-  if (d.rol === 'proveedor') {
+  if (d.externo) {
     if (!d.proveedor) { root.innerHTML = encabezado + '<div class="card empty"><h2>Tu cuenta aún no está vinculada a un proveedor</h2><p>Pide al gerente que la asocie para ver tus pedidos.</p></div>'; return; }
     const k = d.kpis;
     root.innerHTML = encabezado + `<div class="notice">Portal de <b>${esc(d.proveedor)}</b></div>
@@ -43,12 +43,12 @@ export async function mostrar(root, { usuario, vivo }) {
     <div class="grid kpis">
       ${indicador('box', k.productos, 'Productos en inventario', '', '#/inventario')}
       ${indicador('alert', k.bajoStock, 'Con pocas unidades', k.bajoStock ? 'alert' : '', '#/inventario?bajo=1')}
-      ${indicador('truck', k.proveedores, 'Proveedores activos', '', usuario.permisos.includes('proveedores.ver') && usuario.rol !== 'empleado' ? '#/proveedores' : '')}
+      ${indicador('truck', k.proveedores, 'Proveedores activos', '', usuario.permisos.includes('proveedores.ver') ? '#/proveedores' : '')}
       ${indicador('cart', k.ordenesAbiertas, 'Órdenes en curso')}
     </div>
     <div class="grid two">
       <section class="card"><div class="card-head"><h2>Órdenes por estado</h2></div>${pipeline(d.ordenesPorEstado)}</section>
-      ${['gerente', 'administrador'].includes(usuario.rol) ? `<section class="card"><div class="card-head"><h2>Mejores proveedores</h2><a href="#/proveedores">Ver todos</a></div><div class="list">${d.topProveedores.map(p =>
+      ${d.topProveedores ? `<section class="card"><div class="card-head"><h2>Mejores proveedores</h2><a href="#/proveedores">Ver todos</a></div><div class="list">${d.topProveedores.map(p =>
         `<div class="item"><span class="avatar">${esc(p.nombre.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase())}</span><div class="grow"><strong>${esc(p.nombre)}</strong><small class="muted">${esc(p.categoria || '')}</small></div>${estrellas(p.promedio, p.n)}</div>`).join('') || '<p class="empty">Sin calificaciones todavía.</p>'}</div></section>` : ''}
     </div>
     <section class="card" style="margin-top:1rem"><div class="card-head"><h2>Productos por reponer</h2><a href="#/inventario?bajo=1">Ver todos</a></div>

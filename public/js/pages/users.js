@@ -5,9 +5,6 @@ import { seccionDocumentos } from '../documents.js';
 import { dialogoPersonal } from '../staff.js';
 export const titulo = 'Usuarios';
 const hora = s => new Date(s).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
-const ROL = { administrador: 'Administrador', gerente: 'Gerente', empleado: 'Empleado', proveedor: 'Proveedor' };
-const ORDEN = Object.keys(ROL);   // Orden lógico, no alfabético. | EN: Logical order, not alphabetical.
-const porOrden = (a, b) => ORDEN.indexOf(a.nombre) - ORDEN.indexOf(b.nombre);
 const TIPOS_DOC = ['Cédula', 'Cédula de extranjería', 'NIT', 'Pasaporte', 'Otro'];
 
 export async function mostrar(root, { usuario, vivo }) {
@@ -19,9 +16,17 @@ export async function mostrar(root, { usuario, vivo }) {
   if (!vivo()) return;
   // Nombre de la empresa desde Parámetros (no escrito en el código). | EN: Company name from Settings (not hardcoded).
   const empresa = info.nombre || '';
-  matriz.roles.sort(porOrden);
+  // Roles desde identidad (nombre visible y tipo), ya en el orden de la cadena: internos y luego externos.
+  // EN: Roles from identity (visible name and type), already in chain order: internal, then external.
+  const rolPor = new Map(matriz.roles.map(r => [r.nombre, r]));
+  const nombreRol = n => rolPor.get(n)?.etiqueta || n, esExterno = n => !!rolPor.get(n)?.externo;
   let lista = inicial;
-  const opcionesRol = sel => matriz.roles.map(r => `<option value="${esc(r.nombre)}" ${r.nombre === sel ? 'selected' : ''}>${esc(ROL[r.nombre] || r.nombre)}</option>`).join('');
+  // Se ofrecen los roles activos (Externo solo agrupa); el actual se muestra aunque esté desactivado.
+  // EN: Active roles are offered (Externo only groups); the current one shows even if deactivated.
+  const opcionesRol = sel => ['Internos', 'Externos'].map((g, i) => {
+    const op = matriz.roles.filter(r => r.externo === !!i && r.nombre !== 'externo' && (r.activo || r.nombre === sel));
+    return op.length ? `<optgroup label="${g}">${op.map(r => `<option value="${esc(r.nombre)}" ${r.nombre === sel ? 'selected' : ''}>${esc(r.etiqueta)}${r.activo ? '' : ' (desactivado)'}</option>`).join('')}</optgroup>` : '';
+  }).join('');
   const opcionesDoc = sel => `<option value="">Sin especificar</option>${TIPOS_DOC.map(t => `<option ${t === sel ? 'selected' : ''}>${t}</option>`).join('')}`;
 
   root.innerHTML = `<div class="page-head"><div><h1>Usuarios</h1><p id="count"></p></div><button class="btn primary" id="nuevo" type="button">Nuevo usuario</button></div>
@@ -36,7 +41,7 @@ export async function mostrar(root, { usuario, vivo }) {
   // Acciones de UNA cuenta (íconos a la izquierda): se usan en la lista y en «Cuentas de la empresa».
   // EN: Actions for ONE account (icons on the left): used in the list and in «Cuentas de la empresa».
   const accionesCuenta = u => `${botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar a ${u.nombreCorto}`)}${
-    botonIcono('key', 'Restablecer clave', 'data-acc="reset"', `Restablecer la clave de ${u.nombreCorto}`)}${u.rol === 'proveedor' ? '' : botonIcono('file', 'Documentos', 'data-acc="docs"', `Documentos de ${u.nombreCorto}`)}${u.empresa?.tipo === 'contacto' ? botonIcono('users', 'Cambiar personal', 'data-acc="contacto"', `Cambiar el personal de ${u.empresa.nombre}`) : ''}${u.bloqueadaHasta ? botonIcono('unlock', 'Desbloquear', 'data-acc="desbloquear"', `Desbloquear la cuenta de ${u.nombreCorto}`) : ''}${u.id === usuario.id ? ''
+    botonIcono('key', 'Restablecer clave', 'data-acc="reset"', `Restablecer la clave de ${u.nombreCorto}`)}${u.externo ? '' : botonIcono('file', 'Documentos', 'data-acc="docs"', `Documentos de ${u.nombreCorto}`)}${u.empresa?.tipo === 'contacto' ? botonIcono('users', 'Cambiar personal', 'data-acc="contacto"', `Cambiar el personal de ${u.empresa.nombre}`) : ''}${u.bloqueadaHasta ? botonIcono('unlock', 'Desbloquear', 'data-acc="desbloquear"', `Desbloquear la cuenta de ${u.nombreCorto}`) : ''}${u.id === usuario.id ? ''
     : u.activo ? botonIcono('eyeOff', 'Desactivar', 'data-acc="estado" data-peligro', `Desactivar la cuenta de ${u.nombreCorto}`)
     : botonIcono('eye', 'Activar', 'data-acc="estado"', `Activar la cuenta de ${u.nombreCorto}`)}`;
   const estadoCuenta = u => `<span class="badge ${u.activo ? 'ok' : 'danger'}">${u.activo ? 'Activo' : 'Inactivo'}</span> ${u.debeCambiarClave ? '<span class="badge warn">Clave pendiente</span>' : ''}${u.bloqueadaHasta ? ` <span class="badge danger" title="Demasiados intentos fallidos al entrar">Bloqueada hasta las ${esc(hora(u.bloqueadaHasta))}</span>` : ''}`;
@@ -72,7 +77,7 @@ export async function mostrar(root, { usuario, vivo }) {
     cuerpoTabla.innerHTML = ver.map(f => f.u ? `<tr data-id="${esc(f.u.id)}"><td class="acts-col"><div class="acts">${accionesCuenta(f.u)}</div></td>
       <td><div class="prod">${avatar(f.u.nombreCorto, f.u.fotoUrl)}<div><strong>${nombreDe(f.u)}</strong><small>${esc(f.u.email)}</small>
         <small>${[f.u.cargo, f.u.telefono ? formatoTel(f.u.telefono) : ''].filter(Boolean).map(esc).join(' · ') || '<span class="muted">Sin cargo ni teléfono</span>'}</small></div></div></td>
-      <td><span class="badge info">${esc(ROL[f.u.rol] || f.u.rol)}</span>${f.u.rol === 'proveedor' && !f.u.empresa ? ' <span class="badge warn" title="Edítala y elige su empresa proveedora">Sin empresa</span>' : ''}</td>
+      <td><span class="badge info">${esc(f.u.rolNombre || nombreRol(f.u.rol))}</span>${f.u.externo && !f.u.empresa ? ' <span class="badge warn" title="Edítala y elige su empresa proveedora">Sin empresa</span>' : ''}</td>
       <td>${estadoCuenta(f.u)}</td><td>${esc(fechaHora(f.u.ultimoAcceso))}</td></tr>`
       : filaEmpresa(f)).join('')
       || `<tr><td colspan="5" class="empty">${fEstado.valor() === 'inactivos' && !t ? 'No hay cuentas inactivas.' : 'Sin resultados.'}</td></tr>`;
@@ -196,7 +201,7 @@ export async function mostrar(root, { usuario, vivo }) {
         .map(x => `<option value="${x.id}" ${String(x.id) === elegida ? 'selected' : ''}>${esc(x.nombre)}${x.activo === false ? ' (inactivo)' : ''}</option>`).join('');
       d.querySelector('#u-emp-hint').textContent = tipo === 'titular' ? 'Solo aparecen las que aún no tienen titular.' : 'La cuenta es de la empresa. Solo aparecen las que aún no tienen personal.';
     };
-    const porRol = () => { const prv = g('#u-rol') === 'proveedor', tit = g('#u-tipo') === 'titular';
+    const porRol = () => { const prv = esExterno(g('#u-rol')), tit = g('#u-tipo') === 'titular';
       d.querySelector('#u-emp-campo').hidden = !prv; d.querySelector('#u-tipo-campo').hidden = !prv; d.querySelector('#u-nota-empresa').hidden = !prv || tit;
       d.querySelector('#u-sec-persona').textContent = !prv ? 'Datos personales' : tit ? 'Datos del titular' : 'Datos del personal';
       // Opciones cortas; la explicación va debajo y cambia con la elección.
@@ -215,7 +220,7 @@ export async function mostrar(root, { usuario, vivo }) {
     d.querySelector('form').addEventListener('submit', async e => {
       e.preventDefault(); err.hidden = true; const boton = e.submitter; boton.disabled = true;
       try { await onOk({ nombre: g('#u-nom'), apellidos: g('#u-ape'), tipo_doc: g('#u-tdoc'), numero_doc: g('#u-ndoc'), telefono: g('#u-tel'), cargo: g('#u-cargo'), ciudad: g('#u-ciu'), direccion: g('#u-dir'),
-        email: g('#u-mail'), rol: g('#u-rol'), activo: d.querySelector('#u-act')?.checked, empresa_id: g('#u-rol') === 'proveedor' && g('#u-emp') ? Number(g('#u-emp')) : null, empresa_tipo: g('#u-tipo') }); d.close(); }
+        email: g('#u-mail'), rol: g('#u-rol'), activo: d.querySelector('#u-act')?.checked, empresa_id: esExterno(g('#u-rol')) && g('#u-emp') ? Number(g('#u-emp')) : null, empresa_tipo: g('#u-tipo') }); d.close(); }
       catch (ex) { err.textContent = ex.message; err.hidden = false; boton.disabled = false; }
     });
     d.querySelector('#u-nom').focus();
@@ -298,7 +303,7 @@ export async function mostrar(root, { usuario, vivo }) {
         // Solo se envía lo que cambió. | EN: Only changes are sent.
         const cambios = {}, orig = { nombre: u.nombre, apellidos: u.apellidos, tipo_doc: u.tipoDoc, numero_doc: u.numeroDoc, telefono: formatoTel(u.telefono), cargo: u.cargo, ciudad: u.ciudad, direccion: u.direccion, email: u.email, rol: u.rol, activo: u.activo };
         for (const k of Object.keys(orig)) if (f[k] !== undefined && (typeof f[k] === 'boolean' ? f[k] !== orig[k] : f[k].trim() !== String(orig[k] ?? ''))) cambios[k] = f[k];
-        if (((f.empresa_id ?? null) !== (u.empresa?.id ?? null) || (f.empresa_id && f.empresa_tipo !== u.empresa?.tipo)) && !(f.rol !== 'proveedor' && !u.empresa))
+        if (((f.empresa_id ?? null) !== (u.empresa?.id ?? null) || (f.empresa_id && f.empresa_tipo !== u.empresa?.tipo)) && !(!esExterno(f.rol) && !u.empresa))
           Object.assign(cambios, { empresa_id: f.empresa_id ?? null, ...(f.empresa_id ? { empresa_tipo: f.empresa_tipo } : {}) });
         if (u.id === usuario.id) { delete cambios.rol; delete cambios.email; delete cambios.activo; delete cambios.empresa_id; delete cambios.empresa_tipo; }
         if (!Object.keys(cambios).length) return;

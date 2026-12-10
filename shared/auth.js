@@ -12,11 +12,12 @@ const exigirSesion = (opciones = {}) => async (req, res, next) => {
   catch (e) { res.status(401).json({ error: 'Sesión inválida o vencida', codigo: e.code === 'ERR_JWT_EXPIRED' ? 'TOKEN_EXPIRADO' : 'TOKEN_INVALIDO' }); }
 };
 
-// Una cuenta de proveedor nunca recibe los permisos GENERALES de productos, categorías y proveedores (darían acceso a
-// lo de todos). Lo suyo lo maneja con rutas propias de su empresa. Regla fija, no configurable: Permisos no deja
-// otorgarlos al rol Proveedor, el token no los lleva y aquí se ignoran aunque llegaran.
-const PROHIBIDOS_PROVEEDOR = ['inventario.editar', 'categorias.admin', 'proveedores.editar'];
-const tiene = (usuario, p) => !!usuario?.permisos.includes(p) && !(usuario.rol === 'proveedor' && PROHIBIDOS_PROVEEDOR.includes(p));
+// Un rol externo (proveedor) nunca recibe permisos del apartado principal (darían acceso a lo de todos): lo suyo lo
+// maneja con rutas propias de su empresa. Regla fija: cada permiso dice su alcance (interno, portal o ambos) en la base;
+// Roles no deja otorgarlos y el token, firmado por identidad, no los lleva.
+// EN: External roles never get main-app permissions; each permission's scope lives in the DB, Roles refuses to grant
+// them and the token (signed by identity) never carries them.
+const tiene = (usuario, p) => !!usuario?.permisos.includes(p);
 
 // Uso: requirePermiso('inventario.ver'); basta con tener uno de los listados.
 // EN: Usage: requirePermiso('inventario.ver'); any one of the listed permissions is enough.
@@ -35,4 +36,7 @@ const verificarOrigen = permitidos => (req, res, next) => {
   } catch {   /* Origen mal formado. | EN: Malformed origin. */ }
   res.status(403).json({ error: 'Origen no permitido' });
 };
-module.exports = { exigirSesion, exigirPermiso, verificarOrigen, PROHIBIDOS_PROVEEDOR, tiene };
+// Rutas solo para el personal interno (un rol externo recibe 403).
+// EN: Internal-staff-only routes (external roles get 403).
+const soloInterno = mensaje => (req, res, next) => (req.usuario?.externo ? res.status(403).json({ error: mensaje }) : next());
+module.exports = { exigirSesion, exigirPermiso, verificarOrigen, soloInterno, tiene };
