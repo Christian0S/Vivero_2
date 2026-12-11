@@ -1,5 +1,5 @@
-// Plantillas de mensajes de WhatsApp para escribir a los proveedores (permiso plantillas.admin: gerente y
-// administrador). Nada se borra: una plantilla se desactiva y deja de ofrecerse al escribir.
+// Plantillas de mensajes de WhatsApp para escribir a los proveedores. Un permiso por acción: plantillas.ver, .crear,
+// .editar y .desactivar. Nada se borra: una plantilla se desactiva y deja de ofrecerse al escribir.
 import { api } from '../api.js';
 import { filtroEstado } from '../filters.js';
 import { esc, norm, conPausa, dialogo, mostrarAviso, botonIcono, fechaDia, guardarSoloConCambios } from '../ui.js';
@@ -7,6 +7,9 @@ import { formatoWhatsapp, llenar, fechaHoy, olvidarPlantillas, usaProducto } fro
 export const titulo = 'Mensajes de WhatsApp';
 
 export async function mostrar(root, { usuario, vivo }) {
+  // Cada botón según su permiso. | EN: Each button by its permission.
+  const puede = p => usuario.permisos.includes(p);
+  const crear = puede('plantillas.crear'), editar = puede('plantillas.editar'), desactivar = puede('plantillas.desactivar');
   let [datos, info] = await Promise.all([api('/plantillas?todas=1'), api('/catalogo/info').catch(() => ({}))]);
   if (!vivo()) return;
   const { variables, usos, max_texto: maximo } = datos;
@@ -19,7 +22,7 @@ export async function mostrar(root, { usuario, vivo }) {
   const st = { q: '' };
   root.innerHTML = `<div class="page-head"><div><h1>Mensajes de WhatsApp</h1>
       <p>Plantillas para escribir a los proveedores. Al usarlas, los datos entre llaves se llenan solos y el mensaje se puede ajustar antes de enviarlo.</p></div>
-      <button class="btn primary" id="nueva" type="button">Nueva plantilla</button></div>
+      ${crear ? '<button class="btn primary" id="nueva" type="button">Nueva plantilla</button>' : ''}</div>
     <div class="toolbar"><input class="input" id="q" type="search" placeholder="Buscar por nombre o por texto del mensaje…" aria-label="Buscar plantillas"><div id="estados"></div></div>
     <div class="pla-lista" id="lista"></div>`;
   const caja = root.querySelector('#lista');
@@ -34,8 +37,8 @@ export async function mostrar(root, { usuario, vivo }) {
           <p class="muted"><span class="badge">${esc(nombreUso(p.uso))}</span>${usaProducto(p.texto, variables) ? ' <span class="badge info" title="Usa datos del producto: se ofrece al escribir desde el Inventario">Desde un producto</span>' : ''}
 </p>
           <small class="muted pla-fecha">Actualizada el ${esc(fechaDia(p.actualizado_en))}</small></div>
-          <div class="acts">${botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar la plantilla ${p.nombre}`)}${
-            botonIcono(p.activo ? 'eyeOff' : 'eye', p.activo ? 'Desactivar' : 'Activar', 'data-acc="activo"', `${p.activo ? 'Desactivar' : 'Activar'} la plantilla ${p.nombre}`)}</div></header>
+          <div class="acts">${editar ? botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar la plantilla ${p.nombre}`) : ''}${
+            desactivar ? botonIcono(p.activo ? 'eyeOff' : 'eye', p.activo ? 'Desactivar' : 'Activar', 'data-acc="activo"', `${p.activo ? 'Desactivar' : 'Activar'} la plantilla ${p.nombre}`) : ''}</div></header>
         <div class="wa-burbuja">${formatoWhatsapp(llenar(p.texto, ejemplo))}</div>
       </article>`).join('')
       || `<div class="card empty"><h2>${q ? 'Sin resultados' : fEstado.valor() === 'inactivos' ? 'No hay plantillas inactivas' : 'No hay plantillas'}</h2>${q ? '<p>Prueba con otra búsqueda.</p>' : ''}</div>`;
@@ -108,7 +111,7 @@ export async function mostrar(root, { usuario, vivo }) {
     try { reemplazar(await api(`/plantillas/${p.id}`, { method: 'PUT', body: { activo: !p.activo } })); mostrarAviso(p.activo ? `«${p.nombre}» quedó inactiva: ya no se ofrece al escribir` : `«${p.nombre}» quedó activa`); }
     catch (ex) { mostrarAviso(ex.message, 'error'); }
   });
-  root.querySelector('#nueva').onclick = () => formulario(null);
+  if (crear) root.querySelector('#nueva').onclick = () => formulario(null);
   root.querySelector('#q').addEventListener('input', conPausa(e => { st.q = e.target.value; repintar(); }));
   repintar();
 }

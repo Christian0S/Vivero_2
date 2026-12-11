@@ -1,8 +1,8 @@
-// Plantillas de mensajes de WhatsApp para escribir a los proveedores. Ver y usar: quien ve proveedores (solo las
-// activas). Crear, editar y desactivar: plantillas.admin (gerente y administrador). Nada se borra: una plantilla se
-// desactiva. Cada mensaje que se abre en WhatsApp queda en la auditoría y en el historial de contacto.
+// Plantillas de mensajes de WhatsApp para escribir a los proveedores. Usarlas: quien puede escribir a los proveedores
+// (proveedores.contactar; solo las activas). Un permiso por acción: plantillas.ver (pantalla, también las desactivadas), .crear, .editar y .desactivar.
+// Nada se borra: una plantilla se desactiva. Cada mensaje que se abre en WhatsApp queda en la auditoría y en el historial de contacto.
 const express = require('express');
-const { exigirSesion, exigirPermiso, tiene } = require('../../shared/auth');
+const { exigirSesion, exigirPermiso, exigirEditarODesactivar, tiene } = require('../../shared/auth');
 const V = require('../../shared/validation');
 const { col } = require('../../shared/columns');
 const { registrarWhatsapp } = require('./supplier-contacts');
@@ -48,7 +48,7 @@ function validar(b, nueva) {
 module.exports = ({ negocio }) => {
   const r = express.Router();
   r.use(exigirSesion());
-  const admin = exigirPermiso('plantillas.admin');
+  const crear = exigirPermiso('plantillas.crear');
   const auditar = (t, req, accion, ent, id, detalle) => t.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudEntId", "AudDet") VALUES ($1,$2,$3,$4,$5)`,
     [req.usuario.id, accion, ent, id, JSON.stringify(detalle)]);
   const SELECT = 'SELECT "PlaMenId", "PlaMenNom", "PlaMenUso", "PlaMenTex", "PlaMenAct", "PlaMenActEn" FROM "PlantillaMensaje"';
@@ -57,13 +57,13 @@ module.exports = ({ negocio }) => {
 
   // Quien las edita ve también las inactivas (?todas=1); los demás, solo las activas.
   // EN: Editors also see inactive ones (?todas=1); everyone else, only active ones.
-  r.get('/', exigirPermiso('proveedores.ver', 'plantillas.admin'), async (req, res) => {
-    const todas = req.query.todas === '1' && tiene(req.usuario, 'plantillas.admin');
+  r.get('/', exigirPermiso('proveedores.contactar', 'plantillas.ver'), async (req, res) => {
+    const todas = req.query.todas === '1' && tiene(req.usuario, 'plantillas.ver');
     const plantillas = await negocio.all(`${SELECT} ${todas ? '' : 'WHERE "PlaMenAct"'} ORDER BY array_position($1::text[], "PlaMenUso"), lower("PlaMenNom")`, [USOS.map(u => u.clave)]);
     res.json({ variables: VARIABLES, usos: USOS, max_texto: MAX_TEXTO, max_envio: MAX_ENVIO, plantillas });
   });
 
-  r.post('/', admin, async (req, res) => {
+  r.post('/', crear, async (req, res) => {
     const { error, datos } = validar(req.body || {}, true);
     if (error) return res.status(400).json({ error });
     if (!(await nombreLibre(datos.nombre, null))) return res.status(409).json({ error: 'Ya existe una plantilla con ese nombre' });
@@ -76,7 +76,7 @@ module.exports = ({ negocio }) => {
     res.status(201).json(await una(id));
   });
 
-  r.put('/:id', admin, async (req, res) => {
+  r.put('/:id', exigirEditarODesactivar('plantillas.editar', 'plantillas.desactivar'), async (req, res) => {
     const id = idValido(req.params.id);
     const antes = id && await una(id);
     if (!antes) return res.status(404).json({ error: 'La plantilla no existe' });
@@ -99,7 +99,7 @@ module.exports = ({ negocio }) => {
 
   // Registro de cada mensaje abierto en WhatsApp: quién, a qué proveedor, con qué plantilla y el texto final.
   // (No se sabe si la persona lo envió: WhatsApp no lo informa. Queda como «abierto».)
-  r.post('/envio', exigirPermiso('proveedores.ver'), async (req, res) => {
+  r.post('/envio', exigirPermiso('proveedores.contactar'), async (req, res) => {
     const b = req.body || {};
     const extra = Object.keys(b).filter(k => !['proveedor_id', 'plantilla_id', 'producto_id', 'texto'].includes(k));
     if (extra.length) return res.status(400).json({ error: `Campo no permitido: ${extra.join(', ')}` });

@@ -14,7 +14,7 @@ module.exports = ({ negocio }) => {
   r.use(exigirSesion());
 
   r.get('/duplicados', async (req, res) => {
-    const p = req.usuario.permisos, staff = p.includes('proveedores.editar') || p.includes('usuarios.admin');
+    const p = req.usuario.permisos, staff = ['proveedores.crear', 'proveedores.editar', 'usuarios.crear', 'usuarios.editar'].some(x => p.includes(x));
     const propio = !staff && p.includes('proveedor.editar_propio');
     if (!staff && !propio) return res.status(403).json({ error: 'No tienes permiso para esto' });
     const para = req.query.para === 'usuario' ? 'usuario' : 'proveedor';

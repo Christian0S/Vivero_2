@@ -34,12 +34,13 @@ export const ultimoContacto = lista => {
 const local = d => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
 const nombrePersona = h => `${h.nombre} ${h.apellidos}`.trim();
 
-export function panelContactos(caja, { proveedor, personas = [], datos, alCambiar }) {
+// anotar: false oculta «Anotar contacto» (sin el permiso proveedores.contactar). | EN: anotar: false hides «Anotar contacto».
+export function panelContactos(caja, { proveedor, personas = [], datos, alCambiar, anotar: puedeAnotar = true }) {
   let { contactos, medios, max_nota: maxNota, max_motivo: maxMotivo, dias_atras: diasAtras } = datos;
   caja.innerHTML = `<div class="hc-barra">
       <div class="hc-filtros"><div class="filtro"><label for="hc-medio">Medio</label><select class="input" id="hc-medio"><option value="">Todos</option>
         ${Object.entries(NOMBRE).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></div><div id="hc-estado"></div></div>
-      <button class="btn primary sm" type="button" id="hc-anotar">${icon('plus')}<span>Anotar contacto</span></button></div>
+      ${puedeAnotar ? `<button class="btn primary sm" type="button" id="hc-anotar">${icon('plus')}<span>Anotar contacto</span></button>` : ''}</div>
     <ol class="hc-lista" aria-live="polite"></ol>`;
   const lista = caja.querySelector('.hc-lista'), medioSel = caja.querySelector('#hc-medio');
   const fEstado = filtroEstado(caja.querySelector('#hc-estado'), { pantalla: 'contactos-proveedor', etiquetas: ['Vigentes', 'Anuladas', 'Todas'], alCambiar: () => pintar() });
@@ -71,14 +72,14 @@ export function panelContactos(caja, { proveedor, personas = [], datos, alCambia
     const filas = contactos.filter(c => fEstado.coincide(!c.anulado_en) && (!m || c.medio === m));
     lista.innerHTML = filas.map(fila).join('') || `<li class="hc-vacio muted">${contactos.length
       ? 'Nada con este filtro.'
-      : `Aún no hay contactos con ${esc(proveedor.nombre)}. Los WhatsApp que abras aparecen aquí solos; las llamadas o visitas, anótalas con «Anotar contacto».`}</li>`;
+      : `Aún no hay contactos con ${esc(proveedor.nombre)}.${puedeAnotar ? ' Los WhatsApp que abras aparecen aquí solos; las llamadas o visitas, anótalas con «Anotar contacto».' : ''}`}</li>`;
   }
   async function recargar() {
     try { ({ contactos } = await api(`/contactos-proveedor?proveedor=${proveedor.id}`)); } catch (ex) { mostrarAviso(ex.message, 'error'); return; }
     pintar(); alCambiar?.(contactos);
   }
 
-  caja.querySelector('#hc-anotar').addEventListener('click', anotar);
+  caja.querySelector('#hc-anotar')?.addEventListener('click', anotar);
   lista.addEventListener('click', e => {
     const b = e.target.closest('[data-anular]');
     if (b) anular(contactos.find(c => c.id === Number(b.dataset.anular)));

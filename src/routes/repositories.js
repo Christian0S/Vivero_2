@@ -1,4 +1,5 @@
-// Repositorios de archivos: su propia administración (permiso repositorios.admin, solo el administrador). Se crean con
+// Repositorios de archivos: su propia administración (repositorios.ver, .crear, .editar —también probar— y .eliminar
+// —también restaurar—; repositorios.total los da todos). Se crean con
 // su código (máximo 6 letras: la clase de archivo con la que el sistema encuentra su repositorio) y después se edita
 // todo MENOS el código. La ubicación es obligatoria: no hay almacén por defecto.
 // Cada repositorio se identifica por su secuencia (es un lugar físico). Eliminar NO borra nada: queda «eliminado», sus
@@ -22,12 +23,12 @@ module.exports = ({ negocio }) => {
 
   // Lectura: también la ve quien administra Parámetros (allí se muestra un resumen).
   // EN: Read: Settings admins see it too (a summary is shown there).
-  r.get('/', exigirPermiso('repositorios.admin', 'parametros.admin'), async (req, res) =>
+  r.get('/', exigirPermiso('repositorios.ver', 'parametros.admin'), async (req, res) =>
     res.json({ servidor: repos.SERVIDOR, formatos: Object.keys(repos.FORMATOS), repositorios: await listar() }));
 
   // Nuevo repositorio (para otra tarea o para separar archivos en otra ubicación); el código queda fijo.
   // EN: New repository (for another task or to split files elsewhere); its code is fixed.
-  r.post('/', exigirPermiso('repositorios.admin'), async (req, res) => {
+  r.post('/', exigirPermiso('repositorios.crear'), async (req, res) => {
     const { error, datos } = repos.validar(req.body || {}, null);
     if (error) return res.status(400).json({ error });
     // Un solo repositorio ACTIVO por código; si el anterior está eliminado, este lo reemplaza.
@@ -52,13 +53,13 @@ module.exports = ({ negocio }) => {
 
   // Prueba real de la ubicación: crea, escribe, lee y borra; el disco queda como estaba.
   // EN: Real location test: create, write, read and delete; the disk is left as it was.
-  r.post('/probar', exigirPermiso('repositorios.admin'), (req, res) => {
+  r.post('/probar', exigirPermiso('repositorios.crear', 'repositorios.editar'), (req, res) => {
     const u = typeof req.body?.ubicacion === 'string' ? req.body.ubicacion.trim() : '';
     if (!u || u.length > 260) return res.status(400).json({ error: 'Escribe la ubicación que quieres probar' });
     res.json(repos.probarUbicacion(u));
   });
 
-  r.put('/:sec', exigirPermiso('repositorios.admin'), async (req, res) => {
+  r.put('/:sec', exigirPermiso('repositorios.editar'), async (req, res) => {
     const antes = secDe(req.params.sec) && await negocio.get('SELECT * FROM "Repositorio" WHERE "RepSec" = $1', [secDe(req.params.sec)]);
     if (!antes) return res.status(404).json({ error: 'El repositorio no existe' });
     const { error, datos } = repos.validar(req.body || {}, antes);
@@ -89,7 +90,7 @@ module.exports = ({ negocio }) => {
 
   // Eliminar no borra nada: sus archivos se siguen leyendo; lo nuevo va al activo del mismo código.
   // EN: Delete removes nothing: its files stay readable; new ones go to the active one with that code.
-  r.delete('/:sec', exigirPermiso('repositorios.admin'), async (req, res) => {
+  r.delete('/:sec', exigirPermiso('repositorios.eliminar'), async (req, res) => {
     const rep = secDe(req.params.sec) && await negocio.get('SELECT "RepSec", "RepCod", "RepNom", "RepEliEn" FROM "Repositorio" WHERE "RepSec" = $1', [secDe(req.params.sec)]);
     if (!rep) return res.status(404).json({ error: 'El repositorio no existe' });
     if (rep.eliminado_en) return res.status(409).json({ error: 'Ese repositorio ya está eliminado' });
@@ -103,7 +104,7 @@ module.exports = ({ negocio }) => {
   });
   // Restaurar uno eliminado (p. ej. por error): solo si no hay otro activo con su código.
   // EN: Restore a deleted one (e.g. by mistake): only if no other active one has its code.
-  r.post('/:sec/restaurar', exigirPermiso('repositorios.admin'), async (req, res) => {
+  r.post('/:sec/restaurar', exigirPermiso('repositorios.eliminar'), async (req, res) => {
     const rep = secDe(req.params.sec) && await negocio.get('SELECT "RepSec", "RepCod", "RepNom", "RepEliEn" FROM "Repositorio" WHERE "RepSec" = $1', [secDe(req.params.sec)]);
     if (!rep) return res.status(404).json({ error: 'El repositorio no existe' });
     if (!rep.eliminado_en) return res.status(409).json({ error: 'Ese repositorio está activo' });

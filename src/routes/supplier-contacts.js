@@ -1,5 +1,5 @@
-// Historial de contacto con cada proveedor (WhatsApp, llamadas, visitas, correos…). Lo ven y lo anotan todos los que
-// ven Proveedores; el proveedor NUNCA (es interno de la empresa). Los WhatsApp abiertos con «Abrir WhatsApp» entran
+// Historial de contacto con cada proveedor (WhatsApp, llamadas, visitas, correos…). Lo ven quienes ven Proveedores y lo
+// anotan quienes pueden escribirles (proveedores.contactar); el proveedor NUNCA (es interno de la empresa). Los WhatsApp abiertos con «Abrir WhatsApp» entran
 // solos (ver /api/plantillas/envio). Nada se borra: una anotación se ANULA con un motivo; la anula quien la anotó (el
 // mismo día) o quien tenga «contactos.anular» (gerente; el administrador tiene todos). Los WhatsApp automáticos no se
 // anulan: son el registro de lo que se abrió.
@@ -26,6 +26,7 @@ module.exports = ({ negocio }) => {
   // EN: Company-internal: an external role never gets in, even with the permission.
   const interno = soloInterno('El historial de contacto es interno de la empresa');
   const ver = [exigirPermiso('proveedores.ver'), interno];
+  const anotar = [exigirPermiso('proveedores.contactar'), interno];
 
   const FILAS = `SELECT c."ConPrvId", c."ConPrvPrvId", c."ConPrvMed", c."ConPrvFec", c."ConPrvPrvConId", c."ConPrvNot", c."ConPrvPla", c."ConPrvPro", c."ConPrvTex",
       c."ConPrvCreEn", c."ConPrvCrePor", c."ConPrvAnuEn", c."ConPrvAnuMot",
@@ -54,7 +55,7 @@ module.exports = ({ negocio }) => {
 
   // Anota un contacto por otro medio (la fecha puede ser pasada, nunca futura).
   // EN: Records a contact by another channel (past dates allowed, never future).
-  r.post('/', ...ver, async (req, res) => {
+  r.post('/', ...anotar, async (req, res) => {
     const b = req.body || {};
     const extra = Object.keys(b).filter(k => !['proveedor_id', 'medio', 'fecha', 'persona_id', 'nota'].includes(k));
     if (extra.length) return res.status(400).json({ error: `Campo no permitido: ${extra.join(', ')}` });

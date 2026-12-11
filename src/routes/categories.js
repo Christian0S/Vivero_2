@@ -1,8 +1,9 @@
 // Categorías y sus características.
-// Ver: quien ve el inventario o los proveedores. Crear y editar: categorias.admin (gerente y administrador).
+// Ver la lista: quien ve el inventario, los proveedores o la pantalla de categorías. Un permiso por acción:
+// categorias.ver (pantalla, también las desactivadas), .crear, .editar (con imagen y características) y .desactivar.
 // No se borra nada: categorías y características se desactivan (los productos las referencian).
 const express = require('express');
-const { exigirSesion, exigirPermiso, tiene } = require('../../shared/auth');
+const { exigirSesion, exigirPermiso, exigirEditarODesactivar, tiene } = require('../../shared/auth');
 const V = require('../../shared/validation');
 const { col } = require('../../shared/columns');
 const logos = require('../logos');
@@ -39,7 +40,7 @@ function validarCaracteristica(b, actual) {
 module.exports = ({ negocio }) => {
   const r = express.Router();
   r.use(exigirSesion());
-  const admin = exigirPermiso('categorias.admin');
+  const crear = exigirPermiso('categorias.crear'), editar = exigirPermiso('categorias.editar');
   const auditar = (t, req, accion, id, detalle) => t.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudEntId", "AudDet") VALUES ($1,$2,'categoria',$3,$4)`, [req.usuario.id, accion, id, JSON.stringify(detalle)]);
   const listar = async todas => {
     const cats = await negocio.all(`SELECT c."CatId", c."CatNom", c."CatDes", c."CatImaArc", c."CatAct",
@@ -55,10 +56,10 @@ module.exports = ({ negocio }) => {
       imagen_base: `${logos.urlCategoria(c.id)}?base=1`, imagen_propia: !!imagen_archivo, caracteristicas: cars.filter(k => k.categoria_id === c.id) }));
   };
 
-  // Lista: quien edita categorías ve también las inactivas (?todas=1).
-  // EN: List: category editors also see inactive ones (?todas=1).
-  r.get('/', exigirPermiso('inventario.ver', 'proveedores.ver', 'categorias.admin'), async (req, res) =>
-    res.json(await listar(req.query.todas === '1' && tiene(req.usuario, 'categorias.admin'))));
+  // Lista: quien ve la pantalla de categorías ve también las inactivas (?todas=1).
+  // EN: List: category-screen viewers also see inactive ones (?todas=1).
+  r.get('/', exigirPermiso('inventario.ver', 'proveedores.ver', 'categorias.ver'), async (req, res) =>
+    res.json(await listar(req.query.todas === '1' && tiene(req.usuario, 'categorias.ver'))));
 
   const validarCategoria = (b, nueva) => {
     const extra = Object.keys(b).filter(k => !['nombre', 'descripcion', 'activo'].includes(k));
@@ -71,7 +72,7 @@ module.exports = ({ negocio }) => {
   };
   const nombreLibre = async (nombre, salvo) => !(await negocio.get('SELECT 1 FROM "Categoria" WHERE lower("CatNom") = lower($1) AND "CatId" IS DISTINCT FROM $2', [nombre, salvo]));
 
-  r.post('/', admin, async (req, res) => {
+  r.post('/', crear, async (req, res) => {
     const { error, datos } = validarCategoria(req.body || {}, true);
     if (error) return res.status(400).json({ error });
     if (!(await nombreLibre(datos.nombre, null))) return res.status(409).json({ error: 'Ya existe una categoría con ese nombre' });
@@ -83,7 +84,7 @@ module.exports = ({ negocio }) => {
     res.status(201).json((await listar(true)).find(c => c.id === id));
   });
 
-  r.put('/:id', admin, async (req, res) => {
+  r.put('/:id', exigirEditarODesactivar('categorias.editar', 'categorias.desactivar'), async (req, res) => {
     const id = idValido(req.params.id);
     const antes = id && await negocio.get('SELECT * FROM "Categoria" WHERE "CatId" = $1', [id]);
     if (!antes) return res.status(404).json({ error: 'La categoría no existe' });
@@ -123,10 +124,10 @@ module.exports = ({ negocio }) => {
     await negocio.tx(t => auditar(t, req, 'categoria_imagen', id, detalle));
     res.json((await listar(true)).find(x => x.id === id));
   };
-  r.put('/:id/imagen', admin, logos.cuerpo, imagen(false));
-  r.delete('/:id/imagen', admin, imagen(true));
+  r.put('/:id/imagen', editar, logos.cuerpo, imagen(false));
+  r.delete('/:id/imagen', editar, imagen(true));
 
-  r.post('/:id/caracteristicas', admin, async (req, res) => {
+  r.post('/:id/caracteristicas', editar, async (req, res) => {
     const id = idValido(req.params.id);
     if (!id || !(await negocio.get('SELECT 1 FROM "Categoria" WHERE "CatId" = $1', [id]))) return res.status(404).json({ error: 'La categoría no existe' });
     const { error, datos } = validarCaracteristica(req.body || {}, null);
@@ -142,7 +143,7 @@ module.exports = ({ negocio }) => {
     res.status(201).json((await listar(true)).find(c => c.id === id));
   });
 
-  r.put('/caracteristicas/:cid', admin, async (req, res) => {
+  r.put('/caracteristicas/:cid', editar, async (req, res) => {
     const cid = idValido(req.params.cid);
     const antes = cid && await negocio.get('SELECT * FROM "Caracteristica" WHERE "CarId" = $1', [cid]);
     if (!antes) return res.status(404).json({ error: 'La característica no existe' });

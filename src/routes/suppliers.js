@@ -1,5 +1,7 @@
-// Proveedores. Ver: proveedores.ver (incluye la calificación, que es INTERNA). Editar: proveedores.editar.
-// EN: Suppliers. View: proveedores.ver (includes the INTERNAL rating). Edit: proveedores.editar.
+// Proveedores. Un permiso por acción: proveedores.ver (incluye la calificación, que es INTERNA), .crear, .editar (datos,
+// logo y artículos del catálogo) y .desactivar (y activar); proveedores.total los da todos.
+// EN: Suppliers. One permission per action: ver (includes the INTERNAL rating), crear, editar (data, logo, catalog
+// items) and desactivar; proveedores.total grants them all.
 const express = require('express');
 const { exigirSesion, exigirPermiso, tiene } = require('../../shared/auth');
 const V = require('../../shared/validation');
@@ -12,7 +14,7 @@ module.exports = ({ negocio }) => {
   const idValido = s => (/^[1-9][0-9]{0,9}$/.test(s) && Number(s) <= 2147483647 ? Number(s) : null);
 
   r.get('/', exigirPermiso('proveedores.ver'), async (req, res) => {
-    const editor = tiene(req.usuario, 'proveedores.editar');
+    const editor = tiene(req.usuario, 'proveedores.crear') || tiene(req.usuario, 'proveedores.editar');
     // Quien edita ve además documento, dirección y categoría para el formulario; quien solo consulta, no.
     // También salen los inactivos (con cuándo, quién y por qué); la pantalla los filtra por estado.
     res.json(await negocio.all(`
@@ -30,7 +32,7 @@ module.exports = ({ negocio }) => {
 
   // Con ?proveedor=ID dice cuántos productos tiene en cada categoría (esas no se pueden quitar).
   // EN: With ?proveedor=ID it also counts its products per category (those cannot be removed).
-  r.get('/opciones', exigirPermiso('proveedores.editar'), async (req, res) => {
+  r.get('/opciones', exigirPermiso('proveedores.crear', 'proveedores.editar'), async (req, res) => {
     const id = idValido(String(req.query.proveedor || ''));
     // También cuentan los artículos activos de su catálogo. | EN: Active items in its catalog count too.
     const enUso = id ? await negocio.all(`SELECT categoria_id, sum(n)::int n FROM (
@@ -45,7 +47,7 @@ module.exports = ({ negocio }) => {
   r.get('/:id/productos', exigirPermiso('proveedores.ver'), async (req, res) => {
     const id = idValido(req.params.id);
     if (!id || !(await negocio.get('SELECT 1 FROM "Proveedor" WHERE "PrvId" = $1', [id]))) return res.status(404).json({ error: 'El proveedor no existe' });
-    const costos = tiene(req.usuario, 'inventario.editar');
+    const costos = tiene(req.usuario, 'inventario.costos');
     res.json(await negocio.all(`SELECT p."ProId", p."ProNom", p."ProSto", p."ProStoMin", p."ProPreVen", p."ProAct", p."ProImaUrl", c."CatNom" AS categoria,
         (SELECT '/api/archivos/' || f."ProFotMinId" FROM "ProductoFoto" f WHERE f."ProFotProId" = p."ProId" AND f."ProFotPri") AS foto_mini_url
         ${costos ? ', p."ProPreBas", x."PrvArtNom" AS articulo, x."PrvArtPreUni" AS precio_proveedor, x."PrvArtUni" AS unidad' : ''}
@@ -100,7 +102,7 @@ module.exports = ({ negocio }) => {
 
   // Crear proveedor: nombre y categoría obligatorios; lo demás se completa después.
   // EN: Create supplier: name and category required; the rest can be filled in later.
-  r.post('/', exigirPermiso('proveedores.editar'), async (req, res) => {
+  r.post('/', exigirPermiso('proveedores.crear'), async (req, res) => {
     const b = req.body || {};
     if (!('nombre' in b) || !('categorias' in b)) return res.status(400).json({ error: 'Indica al menos el nombre y una categoría del proveedor' });
     const { error, status, datos } = await U.validar(negocio, b, U.CAMPOS_EDITOR, null);
@@ -135,7 +137,7 @@ module.exports = ({ negocio }) => {
   // Desactivar (con motivo) o activar. Lo ÚNICO que cambia es que a un inactivo no se le hacen pedidos: sus cuentas
   // siguen entrando y su catálogo, sus productos y su historial quedan igual. Al proveedor no se le avisa; a quienes
   // editan proveedores, sí (campana). Nada se borra: la auditoría guarda cada cambio con su motivo.
-  r.patch('/:id/activo', exigirPermiso('proveedores.editar'), async (req, res) => {
+  r.patch('/:id/activo', exigirPermiso('proveedores.desactivar'), async (req, res) => {
     const id = idValido(req.params.id), b = req.body || {};
     if (Object.keys(b).some(k => k !== 'activo' && k !== 'motivo')) return res.status(400).json({ error: 'Solo se indica si queda activo y el motivo' });
     if (typeof b.activo !== 'boolean') return res.status(400).json({ error: 'Indica si el proveedor queda activo o inactivo' });
@@ -162,7 +164,7 @@ module.exports = ({ negocio }) => {
     if (salida.error) return res.status(salida.status).json({ error: salida.error });
     res.json(salida.fila);
   };
-  r.put('/:id/logo', exigirPermiso('proveedores.editar'), require('../logos').cuerpo, logo(false));
+  r.put('/:id/logo', exigirPermiso('proveedores.crear', 'proveedores.editar'), require('../logos').cuerpo, logo(false));
   r.delete('/:id/logo', exigirPermiso('proveedores.editar'), logo(true));
   return r;
 };

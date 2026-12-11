@@ -2,7 +2,7 @@
 // la cuenta (correo, rol, estado, contraseña) vive en identidad; el perfil (datos personales) vive en el negocio.
 const express = require('express');
 const logos = require('../logos');
-const { exigirSesion, exigirPermiso } = require('../../shared/auth');
+const { exigirSesion, exigirPermiso, tiene } = require('../../shared/auth');
 const V = require('../../shared/validation');
 const { perfil } = require('../names');
 const { col } = require('../../shared/columns');
@@ -57,7 +57,7 @@ module.exports = ({ negocio }) => {
   const leerEmpresaId = b => (!('empresa_id' in b) ? undefined : b.empresa_id === null || b.empresa_id === '' ? null : Number(b.empresa_id));
   const leerTipo = b => b.empresa_tipo ?? 'contacto';
 
-  r.get('/usuarios', exigirPermiso('usuarios.admin'), async (req, res) => {
+  r.get('/usuarios', exigirPermiso('usuarios.ver'), async (req, res) => {
     const [cuentas, perfiles, empresas] = await Promise.all([identidad(req, 'GET', '/cuentas'), negocio.all(`SELECT ${COLUMNAS} FROM "Perfil"`),
       negocio.all('SELECT "PrvId", "PrvNom", "PrvCueId", "PrvTitCueId", "PrvLogArc" FROM "Proveedor" WHERE "PrvCueId" IS NOT NULL OR "PrvTitCueId" IS NOT NULL')]);
     const p = new Map(perfiles.map(x => [x.cuenta_id, x])), e = new Map();
@@ -76,14 +76,14 @@ module.exports = ({ negocio }) => {
 
   // Empresas proveedoras (también inactivas) para vincular una cuenta; cuentaId y titularId: las que ya tienen.
   // EN: Supplier companies (inactive too) to link an account; cuentaId and titularId: existing ones.
-  r.get('/usuarios/empresas', exigirPermiso('usuarios.admin'), async (req, res) =>
+  r.get('/usuarios/empresas', exigirPermiso('usuarios.crear', 'usuarios.editar'), async (req, res) =>
     res.json((await negocio.all('SELECT "PrvId", "PrvNom", "PrvAct", "PrvCueId", "PrvTitCueId" FROM "Proveedor" ORDER BY "PrvNom"'))
       .map(x => ({ id: x.id, nombre: x.nombre, activo: x.activo, cuentaId: x.cuenta_id, titularId: x.titular_id }))));
 
   // Cambió la persona que atiende por parte del proveedor: la cuenta (de la empresa) sigue, con la nueva persona de
   // contacto. La persona anterior queda inactiva en el historial (no se borra), se restablece la clave (se cierran sus
   // sesiones), la clave temporal le llega a la nueva persona y se avisa a quienes administran proveedores y al Titular.
-  r.post('/usuarios/:id/cambiar-contacto', exigirPermiso('usuarios.admin'), async (req, res) => {
+  r.post('/usuarios/:id/cambiar-contacto', exigirPermiso('usuarios.editar'), async (req, res) => {
     const b = req.body || {};
     const extra = Object.keys(b).filter(k => !['nombre', 'apellidos', 'telefono', 'email'].includes(k));
     if (extra.length) return res.status(400).json({ error: `Campo no permitido: ${extra.join(', ')}` });
@@ -98,7 +98,7 @@ module.exports = ({ negocio }) => {
   // El administrador agrega el Personal de una empresa que no lo tiene, o lo cambia si ya tiene (desde Usuarios o la
   // ficha del proveedor; igual que el Titular desde Mi empresa). Agregar exige correo; al cambiar, el correo es
   // opcional.
-  r.post('/usuarios/empresas/:id/personal', exigirPermiso('usuarios.admin'), async (req, res) => {
+  r.post('/usuarios/empresas/:id/personal', exigirPermiso('usuarios.editar'), async (req, res) => {
     const b = req.body || {};
     const extra = Object.keys(b).filter(k => !['nombre', 'apellidos', 'telefono', 'email'].includes(k));
     if (extra.length) return res.status(400).json({ error: `Campo no permitido: ${extra.join(', ')}` });
@@ -116,7 +116,7 @@ module.exports = ({ negocio }) => {
     res.status(201).json({ ...salida, nueva: true, empresa: { id: empresa.id, nombre: empresa.nombre } });
   });
 
-  r.post('/usuarios', exigirPermiso('usuarios.admin'), async (req, res) => {
+  r.post('/usuarios', exigirPermiso('usuarios.crear'), async (req, res) => {
     const b = req.body || {};
     const extra = Object.keys(b).filter(k => ![...CAMPOS_PERFIL, ...CAMPOS_CUENTA, 'empresa_id', 'empresa_tipo'].includes(k));
     if (extra.length) return res.status(400).json({ error: `Campo no permitido: ${extra.join(', ')}` });
@@ -141,8 +141,12 @@ module.exports = ({ negocio }) => {
     res.status(201).json({ id: c.id, email: c.email, rol: c.rol, claveTemporal: c.claveTemporal, correo: c.correo });
   });
 
-  r.patch('/usuarios/:id', exigirPermiso('usuarios.admin'), async (req, res) => {
+  r.patch('/usuarios/:id', exigirPermiso('usuarios.editar', 'usuarios.desactivar'), async (req, res) => {
     const b = req.body || {};
+    // Activar o desactivar pide «Desactivar usuarios»; lo demás, «Editar usuarios».
+    // EN: Activating/deactivating needs «deactivate users»; anything else, «edit users».
+    if ('activo' in b && !tiene(req.usuario, 'usuarios.desactivar')) return res.status(403).json({ error: 'No tienes permiso para desactivar o activar usuarios' });
+    if (Object.keys(b).some(k => k !== 'activo') && !tiene(req.usuario, 'usuarios.editar')) return res.status(403).json({ error: 'No tienes permiso para editar usuarios' });
     const extra = Object.keys(b).filter(k => ![...CAMPOS_PERFIL, ...CAMPOS_CUENTA, 'empresa_id', 'empresa_tipo'].includes(k));
     if (extra.length) return res.status(400).json({ error: `Campo no permitido: ${extra.join(', ')}` });
     const { error, datos } = validarPerfil(b);
@@ -171,13 +175,13 @@ module.exports = ({ negocio }) => {
     res.json({ ok: true });
   });
 
-  r.post('/usuarios/:id/reset-clave', exigirPermiso('usuarios.admin'), async (req, res) => {
+  r.post('/usuarios/:id/reset-clave', exigirPermiso('usuarios.seguridad'), async (req, res) => {
     const salida = await identidad(req, 'POST', `/cuentas/${req.params.id}/reset-clave`);
     await auditar(req, 'clave_restablecida', req.params.id);
     res.json(salida);
   });
 
-  r.post('/usuarios/:id/desbloquear', exigirPermiso('usuarios.admin'), async (req, res) => {
+  r.post('/usuarios/:id/desbloquear', exigirPermiso('usuarios.seguridad'), async (req, res) => {
     const salida = await identidad(req, 'POST', `/cuentas/${encodeURIComponent(req.params.id)}/desbloquear`);
     await auditar(req, 'cuenta_desbloqueada', salida.email);
     res.json(salida);
@@ -190,8 +194,8 @@ module.exports = ({ negocio }) => {
     // El envío puede tardar hasta 15 s. | EN: Sending may take up to 15 s.
     res.json(await identidad(req, 'POST', '/correo/prueba', { para: req.body?.para }, 40000)));
 
-  r.get('/permisos', exigirPermiso('usuarios.admin', 'permisos.admin'), async (req, res) => res.json(await identidad(req, 'GET', '/permisos')));
-  r.put('/permisos', exigirPermiso('permisos.admin'), async (req, res) => {
+  r.get('/permisos', exigirPermiso('roles.ver', 'usuarios.ver'), async (req, res) => res.json(await identidad(req, 'GET', '/permisos')));
+  r.put('/permisos', exigirPermiso('roles.permisos'), async (req, res) => {
     const salida = await identidad(req, 'PUT', '/permisos', req.body);
     await auditar(req, 'permisos_modificados', JSON.stringify(req.body));
     res.json(salida);
@@ -199,13 +203,13 @@ module.exports = ({ negocio }) => {
 
   // Roles (6A): viven en identidad; aquí se reenvían y quedan en la auditoría del negocio.
   // EN: Roles (6A): they live in identity; forwarded here and logged in the business audit.
-  r.get('/roles', exigirPermiso('usuarios.admin', 'permisos.admin'), async (req, res) => res.json(await identidad(req, 'GET', '/roles')));
-  r.post('/roles', exigirPermiso('permisos.admin'), async (req, res) => {
+  r.get('/roles', exigirPermiso('roles.ver', 'usuarios.ver'), async (req, res) => res.json(await identidad(req, 'GET', '/roles')));
+  r.post('/roles', exigirPermiso('roles.crear'), async (req, res) => {
     const salida = await identidad(req, 'POST', '/roles', req.body);
     await auditar(req, 'rol_creado', JSON.stringify({ rol: salida.nombre, etiqueta: salida.etiqueta, padre: salida.padre }));
     res.status(201).json(salida);
   });
-  r.patch('/roles/:nombre', exigirPermiso('permisos.admin'), async (req, res) => {
+  r.patch('/roles/:nombre', exigirPermiso('roles.editar', 'roles.desactivar'), async (req, res) => {
     const salida = await identidad(req, 'PATCH', `/roles/${encodeURIComponent(req.params.nombre)}`, req.body);
     await auditar(req, 'rol_modificado', JSON.stringify({ rol: req.params.nombre, ...req.body }));
     res.json(salida);

@@ -2,7 +2,7 @@
 // todos. Formatos: PDF (hasta 5 MB) o imagen PNG/JPEG/WebP (p. ej. foto de la cédula). Se confía en los bytes, no en el
 // nombre. Un PDF con código activo (JavaScript, acciones automáticas, archivos incrustados) se rechaza.
 const express = require('express');
-const { exigirSesion } = require('../../shared/auth');
+const { exigirSesion, tiene } = require('../../shared/auth');
 const almacen = require('../storage');
 const repos = require('../repositories');
 
@@ -23,8 +23,9 @@ function detectarPdf(b) {
 module.exports = ({ negocio }) => {
   const r = express.Router();
   r.use(exigirSesion());
-  const esAdmin = req => req.usuario.permisos.includes('usuarios.admin');
-  const puede = (req, cuentaId) => cuentaId === req.usuario.id || esAdmin(req);
+  // Los propios, siempre; los de otra persona: ver con usuarios.ver, subir con usuarios.editar y quitar con usuarios.eliminar.
+  // EN: Own ones always; someone else's: view (usuarios.ver), upload (usuarios.editar), remove (usuarios.eliminar).
+  const puede = (req, cuentaId, permiso) => cuentaId === req.usuario.id || tiene(req.usuario, permiso);
   const listar = cuentaId => negocio.all(`SELECT d."UsuDocId", d."UsuDocTip", d."UsuDocTit", d."UsuDocCreEn", a."ArcMim", a."ArcByt", a."ArcId" AS archivo_id,
       (d."UsuDocCrePor" <> d."UsuDocCueId") AS subido_por_admin
     FROM "UsuarioDocumento" d JOIN "Archivo" a ON a."ArcId" = d."UsuDocArcId"
@@ -41,7 +42,7 @@ module.exports = ({ negocio }) => {
   r.get('/usuario/:cuentaId', async (req, res) => {
     const id = req.params.cuentaId;
     if (!UUID.test(id) || !(await existe(id))) return res.status(404).json({ error: 'El usuario no existe' });
-    if (!puede(req, id)) return res.status(403).json({ error: 'No puedes ver los documentos de otra persona' });
+    if (!puede(req, id, 'usuarios.ver')) return res.status(403).json({ error: 'No puedes ver los documentos de otra persona' });
     res.json(await listar(id));
   });
 
@@ -50,7 +51,7 @@ module.exports = ({ negocio }) => {
   r.post('/usuario/:cuentaId', express.raw({ type: [...new Set(Object.values(repos.FORMATOS).map(x => x.mime))], limit: repos.TECHO }), async (req, res) => {
     const id = req.params.cuentaId;
     if (!UUID.test(id) || !(await existe(id))) return res.status(404).json({ error: 'El usuario no existe' });
-    if (!puede(req, id)) return res.status(403).json({ error: 'No puedes subir documentos a otra persona' });
+    if (!puede(req, id, 'usuarios.editar')) return res.status(403).json({ error: 'No puedes subir documentos a otra persona' });
     if (req.usuario.externo || await esCuentaProveedor(id)) return res.status(403).json({ error: NO_PROVEEDOR });
     const tipo = String(req.query.tipo || ''), titulo = String(req.query.titulo || '').trim();
     if (!TIPOS[tipo]) return res.status(400).json({ error: 'Elige el tipo de documento' });
@@ -90,7 +91,7 @@ module.exports = ({ negocio }) => {
     if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'El documento no existe' });
     const d = await negocio.get('SELECT * FROM "UsuarioDocumento" WHERE "UsuDocId" = $1 AND "UsuDocEliEn" IS NULL', [req.params.id]);
     if (!d) return res.status(404).json({ error: 'El documento no existe' });
-    if (!puede(req, d.cuenta_id)) return res.status(403).json({ error: 'No puedes quitar documentos de otra persona' });
+    if (!puede(req, d.cuenta_id, 'usuarios.eliminar')) return res.status(403).json({ error: 'No puedes quitar documentos de otra persona' });
     await negocio.tx(async t => {
       await t.run('UPDATE "UsuarioDocumento" SET "UsuDocEliEn" = now(), "UsuDocEliPor" = $1 WHERE "UsuDocId" = $2', [req.usuario.id, d.id]);
       await t.run('UPDATE "Archivo" SET "ArcEliEn" = now(), "ArcEliPor" = $1 WHERE "ArcId" = $2', [req.usuario.id, d.archivo_id]);

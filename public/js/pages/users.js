@@ -8,8 +8,11 @@ const hora = s => new Date(s).toLocaleTimeString('es-CO', { hour: 'numeric', min
 const TIPOS_DOC = ['Cédula', 'Cédula de extranjería', 'NIT', 'Pasaporte', 'Otro'];
 
 export async function mostrar(root, { usuario, vivo }) {
+  // Un permiso por acción: cada botón se muestra solo con el suyo. | EN: One permission per action: each button needs its own.
+  const puede = p => usuario.permisos.includes(p);
+  const crear = puede('usuarios.crear'), editar = puede('usuarios.editar'), desactivar = puede('usuarios.desactivar'), seguridad = puede('usuarios.seguridad');
   const [matriz, inicial, info, empresasIni] = await Promise.all([api('/admin/permisos'), api('/admin/usuarios'), api('/catalogo/info').catch(() => ({})),
-    api('/admin/usuarios/empresas').catch(() => [])]);
+    crear || editar ? api('/admin/usuarios/empresas').catch(() => []) : []]);
   // Empresas proveedoras: la cuenta de un proveedor es de la empresa.
   // EN: Supplier companies: a supplier account belongs to the company.
   let empresas = empresasIni;
@@ -29,7 +32,7 @@ export async function mostrar(root, { usuario, vivo }) {
   }).join('');
   const opcionesDoc = sel => `<option value="">Sin especificar</option>${TIPOS_DOC.map(t => `<option ${t === sel ? 'selected' : ''}>${t}</option>`).join('')}`;
 
-  root.innerHTML = `<div class="page-head"><div><h1>Usuarios</h1><p id="count"></p></div><button class="btn primary" id="nuevo" type="button">Nuevo usuario</button></div>
+  root.innerHTML = `<div class="page-head"><div><h1>Usuarios</h1><p id="count"></p></div>${crear ? '<button class="btn primary" id="nuevo" type="button">Nuevo usuario</button>' : ''}</div>
     <div class="toolbar"><input class="input" id="q" type="search" placeholder="Buscar por nombre, cargo, empresa, correo o teléfono…" aria-label="Buscar usuarios">
       <div id="estados"></div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th><th>Usuario</th><th>Rol</th><th>Estado</th><th>Último acceso</th></tr></thead><tbody id="rows"></tbody></table></div></div>`;
@@ -40,8 +43,8 @@ export async function mostrar(root, { usuario, vivo }) {
 
   // Acciones de UNA cuenta (íconos a la izquierda): se usan en la lista y en «Cuentas de la empresa».
   // EN: Actions for ONE account (icons on the left): used in the list and in «Cuentas de la empresa».
-  const accionesCuenta = u => `${botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar a ${u.nombreCorto}`)}${
-    botonIcono('key', 'Restablecer clave', 'data-acc="reset"', `Restablecer la clave de ${u.nombreCorto}`)}${u.externo ? '' : botonIcono('file', 'Documentos', 'data-acc="docs"', `Documentos de ${u.nombreCorto}`)}${u.empresa?.tipo === 'contacto' ? botonIcono('users', 'Cambiar personal', 'data-acc="contacto"', `Cambiar el personal de ${u.empresa.nombre}`) : ''}${u.bloqueadaHasta ? botonIcono('unlock', 'Desbloquear', 'data-acc="desbloquear"', `Desbloquear la cuenta de ${u.nombreCorto}`) : ''}${u.id === usuario.id ? ''
+  const accionesCuenta = u => `${editar ? botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar a ${u.nombreCorto}`) : ''}${
+    seguridad ? botonIcono('key', 'Restablecer clave', 'data-acc="reset"', `Restablecer la clave de ${u.nombreCorto}`) : ''}${u.externo ? '' : botonIcono('file', 'Documentos', 'data-acc="docs"', `Documentos de ${u.nombreCorto}`)}${u.empresa?.tipo === 'contacto' && editar ? botonIcono('users', 'Cambiar personal', 'data-acc="contacto"', `Cambiar el personal de ${u.empresa.nombre}`) : ''}${u.bloqueadaHasta && seguridad ? botonIcono('unlock', 'Desbloquear', 'data-acc="desbloquear"', `Desbloquear la cuenta de ${u.nombreCorto}`) : ''}${u.id === usuario.id || !desactivar ? ''
     : u.activo ? botonIcono('eyeOff', 'Desactivar', 'data-acc="estado" data-peligro', `Desactivar la cuenta de ${u.nombreCorto}`)
     : botonIcono('eye', 'Activar', 'data-acc="estado"', `Activar la cuenta de ${u.nombreCorto}`)}`;
   const estadoCuenta = u => `<span class="badge ${u.activo ? 'ok' : 'danger'}">${u.activo ? 'Activo' : 'Inactivo'}</span> ${u.debeCambiarClave ? '<span class="badge warn">Clave pendiente</span>' : ''}${u.bloqueadaHasta ? ` <span class="badge danger" title="Demasiados intentos fallidos al entrar">Bloqueada hasta las ${esc(hora(u.bloqueadaHasta))}</span>` : ''}`;
@@ -86,7 +89,7 @@ export async function mostrar(root, { usuario, vivo }) {
   function filaEmpresa(g) {
     const n = g.cuentas.length, inact = g.cuentas.filter(c => !c.activo).length, ultimo = g.cuentas.map(c => c.ultimoAcceso).filter(Boolean).sort().pop();
     const linea = (c, papel) => c ? `<small>${papel}: ${nombreDe(c)}${c.activo ? '' : ' <span class="badge danger">Inactiva</span>'}</small>` : `<small><span class="badge warn">Sin ${papel.toLowerCase()}</span></small>`;
-    return `<tr data-empresa="${g.empresa.id}"><td class="acts-col"><div class="acts"><button class="btn sm btn-cuentas" type="button" data-acc="empresa" aria-label="Ver y manejar las cuentas de ${esc(g.empresa.nombre)} (titular y personal)">${icon('users')}<span>Cuentas</span><span class="cuentas-n">${n}</span></button>${!g.personal ? botonIcono('userPlus', 'Agregar personal', `data-acc="personal" data-empresa-id="${g.empresa.id}"`, `Agregar el personal de ${g.empresa.nombre}`) : ''}</div></td>
+    return `<tr data-empresa="${g.empresa.id}"><td class="acts-col"><div class="acts"><button class="btn sm btn-cuentas" type="button" data-acc="empresa" aria-label="Ver y manejar las cuentas de ${esc(g.empresa.nombre)} (titular y personal)">${icon('users')}<span>Cuentas</span><span class="cuentas-n">${n}</span></button>${!g.personal && editar ? botonIcono('userPlus', 'Agregar personal', `data-acc="personal" data-empresa-id="${g.empresa.id}"`, `Agregar el personal de ${g.empresa.nombre}`) : ''}</div></td>
       <td><div class="prod">${avatar(g.empresa.nombre, g.cuentas.find(c => c.fotoUrl)?.fotoUrl)}<div><strong>${esc(g.empresa.nombre)}</strong>
         ${linea(g.titular, 'Titular')}${linea(g.personal, 'Personal')}</div></div></td>
       <td><span class="badge info">Proveedor</span></td>
@@ -102,7 +105,7 @@ export async function mostrar(root, { usuario, vivo }) {
     const cuerpo = abierta.d.querySelector('#cuentas-empresa');
     if (!g) { cuerpo.innerHTML = '<p class="muted">Esta empresa ya no tiene cuentas vinculadas.</p>'; return; }
     cuerpo.innerHTML = `${!g.personal ? `<div class="notice warn" style="display:flex;gap:1rem;align-items:center;justify-content:space-between;margin-bottom:.8rem">Esta empresa aún no tiene personal (la persona encargada de revisar el sistema).
-        <button class="btn sm primary nowrap" type="button" data-acc="personal" data-empresa-id="${g.empresa.id}">Agregar personal</button></div>` : ''}
+        ${editar ? `<button class="btn sm primary nowrap" type="button" data-acc="personal" data-empresa-id="${g.empresa.id}">Agregar personal</button>` : ''}</div>` : ''}
       <div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th><th>Persona</th><th>Estado</th></tr></thead><tbody>
       ${g.cuentas.map(c => `<tr data-id="${esc(c.id)}"><td class="acts-col"><div class="acts">${accionesCuenta(c)}</div></td>
         <td><strong>${nombreDe(c)}</strong> <span class="badge info">${PAPEL[c.empresa.tipo]}</span><small class="muted" style="display:block">${esc(c.email)}${c.telefono ? ` · ${esc(formatoTel(c.telefono))}` : ''}</small></td><td>${estadoCuenta(c)}<small class="muted" style="display:block;margin-top:.2rem">Último acceso: ${esc(fechaHora(c.ultimoAcceso))}</small></td></tr>`).join('')}</tbody></table></div>`;
@@ -183,7 +186,7 @@ export async function mostrar(root, { usuario, vivo }) {
             <option value="titular" ${u?.empresa?.tipo === 'titular' ? 'selected' : ''}>Titular</option></select>
             <span class="hint" id="u-tipo-hint"></span></div>
           <div class="field"><label for="u-cargo">Cargo</label><input class="input" id="u-cargo" maxlength="80" value="${v('cargo')}"></div>
-          ${nuevo ? '' : `<div class="field"><span class="field-label">Estado</span><label class="check check-campo"><input type="checkbox" id="u-act" ${u.activo ? 'checked' : ''} ${propio ? 'disabled' : ''}> Cuenta activa</label></div>`}
+          ${nuevo || !desactivar ? '' : `<div class="field"><span class="field-label">Estado</span><label class="check check-campo"><input type="checkbox" id="u-act" ${u.activo ? 'checked' : ''} ${propio ? 'disabled' : ''}> Cuenta activa</label></div>`}
         </div>
         ${propio || !nuevo ? `<div class="form-notas">
           ${propio ? '<p>Es tu propia cuenta: por seguridad no puedes cambiar tu rol, tu correo ni desactivarte. Otro administrador puede hacerlo.</p>' : ''}
@@ -226,7 +229,7 @@ export async function mostrar(root, { usuario, vivo }) {
     d.querySelector('#u-nom').focus();
   }
 
-  root.querySelector('#nuevo').onclick = () => formulario('Nuevo usuario', null, async f => {
+  if (crear) root.querySelector('#nuevo').onclick = () => formulario('Nuevo usuario', null, async f => {
     const datosEnvio = { nombre: f.nombre, apellidos: f.apellidos, email: f.email, rol: f.rol };
     for (const k of ['tipo_doc', 'numero_doc', 'telefono', 'cargo', 'ciudad', 'direccion']) if (f[k].trim()) datosEnvio[k] = f[k];
     if (f.empresa_id) Object.assign(datosEnvio, { empresa_id: f.empresa_id, empresa_tipo: f.empresa_tipo });
@@ -253,7 +256,7 @@ export async function mostrar(root, { usuario, vivo }) {
     if (b.dataset.acc === 'docs') {
       // Trae un formulario de subida. | EN: Includes an upload form.
       const d = dialogo(`<h2>Documentos de ${esc(u.nombreCorto)}</h2><div id="docs-u" style="margin-top:1rem"></div>`, { clase: 'wide', protegido: true });
-      return seccionDocumentos(d.querySelector('#docs-u'), u.id, { propios: false });
+      return seccionDocumentos(d.querySelector('#docs-u'), u.id, { propios: false, subir: editar, quitar: puede('usuarios.eliminar') });
     }
     // Cambiar el Personal (desde su cuenta, en «Cuentas de la empresa»).
     // EN: Change the Personal (from its account, in «Cuentas de la empresa»).

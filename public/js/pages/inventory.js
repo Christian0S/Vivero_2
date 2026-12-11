@@ -15,14 +15,21 @@ const nivelUnidades = p => p.stock <= 0 ? ['agotado', 'Agotado'] : p.stock <= p.
   : p.stock <= p.stock_minimo * 2 ? ['medio', 'Medio'] : ['alto', 'Alto'];
 
 export async function mostrar(root, { usuario, parametros, vivo }) {
-  const editor = usuario.permisos.includes('inventario.editar');
+  // Un permiso por acción; «gestiona» (cualquiera además de ver) muestra costos, proveedores y los desactivados.
+  // EN: One permission per action; «gestiona» (any besides view) shows costs, suppliers and inactive ones.
+  const puede = p => usuario.permisos.includes(p);
+  const editar = puede('inventario.editar'), desactivar = puede('inventario.desactivar'), eliminar = puede('inventario.eliminar');
+  // Costos, ganancia y el precio de cada proveedor: solo con su permiso; crear lo necesita (se llenan al crear).
+  // EN: Costs, margin and each supplier's price: only with their permission; creating needs it.
+  const costos = puede('inventario.costos'), crear = puede('inventario.crear') && costos, contactar = puede('proveedores.contactar');
+  const editor = crear || editar || desactivar || eliminar;
   const st = { q: '', bajo: parametros.get('bajo') === '1' };
   // Categorías de su tabla (no de los productos): así salen también las nuevas, aún sin productos.
   // EN: Categories from their table (not products): new ones show up even without products.
   let [data, categorias] = await Promise.all([api('/productos'), api('/categorias')]);
   if (!vivo()) return;
 
-  root.innerHTML = `<div class="page-head"><div><h1>Inventario</h1><p id="count"></p></div>${editor ? '<button class="btn primary" id="nuevo" type="button">Nuevo producto</button>' : ''}</div>
+  root.innerHTML = `<div class="page-head"><div><h1>Inventario</h1><p id="count"></p></div>${crear ? '<button class="btn primary" id="nuevo" type="button">Nuevo producto</button>' : ''}</div>
     <div class="toolbar">
       <input class="input" id="q" type="search" placeholder="Buscar por producto, alias o proveedor…" aria-label="Buscar">
       <div id="filtro-cat"></div>${editor ? '<div id="estados"></div>' : ''}
@@ -43,8 +50,8 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
       // Acciones a la IZQUIERDA y solo con íconos: en el celular se alcanzan sin desplazar la tabla.
       // EN: Actions on the LEFT, icon-only: reachable on mobile without scrolling the table.
       const verbo = inactivo ? 'Activar' : 'Desactivar';
-      const acciones = editor ? `<td class="acts-col"><div class="acts">${botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar ${p.nombre}`)}${
-        botonIcono(inactivo ? 'eye' : 'eyeOff', verbo, 'data-acc="activo"', `${verbo} ${p.nombre}`)}</div></td>` : '';
+      const acciones = editor ? `<td class="acts-col"><div class="acts">${editar ? botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar ${p.nombre}`) : ''}${
+        desactivar ? botonIcono(inactivo ? 'eye' : 'eyeOff', verbo, 'data-acc="activo"', `${verbo} ${p.nombre}`) : ''}</div></td>` : '';
       return `<tr class="${inactivo ? 'row-off' : ''}" data-id="${p.id}">${acciones}<td><button class="prod prod-abrir" type="button" data-acc="detalle" aria-label="Ver detalle de ${esc(p.nombre)}">${img(p.foto_mini_url || p.imagen_url, '')}<span><strong>${esc(p.nombre)}</strong>${p.alias ? `<small>${esc(p.alias)}</small>` : ''}</span>${inactivo ? ' <span class="badge">Inactivo</span>' : ''}</button></td>
         <td class="num precio-col">${moneda(p.precio_venta)}</td>
         <td class="num"><span class="uds ${nivel}" title="Mínimo: ${p.stock_minimo.toLocaleString('es-CO')}">${p.stock.toLocaleString('es-CO')} <small>${etiqueta}</small></span></td>
@@ -75,7 +82,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     // Las demás fotos son para el detalle del producto.
     const d = dialogo(`${p ? `<div class="dlg-prod"><div class="foto-editable">${img(p.foto_mini_url || p.imagen_url, '', 'foto-actual')}
         ${botonIcono('camera', p.foto_mini_url ? 'Cambiar foto' : 'Agregar foto', 'data-foto="elegir"', `${p.foto_mini_url ? 'Cambiar' : 'Agregar'} la foto principal de ${p.nombre}`)}
-        ${p.foto_mini_url ? botonIcono('trash', 'Quitar foto', 'data-foto="quitar"', `Quitar la foto principal de ${p.nombre}`) : ''}
+        ${p.foto_mini_url && eliminar ? botonIcono('trash', 'Quitar foto', 'data-foto="quitar"', `Quitar la foto principal de ${p.nombre}`) : ''}
         <input type="file" id="f-foto" accept="image/jpeg,image/png,image/webp" hidden></div>
         <div><h2>Editar ${esc(p.nombre)}</h2><p class="muted">${esc(p.categoria || '')}</p>
           <p class="foto-nota" id="f-foto-nota" hidden><span></span> <button type="button" class="btn sm" id="f-foto-deshacer">Deshacer</button></p></div></div>` : '<h2>Nuevo producto</h2>'}
@@ -88,6 +95,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
           <div class="field"><label for="f-cat">Categoría</label><select class="input" id="f-cat">${sel(v.categoria_id, op.categorias.filter(c => c.activo || c.id === v.categoria_id).map(c => ({ id: c.id, etiqueta: c.activo ? c.nombre : `${c.nombre} (inactiva)` })), 'Elige una categoría…')}</select></div>
         </div>
         <div class="field"><label for="f-des">Descripción <span class="muted">(opcional)</span></label><textarea class="input" id="f-des" maxlength="500">${esc(v.descripcion || '')}</textarea></div>
+        <div class="grupo-costos" ${costos ? '' : 'hidden'}>
         <p class="form-section" id="f-provs-tit">Proveedores que lo suministran</p>
         <div class="provs" role="group" aria-labelledby="f-provs-tit">
           <ul class="provs-lista" id="f-provs-lista"></ul>
@@ -106,6 +114,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
             <div class="preview precio-venta"><span class="muted">$</span><input class="input" id="f-precio" type="number" inputmode="numeric" min="1" step="1" value="${esc(p ? p.precio_venta : '')}" aria-describedby="f-precio-nota"></div></div>
         </div>
         <p class="hint precio-nota" id="f-precio-nota"></p>
+        </div>
         <p class="form-section">Unidades</p>
         <div class="form-2">
           <div class="field"><label for="f-stock">Unidades disponibles</label><input class="input" id="f-stock" type="number" inputmode="numeric" min="0" step="1" value="${esc(v.stock)}"></div>
@@ -284,6 +293,8 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
         if (control.dataset.tipo === 'numero') { const n = leerNumero(control.value); if (Number.isNaN(n)) { err.textContent = `Revisa el número en «${control.closest('.field').querySelector('label').firstChild.textContent}»`; err.hidden = false; botonEnvio.disabled = false; return; } cuerpo.caracteristicas[control.dataset.car] = n; }
         else cuerpo.caracteristicas[control.dataset.car] = control.value || null;
       }
+      // Sin permiso de costos no se envían: el servidor conserva los guardados. | EN: Without cost permission they are not sent.
+      if (!costos) for (const k of ['precio_base', 'costo_transporte', 'pct_ganancia', 'pct_iva', 'precio_venta', 'proveedores']) delete cuerpo[k];
       let guardado;
       try { guardado = await api(p ? `/productos/${p.id}` : '/productos', { method: p ? 'PUT' : 'POST', body: cuerpo }); }
       catch (ex) { err.textContent = ex.message; err.hidden = false; botonEnvio.disabled = false; revisar(); return; }
@@ -321,17 +332,17 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
           <div class="row"><span class="price">${moneda(p.precio_venta)}</span><span class="uds ${nivel}">${p.stock.toLocaleString('es-CO')} · ${aviso}</span></div>
           ${p.descripcion ? `<p class="detalle-desc">${esc(p.descripcion)}</p>` : '<p class="muted">Sin descripción.</p>'}
           ${listaCaracteristicas(cars)}
-          <dl class="detalle-datos">${dato('Mínimo de unidades', p.stock_minimo.toLocaleString('es-CO'))}${editor ? '' : dato('Proveedores', esc(p.proveedor || '—'))}
-            ${editor ? dato('Costo unitario', moneda(p.precio_base)) + (p.costo_transporte ? dato('Transporte por unidad', moneda(p.costo_transporte)) + dato('Costo total', moneda(p.precio_base + p.costo_transporte)) : '') + dato('Ganancia', `${Number(p.pct_ganancia).toLocaleString('es-CO')} %`) + dato('IVA', `${Number(p.pct_iva).toLocaleString('es-CO')} %`) : ''}</dl>
+          <dl class="detalle-datos">${dato('Mínimo de unidades', p.stock_minimo.toLocaleString('es-CO'))}${costos ? '' : dato('Proveedores', esc(p.proveedor || '—'))}
+            ${costos ? dato('Costo unitario', moneda(p.precio_base)) + (p.costo_transporte ? dato('Transporte por unidad', moneda(p.costo_transporte)) + dato('Costo total', moneda(p.precio_base + p.costo_transporte)) : '') + dato('Ganancia', `${Number(p.pct_ganancia).toLocaleString('es-CO')} %`) + dato('IVA', `${Number(p.pct_iva).toLocaleString('es-CO')} %`) : ''}</dl>
         </div></article>
-      ${editor ? seccionProveedores(p) : ''}
-      ${editor ? '<section class="fotos" id="d-fotos" aria-label="Galería del producto"></section>' : ''}
-      <div class="dlg-actions">${editor ? '<button class="btn" type="button" data-editar>Editar</button>' : ''}<button class="btn primary" type="button" data-cerrar>Cerrar</button></div>`, { clase: 'wide', protegido: editor });
+      ${costos ? seccionProveedores(p) : ''}
+      ${editar ? '<section class="fotos" id="d-fotos" aria-label="Galería del producto"></section>' : ''}
+      <div class="dlg-actions">${editar ? '<button class="btn" type="button" data-editar>Editar</button>' : ''}<button class="btn primary" type="button" data-cerrar>Cerrar</button></div>`, { clase: 'wide', protegido: editor });
     const pintar = lista => galeria(d.querySelector('.detalle-galeria'), lista, { alt: p.nombre, respaldo: p.imagen_url });
     pintar(fotos.map(f => ({ grande: f.grandeUrl, mini: f.miniUrl })));
     let cambio = false, gal = null;
     // la galería de arriba muestra cómo QUEDARÍA mientras hay cambios pendientes
-    if (editor) gal = seccionFotos(d.querySelector('#d-fotos'), p.id, { inicial: fotos, onVista: pintar, onCambio: () => { cambio = true; } });
+    if (editar) gal = seccionFotos(d.querySelector('#d-fotos'), p.id, { inicial: fotos, onVista: pintar, onCambio: () => { cambio = true; }, quitar: eliminar });
     // con cambios sin guardar en la galería, cerrar pide confirmación (la X también)
     const salir = async () => !gal?.pendientes() || confirmar('Hay cambios en la galería sin guardar. Si sales ahora, se pierden.',
       { titulo: '¿Descartar los cambios de la galería?', aceptar: 'Salir sin guardar', cancelar: 'Seguir editando', peligro: true });
@@ -360,7 +371,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
         ${l.map(x => `<tr><td>${esc(x.nombre)}${x.activo === false ? ' <span class="badge">Inactivo</span>' : ''}</td>
           <td>${x.articulo ? esc(x.articulo) + (x.articulo_activo === false ? ' <span class="badge">Inactivo</span>' : '') : '<span class="muted">Sin enlazar</span>'}</td>
           <td class="num">${x.precio != null ? `${pesos(x.precio)} <small class="muted">por ${esc(x.unidad.toLowerCase())}</small>` : '—'}</td>
-          <td class="acts">${x.whatsapp ? botonIcono('chat', 'WhatsApp', `data-wa-prv="${x.proveedor_id}"`, `Escribir por WhatsApp a ${x.nombre} sobre ${p.nombre}`) : '<span class="muted" title="Sin WhatsApp">—</span>'}</td></tr>`).join('')}
+          <td class="acts">${!contactar ? '' : x.whatsapp ? botonIcono('chat', 'WhatsApp', `data-wa-prv="${x.proveedor_id}"`, `Escribir por WhatsApp a ${x.nombre} sobre ${p.nombre}`) : '<span class="muted" title="Sin WhatsApp">—</span>'}</td></tr>`).join('')}
       </tbody></table></div><p class="hint">Es el precio que cada proveedor publica en su catálogo. El costo del producto se define al recibir el pedido.</p>`
       : '<p class="muted">Ningún proveedor todavía. Se agregan al editar el producto.</p>'}</section>`;
   }
@@ -382,14 +393,12 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     const p = data.find(x => x.id === Number(b.closest('tr').dataset.id)); if (!p) return;
     // Todos los que ven el inventario. | EN: Everyone who sees the inventory.
     if (b.dataset.acc === 'detalle') return detalle(p);
-    if (!editor) return;
-    if (b.dataset.acc === 'editar') return formulario(p);
+    if (b.dataset.acc === 'editar') return editar && formulario(p);
+    if (b.dataset.acc !== 'activo' || !desactivar) return;
     if (p.activo === false) { try { await api(`/productos/${p.id}/activo`, { method: 'PATCH', body: { activo: true } }); mostrarAviso('Producto activado'); await cargar(); } catch (ex) { mostrarAviso(ex.message, 'error'); } }
     else confirmarDesactivar(p);
   });
-  if (editor) {
-    root.querySelector('#nuevo').onclick = () => formulario();
-  }
+  if (crear) root.querySelector('#nuevo').onclick = () => formulario();
   // Se recuerda la elección de la sesión. | EN: The session's choice is remembered.
   if (fEstado && fEstado.valor() !== 'activos') await cargar(); else repintar();
 }

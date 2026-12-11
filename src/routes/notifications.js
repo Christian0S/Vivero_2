@@ -39,7 +39,7 @@ module.exports = ({ negocio }) => {
       if (faltan.length) avisos.push({ id: 'contacto_catalogo', tipo: 'contacto_catalogo', titulo: 'Faltan datos de contacto en el catálogo',
         detalle: `Completa en Parámetros: ${faltan.join(', ')}`, enlace: '#/parametros' });
     }
-    if (req.usuario.permisos.includes('repositorios.admin')) {
+    if (req.usuario.permisos.includes('repositorios.ver')) {
       const malos = (await negocio.all('SELECT "RepCod", "RepNom", "RepUbi" FROM "Repositorio" WHERE "RepEliEn" IS NULL ORDER BY "RepSec"')).filter(x => repos.estadoUbicacion(x) !== 'ok');
       if (malos.length) avisos.push({ id: 'repositorios', tipo: 'repositorios', titulo: 'Hay repositorios donde no se pueden guardar archivos',
         detalle: `Revisa la ubicación de: ${malos.map(x => x.nombre).join(', ')}`, enlace: '#/repositorios' });

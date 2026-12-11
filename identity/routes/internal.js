@@ -9,7 +9,7 @@ const avisos = require('../lib/notices');
 const { equipo } = require('../lib/device');
 const { hastaSql, bloqueadoHasta } = require('../lib/lockout');
 const correo = require('../../shared/mail');
-const { exigirSesion, exigirPermiso } = require('../../shared/auth');
+const { exigirSesion, exigirPermiso, tiene } = require('../../shared/auth');
 const { ROL_BASE } = require('../../shared/roles');
 const Roles = require('./roles');
 
@@ -35,14 +35,14 @@ r.get('/mi-seguridad', async (req, res) => {
   res.json({ claveCambiada: e ? { fecha: e.creado_en, equipo: equipo(e.agente) } : null });
 });
 
-r.get('/cuentas', exigirPermiso('usuarios.admin'), async (req, res) =>
+r.get('/cuentas', exigirPermiso('usuarios.ver'), async (req, res) =>
   res.json(await db.all(`SELECT "CueId", "CueEma", "CueRolNom", "CueAct", "CueDebCamCla", "CueUltAcc", "CueCreEn", ${hastaSql('lower(c."CueEma")')} AS bloqueado_hasta,
       r."RolEti" AS "rolNombre", r."RolExt" AS "rolExterno"
     FROM "Cuenta" c JOIN "Rol" r ON r."RolNom" = c."CueRolNom" ORDER BY lower("CueEma")`)));
 
 // Quita el bloqueo por intentos fallidos sin esperar los 15 minutos. No borra nada: deja un evento «desbloqueo»
 // y los fallos anteriores a él dejan de contar.
-r.post('/cuentas/:id/desbloquear', exigirPermiso('usuarios.admin'), async (req, res) => {
+r.post('/cuentas/:id/desbloquear', exigirPermiso('usuarios.seguridad'), async (req, res) => {
   const { id } = req.params;
   if (!UUID.test(id)) return res.status(400).json({ error: 'Identificador inválido' });
   const u = await db.get('SELECT "CueId", "CueEma" FROM "Cuenta" WHERE "CueId" = $1', [id]);
@@ -72,7 +72,7 @@ r.post('/correo/prueba', exigirPermiso('parametros.admin'), async (req, res) => 
   res.json({ estado: r2.estado, para, mensaje: correo.explicar(r2) });
 });
 
-r.post('/cuentas', exigirPermiso('usuarios.admin'), async (req, res) => {
+r.post('/cuentas', exigirPermiso('usuarios.crear'), async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase(), rol = String(req.body?.rol || '');
   if (!EMAIL.test(email) || email.length > 120) return res.status(400).json({ error: 'El correo no es válido' });
   const malRol = await rolNoAsignable(rol);
@@ -91,7 +91,7 @@ r.post('/cuentas', exigirPermiso('usuarios.admin'), async (req, res) => {
   }
 });
 
-r.patch('/cuentas/:id', exigirPermiso('usuarios.admin'), async (req, res) => {
+r.patch('/cuentas/:id', exigirPermiso('usuarios.editar', 'usuarios.desactivar'), async (req, res) => {
   const { id } = req.params;
   if (!UUID.test(id)) return res.status(400).json({ error: 'Identificador inválido' });
   const actual = await db.get('SELECT "CueId", "CueEma", "CueRolNom", "CueAct" FROM "Cuenta" WHERE "CueId" = $1', [id]);
@@ -100,6 +100,9 @@ r.patch('/cuentas/:id', exigirPermiso('usuarios.admin'), async (req, res) => {
   const email = req.body?.email === undefined ? actual.email : String(req.body.email).trim().toLowerCase();
   if (email !== actual.email && (!EMAIL.test(email) || email.length > 120)) return res.status(400).json({ error: 'El correo no es válido' });
   if (typeof activo !== 'boolean') return res.status(400).json({ error: 'Estado inválido' });
+  // Cambiar rol o correo es «editar»; activar o desactivar es «desactivar». | EN: Role/email is «edit»; status is «deactivate».
+  if ((rol !== actual.rol || email !== actual.email) && !tiene(req.usuario, 'usuarios.editar')) return res.status(403).json({ error: 'No tienes permiso para editar usuarios' });
+  if (activo !== actual.activo && !tiene(req.usuario, 'usuarios.desactivar')) return res.status(403).json({ error: 'No tienes permiso para desactivar o activar usuarios' });
   if (id === req.usuario.id && (rol !== actual.rol || activo === false || email !== actual.email)) return res.status(400).json({ error: 'No puedes cambiar tu propio rol, tu correo ni desactivar tu cuenta' });
   // Rol nuevo, o reactivar una cuenta: el rol debe poder asignarse. | EN: New role, or reactivating: role must be assignable.
   if (rol !== actual.rol || (activo && !actual.activo)) {
@@ -123,7 +126,7 @@ r.patch('/cuentas/:id', exigirPermiso('usuarios.admin'), async (req, res) => {
   res.json({ id, rol, activo, email });
 });
 
-r.post('/cuentas/:id/reset-clave', exigirPermiso('usuarios.admin'), async (req, res) => {
+r.post('/cuentas/:id/reset-clave', exigirPermiso('usuarios.seguridad'), async (req, res) => {
   const { id } = req.params;
   if (!UUID.test(id)) return res.status(400).json({ error: 'Identificador inválido' });
   const clave = claveTemporal();
@@ -150,17 +153,16 @@ const texto = (v, max) => String(v ?? '').trim().slice(0, max);
 // Avisos: quienes administran proveedores (cuentas activas con el permiso) y el Titular.
 // EN: Notices: supplier admins (active accounts with the permission) and the Titular.
 async function avisarResponsables(titularId, datos) {
-  const responsables = await db.all(`SELECT DISTINCT c."CueEma" FROM "Cuenta" c JOIN "Rol" r ON r."RolNom" = c."CueRolNom"
-    LEFT JOIN "RolPermiso" rp ON rp."RolPrmRolNom" = c."CueRolNom" AND rp."RolPrmPrmCod" = 'proveedores.editar' AND rp."RolPrmAct"
-    WHERE c."CueAct" AND ((r."RolAct" AND (c."CueRolNom" = $2 OR (rp."RolPrmPrmCod" IS NOT NULL AND NOT r."RolExt"))) OR c."CueId" = $1)`, [titularId, ROL_BASE.ADMIN]);
+  const roles = await S.rolesConPermiso(db, 'proveedores.editar');
+  const responsables = await db.all('SELECT DISTINCT "CueEma" FROM "Cuenta" WHERE "CueAct" AND ("CueRolNom" = ANY($2) OR "CueId" = $1)', [titularId, roles]);
   const enviados = await Promise.all(responsables.map(x => avisos.contactoCambiado(x.email, datos).catch(() => ({ estado: 'error' }))));
   return enviados.filter(x => x.estado === 'enviado').length;
 }
-r.post('/cuentas/:id/nuevo-contacto', exigirPermiso('usuarios.admin', 'proveedor.cambiar_contacto'), async (req, res) => {
+r.post('/cuentas/:id/nuevo-contacto', exigirPermiso('usuarios.editar', 'proveedor.cambiar_contacto'), async (req, res) => {
   const { id } = req.params;
   if (!UUID.test(id)) return res.status(400).json({ error: 'Identificador inválido' });
   const b = req.body || {};
-  const esAdmin = req.usuario.permisos.includes('usuarios.admin');
+  const esAdmin = tiene(req.usuario, 'usuarios.editar');
   let proveedor = texto(b.empresa, 120), titularId = UUID.test(b.titularId || '') ? b.titularId : null;
   if (!esAdmin) {
     const t = await preguntarNegocio(req, `titular-de/${id}`);
@@ -190,9 +192,9 @@ r.post('/cuentas/:id/nuevo-contacto', exigirPermiso('usuarios.admin', 'proveedor
 // (el negocio confirma que es Titular de una empresa sin Personal) o el administrador (el negocio ya lo validó). La
 // cuenta nace con rol Proveedor (quien la pide no lo elige); la clave temporal le llega a la persona y se avisa a
 // quienes administran proveedores y al Titular. El negocio guarda sus datos y la vincula a la empresa.
-r.post('/cuentas/contacto-empresa', exigirPermiso('usuarios.admin', 'proveedor.cambiar_contacto'), async (req, res) => {
+r.post('/cuentas/contacto-empresa', exigirPermiso('usuarios.editar', 'proveedor.cambiar_contacto'), async (req, res) => {
   const b = req.body || {};
-  const esAdmin = req.usuario.permisos.includes('usuarios.admin');
+  const esAdmin = tiene(req.usuario, 'usuarios.editar');
   const t = esAdmin ? { empresa: texto(b.empresa, 120), titularId: UUID.test(b.titularId || '') ? b.titularId : null } : await preguntarNegocio(req, 'empresa-sin-contacto');
   if (!t) return res.status(403).json({ error: 'Solo el titular de una empresa sin personal lo agrega' });
   if (!t.empresa) return res.status(400).json({ error: 'Falta la empresa' });

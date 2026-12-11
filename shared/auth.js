@@ -24,6 +24,16 @@ const tiene = (usuario, p) => !!usuario?.permisos.includes(p);
 const exigirPermiso = (...permisos) => (req, res, next) =>
   permisos.some(p => tiene(req.usuario, p)) ? next() : res.status(403).json({ error: 'No tienes permiso para esto' });
 
+// Rutas que cambian datos y estado en un mismo envío: «activo» pide el permiso de desactivar; lo demás, el de editar.
+// EN: Routes changing data and status in one body: «activo» needs the deactivate permission; anything else, edit.
+const exigirEditarODesactivar = (editar, desactivar) => (req, res, next) => {
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  const estado = 'activo' in b, datos = Object.keys(b).some(k => k !== 'activo');
+  if (estado && !tiene(req.usuario, desactivar)) return res.status(403).json({ error: 'No tienes permiso para desactivar o activar' });
+  if ((datos || !estado) && !tiene(req.usuario, editar)) return res.status(403).json({ error: 'No tienes permiso para editar' });
+  next();
+};
+
 // Defensa contra CSRF: si la petición modifica datos y trae Origin, debe venir de un origen propio.
 // EN: CSRF defense: data-changing requests that carry Origin must come from our own origin.
 const verificarOrigen = permitidos => (req, res, next) => {
@@ -39,4 +49,4 @@ const verificarOrigen = permitidos => (req, res, next) => {
 // Rutas solo para el personal interno (un rol externo recibe 403).
 // EN: Internal-staff-only routes (external roles get 403).
 const soloInterno = mensaje => (req, res, next) => (req.usuario?.externo ? res.status(403).json({ error: mensaje }) : next());
-module.exports = { exigirSesion, exigirPermiso, verificarOrigen, soloInterno, tiene };
+module.exports = { exigirSesion, exigirPermiso, exigirEditarODesactivar, verificarOrigen, soloInterno, tiene };

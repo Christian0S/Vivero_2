@@ -9,7 +9,10 @@ import { panelContactos, ultimoContacto } from '../contact-history.js';
 export const titulo = 'Proveedores';
 
 export async function mostrar(root, { usuario, parametros, vivo }) {
-  const editor = usuario.permisos.includes('proveedores.editar');
+  // Cada botón según su permiso. | EN: Each button by its permission.
+  const puede = p => usuario.permisos.includes(p);
+  const puedeCrear = puede('proveedores.crear'), puedeEditar = puede('proveedores.editar'), puedeDesactivar = puede('proveedores.desactivar');
+  const puedeContactar = puede('proveedores.contactar');   // WhatsApp y «Anotar contacto». | EN: WhatsApp and «Anotar contacto».
   let [data, categorias] = await Promise.all([api('/proveedores'), api('/categorias').catch(() => [])]);
   if (!vivo()) return;
   // Un proveedor puede tener varias categorías. | EN: A supplier may have several categories.
@@ -27,7 +30,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
   data.forEach(p => (p.categorias || []).forEach(c => porId.has(c.id) || porId.set(c.id, { id: c.id, nombre: c.nombre })));
   const cats = [...porId.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
   const st = { q: '' };
-  root.innerHTML = `<div class="page-head"><div><h1>Proveedores</h1><p id="count"></p></div>${editor ? '<button class="btn primary" id="nuevo" type="button">Nuevo proveedor</button>' : ''}</div>
+  root.innerHTML = `<div class="page-head"><div><h1>Proveedores</h1><p id="count"></p></div>${puedeCrear ? '<button class="btn primary" id="nuevo" type="button">Nuevo proveedor</button>' : ''}</div>
     <div class="toolbar"><input class="input" id="q" type="search" placeholder="Buscar por nombre o ciudad…" aria-label="Buscar">
       <div id="f-cat"></div><div id="estados"></div></div>
     <div class="grid cards" id="list"></div>`;
@@ -45,13 +48,13 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
   const acciones = p => {
     const b = [];
     // Con plantilla. | EN: With a template.
-    if (p.whatsapp) b.push(botonIcono('chat', 'WhatsApp', `data-wa="${p.id}"`, `Escribir por WhatsApp a ${p.nombre}`));
+    if (p.whatsapp && puedeContactar) b.push(botonIcono('chat', 'WhatsApp', `data-wa="${p.id}"`, `Escribir por WhatsApp a ${p.nombre}`));
     if (p.telefono) b.push(botonIcono('copy', 'Copiar teléfono', `data-copiar="${esc(p.telefono)}"`, `Copiar el teléfono de ${p.nombre}`));
     if (p.correo) b.push(enlaceIcono('mail', 'Correo', `mailto:${p.correo}`, '', `Escribir un correo a ${p.nombre}`));
     b.push(botonIcono('file', 'Ficha', `data-ficha="${p.id}"`, `Ver la ficha de ${p.nombre}: datos, personas e historial de contacto`));
     b.push(botonIcono('list', `Artículos (${p.productos ?? 0})`, `data-detalle="${p.id}"`, `Ver los ${p.productos ?? 0} artículos de ${p.nombre}`));
-    if (editor) b.push(botonIcono('edit', 'Editar', `data-editar="${p.id}"`, `Editar a ${p.nombre}`));
-    if (editor) b.push(p.activo === false ? botonIcono('eye', 'Activar', `data-activar="${p.id}"`, `Activar de nuevo a ${p.nombre}`)
+    if (puedeEditar) b.push(botonIcono('edit', 'Editar', `data-editar="${p.id}"`, `Editar a ${p.nombre}`));
+    if (puedeDesactivar) b.push(p.activo === false ? botonIcono('eye', 'Activar', `data-activar="${p.id}"`, `Activar de nuevo a ${p.nombre}`)
       : botonIcono('eyeOff', 'Desactivar', `data-desactivar="${p.id}"`, `Desactivar a ${p.nombre}`));
     return b.length ? `<div class="acts prov-acts">${b.join('')}</div>` : '';
   };  function repintar() {
@@ -65,7 +68,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
       <div>${estrellas(p.promedio, p.calificaciones)}</div>
       <dl><div>${esc(p.ciudad || '—')}</div><div>${numero(p)}</div>${p.correo ? `<div>${esc(p.correo)}</div>` : ''}</dl>
       ${acciones(p)}</article>`).join('')
-      || (cat && !st.q && fEstado.valor() === 'activos' ? `<div class="card empty" style="grid-column:1/-1"><h2>Aún no hay proveedores activos de ${esc(fCat.nombre())}</h2><p>${editor ? 'Créalo con «Nuevo proveedor» o marca esta categoría en uno existente.' : 'Aún no se han registrado.'}</p></div>`
+      || (cat && !st.q && fEstado.valor() === 'activos' ? `<div class="card empty" style="grid-column:1/-1"><h2>Aún no hay proveedores activos de ${esc(fCat.nombre())}</h2><p>${puedeCrear ? 'Créalo con «Nuevo proveedor» o marca esta categoría en uno existente.' : 'Aún no se han registrado.'}</p></div>`
         : '<div class="card empty" style="grid-column:1/-1"><h2>Sin resultados</h2><p>Prueba con otra búsqueda o categoría.</p></div>');
   }
   // Tras guardar se recarga la lista: el «Número repetido» depende también de los otros proveedores
@@ -139,13 +142,13 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     // Se ve quién es el Personal vigente; el administrador lo agrega (si no hay) o lo cambia.
     // EN: Shows the current Personal; the admin adds one (if none) or changes it.
     const personal = personas.find(h => h.tipo === 'contacto' && h.vigente), titular = personas.find(h => h.tipo === 'titular' && h.vigente);
-    const admin = usuario.permisos.includes('usuarios.admin'), agregarPersonal = admin && !personal;
+    const admin = puede('usuarios.editar'), agregarPersonal = admin && !personal;
     const vigentes = hist.contactos.filter(c => !c.anulado_en).length;
     const ultimo = lista => { const u = ultimoContacto(lista); return u ? `<span title="${esc(fechaHora(u.fecha))}">${esc(u.texto)}</span>` : '<span class="muted">Aún no hay contactos registrados</span>'; };
     const datoPersona = (titulo, h) => `<div><dt>${titulo}</dt><dd><strong>${esc(`${h.nombre} ${h.apellidos}`.trim())}</strong>${h.telefono || h.email ? `<small class="muted" style="display:block">${esc([h.telefono && formatoTel(h.telefono), h.email].filter(Boolean).join(' · '))}</small>` : ''}</dd></div>`;
     const d = dialogo(`<div class="dlg-prod">${avatar(p.nombre, p.logo_url, 'xl logo')}<div><h2>${esc(p.nombre)}</h2>
         <p class="muted">${esc(nombresCat(p).join(' · ') || 'Sin categoría')}${p.ciudad ? ` · ${esc(p.ciudad)}` : ''}</p>${estrellas(p.promedio, p.calificaciones)}
-        ${p.whatsapp ? `<button class="btn sm" type="button" data-wa-detalle style="margin-top:.5rem">${icon('chat')}<span>Escribir por WhatsApp</span></button>` : ''}</div></div>
+        ${p.whatsapp && puedeContactar ? `<button class="btn sm" type="button" data-wa-detalle style="margin-top:.5rem">${icon('chat')}<span>Escribir por WhatsApp</span></button>` : ''}</div></div>
       <div class="fic-tabs" role="tablist" aria-label="Secciones de la ficha">${PESTANAS.map(([id, t]) => `<button class="fic-tab" type="button" role="tab" id="fic-tab-${id}" aria-controls="fic-${id}" data-tab="${id}" aria-selected="false" tabindex="-1">${t}${
         id === 'contactos' ? ` <span class="fic-n" id="fic-n-contactos">${vigentes}</span>` : ''}</button>`).join('')}</div>
 
@@ -195,14 +198,14 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     abrir(PESTANAS.some(([id]) => id === inicial) ? inicial : 'datos');
     // 5B.14: catálogo del proveedor (lo ve quien ve proveedores; lo corrige quien los edita)
     const base = `/proveedores/${p.id}/articulos`;
-    listaArticulos(d.querySelector('#catalogo-prv'), { base, editable: editor, propio: false, compacta: true,
+    listaArticulos(d.querySelector('#catalogo-prv'), { base, editable: puedeEditar, propio: false, compacta: true,
       cargar: () => api(base),
       opciones: async () => { const o = await api(`/proveedores/opciones?proveedor=${p.id}`); const fila = (await api('/proveedores')).find(x => x.id === p.id) || p;
         return { categorias: o.categorias, unidades: o.unidades, misCategorias: (fila.categorias || []).map(c => c.id) }; },
       alCambiar: recargar }).cargarInicial(articulos);
     // Historial de contacto; al cambiar, se actualizan «Último contacto» y el número de la pestaña.
     // EN: Contact history; on change, «Último contacto» and the tab count are updated.
-    const panel = panelContactos(d.querySelector('#fic-contactos'), { proveedor: p, personas, datos: hist,
+    const panel = panelContactos(d.querySelector('#fic-contactos'), { proveedor: p, personas, datos: hist, anotar: puedeContactar,
       alCambiar: lista => { d.querySelector('#fic-ultimo').innerHTML = ultimo(lista); d.querySelector('#fic-n-contactos').textContent = lista.filter(c => !c.anulado_en).length; } });
     d.querySelector('[data-cerrar]').onclick = () => d.close();
     d.querySelector('[data-wa-detalle]')?.addEventListener('click', async () => {
@@ -219,7 +222,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
       mostrarClavePersonal(r).addEventListener('close', () => detalle(p, 'personas'));
     });
   }
-  if (editor) root.querySelector('#nuevo').onclick = async () => {
+  if (puedeCrear) root.querySelector('#nuevo').onclick = async () => {
     let opciones; try { opciones = await api('/proveedores/opciones'); } catch (ex) { mostrarAviso(ex.message, 'error'); return; }
     formularioProveedor({ opciones, alGuardar: recargar });
   };

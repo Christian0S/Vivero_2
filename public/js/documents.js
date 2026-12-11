@@ -25,14 +25,16 @@ export async function verDocumento(d) {
   } catch (ex) { v.querySelector('.doc-visor').innerHTML = `<p class="form-error">${esc(ex.message)}</p>`; }
 }
 
-export async function seccionDocumentos(cont, cuentaId, { propios = true } = {}) {
+// subir / quitar: false los oculta (los de otra persona piden usuarios.editar y usuarios.eliminar).
+// EN: subir / quitar: false hides them (someone else's need usuarios.editar and usuarios.eliminar).
+export async function seccionDocumentos(cont, cuentaId, { propios = true, subir: puedeSubir = true, quitar: puedeQuitar = true } = {}) {
   let docs, tipos;
   try { [docs, tipos] = await Promise.all([api(`/documentos/usuario/${cuentaId}`), api('/documentos/tipos')]); }
   catch (ex) { cont.innerHTML = `<p class="form-error">${esc(ex.message)}</p>`; return; }
 
   const pintar = () => {
     cont.innerHTML = `<p class="hint" style="margin-bottom:.8rem">${propios ? 'Solo tú y el administrador pueden ver estos documentos.' : 'Documentos privados de este usuario.'} El tamaño y los tipos permitidos los define el repositorio de documentos.</p>
-      <form class="doc-subir" novalidate>
+      <form class="doc-subir" novalidate ${puedeSubir ? '' : 'hidden'}>
         <div class="form-2">
           <div class="field"><label for="d-tipo">Tipo</label><select class="input" id="d-tipo"><option value="">Elige…</option>${tipos.map(t => `<option value="${t.valor}">${esc(t.texto)}</option>`).join('')}</select></div>
           <div class="field"><label for="d-tit">Título</label><input class="input" id="d-tit" maxlength="80" placeholder="Ej. Hoja de vida 2026"></div>
@@ -46,7 +48,7 @@ export async function seccionDocumentos(cont, cuentaId, { propios = true } = {})
           <span class="doc-ico">${etiqueta(d.mime)}</span>
           <div><strong>${esc(d.titulo)}</strong><small>${esc(d.tipoTexto)} · ${kb(d.bytes)} · ${esc(fechaHora(d.creado_en))}${d.subido_por_admin ? ' · lo subió el administrador' : ''}</small></div>
           <div class="acts">${botonIcono('eye', 'Ver', `data-ver="${d.id}"`, `Ver ${d.titulo}`)}${enlaceIcono('download', 'Descargar', d.url, 'download', `Descargar ${d.titulo}`)}
-            ${botonIcono('trash', 'Quitar', `data-quitar="${d.id}"`, `Quitar ${d.titulo}`)}</div></li>`).join('')}</ul>`
+            ${puedeQuitar ? botonIcono('trash', 'Quitar', `data-quitar="${d.id}"`, `Quitar ${d.titulo}`) : ''}</div></li>`).join('')}</ul>`
         : '<p class="muted" style="margin-top:.8rem">Aún no hay documentos.</p>'}`;
     enlazar();
   };

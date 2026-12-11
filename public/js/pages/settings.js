@@ -14,7 +14,7 @@ const slug = g => g.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().repla
 const MEMORIA = 'parametros-pestana';
 
 export async function mostrar(root, { usuario, vivo }) {
-  const verRepos = usuario.permisos.includes('repositorios.admin') || usuario.permisos.includes('parametros.admin');
+  const verRepos = usuario.permisos.includes('repositorios.ver') || usuario.permisos.includes('parametros.admin');
   const [lista, repos, correo, redesDatos] = await Promise.all([api('/parametros'), verRepos ? api('/repositorios').then(r => r.repositorios.filter(x => !x.eliminado)).catch(() => []) : [],
     // null: identidad no responde; la pestaña no se muestra. | EN: null: identity is not responding; the tab is hidden.
     api('/admin/correo').catch(() => null),
@@ -101,7 +101,7 @@ export async function mostrar(root, { usuario, vivo }) {
       </section>` : ''}
       ${repos.length ? `<section class="param-panel" role="tabpanel" id="panel-archivos" aria-labelledby="tab-archivos" hidden>
         <div class="cat-cars-head"><p class="muted">Dónde se guarda cada clase de archivo. Se administran en su propia pantalla.</p>
-          ${usuario.permisos.includes('repositorios.admin') ? '<a class="btn sm" href="#/repositorios">Administrar repositorios</a>' : ''}</div>
+          ${usuario.permisos.includes('repositorios.ver') ? '<a class="btn sm" href="#/repositorios">Administrar repositorios</a>' : ''}</div>
         <div class="table-wrap"><table><thead><tr><th>Repositorio</th><th>Ubicación</th><th>Carpeta</th><th>Máximo</th><th>Tipos</th></tr></thead><tbody>
           ${repos.map(r => `<tr><td><strong>${esc(r.nombre)}</strong><small class="muted" style="display:block"><code>${esc(r.codigo)}</code></small></td>
             <td>${r.ubicacion ? `<code>${esc(r.ubicacion)}</code> ` : ''}${ESTADO_REPO[r.estado] || ''}</td>

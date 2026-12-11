@@ -16,7 +16,10 @@ const ESTADO = {
   otro_sistema: '<span class="badge warn" title="La ruta es de otro sistema operativo: no se guardarán archivos hasta que el servidor sea de ese sistema">Otro sistema</span>',
 };
 
-export async function mostrar(root, { vivo }) {
+export async function mostrar(root, { usuario, vivo }) {
+  // Un permiso por acción. | EN: One permission per action.
+  const puede = p => usuario.permisos.includes(p);
+  const crear = puede('repositorios.crear'), editar = puede('repositorios.editar'), eliminar = puede('repositorios.eliminar');
   const info = await api('/repositorios');
   if (!vivo()) return;
   // La página abre aunque falte el dato. | EN: The page opens even if the data is missing.
@@ -28,7 +31,7 @@ export async function mostrar(root, { vivo }) {
     ${p.pasos.length ? `<ul>${p.pasos.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<small>Servidor ${esc(p.servidor)} · ${p.ms.toLocaleString('es-CO')} ms</small></div>`;
   root.innerHTML = `<div class="page-head"><div><h1>Repositorios de archivos</h1>
       <p>Dónde se guarda cada clase de archivo, cuánto puede pesar y qué tipos acepta.</p></div>
-      <button class="btn primary" id="nuevo" type="button">Nuevo repositorio</button></div>
+      ${crear ? '<button class="btn primary" id="nuevo" type="button">Nuevo repositorio</button>' : ''}</div>
     <div id="aviso"></div>
     <div class="toolbar"><div id="estados"></div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th>
@@ -55,9 +58,9 @@ export async function mostrar(root, { vivo }) {
     const ver = info.repositorios.filter(r => fEstado.coincide(!r.eliminado));
     filas.innerHTML = ver.map(r => `<tr data-sec="${r.secuencia}" class="${r.eliminado ? 'fila-eliminada' : ''}">
       <td class="acts-col"><div class="acts">${r.eliminado
-        ? `${hayActivo(r.codigo) ? '' : `${botonIcono('plus', 'Crear reemplazo', 'data-acc="reemplazo"', `Crear un repositorio nuevo con el código ${r.codigo}`)}${botonIcono('upload', 'Restaurar', 'data-acc="restaurar"', `Restaurar el repositorio ${r.nombre}`)}`}`
-        : `${botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar el repositorio ${r.nombre}`)}${botonIcono('trash', 'Eliminar', 'data-acc="eliminar"', `Eliminar el repositorio ${r.nombre}`)}`}
-        ${r.ubicacion ? botonIcono('shield', 'Probar ubicación', 'data-acc="probar"', `Probar la ubicación del repositorio ${r.nombre}`) : ''}</div></td>
+        ? `${hayActivo(r.codigo) ? '' : `${crear ? botonIcono('plus', 'Crear reemplazo', 'data-acc="reemplazo"', `Crear un repositorio nuevo con el código ${r.codigo}`) : ''}${eliminar ? botonIcono('upload', 'Restaurar', 'data-acc="restaurar"', `Restaurar el repositorio ${r.nombre}`) : ''}`}`
+        : `${editar ? botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar el repositorio ${r.nombre}`) : ''}${eliminar ? botonIcono('trash', 'Eliminar', 'data-acc="eliminar"', `Eliminar el repositorio ${r.nombre}`) : ''}`}
+        ${r.ubicacion && (crear || editar) ? botonIcono('shield', 'Probar ubicación', 'data-acc="probar"', `Probar la ubicación del repositorio ${r.nombre}`) : ''}</div></td>
       <td>${r.secuencia}</td><td><code>${esc(r.codigo)}</code></td><td><strong>${esc(r.nombre)}</strong>${r.eliminado ? ` <span class="badge danger" title="Eliminado el ${esc(fechaHora(r.eliminado_en))}">Eliminado</span>` : ''}${r.descripcion ? `<small class="muted" style="display:block">${esc(r.descripcion)}</small>` : ''}</td>
       <td>${r.ubicacion ? `<code>${esc(r.ubicacion)}</code> ` : ''}${r.eliminado ? '' : ESTADO[r.estado] || ''}</td>
       <td><code>${esc(r.carpeta)}</code></td><td>${tam(r.max_bytes)}</td><td>${esc(r.tipos.join(', '))}</td>
@@ -129,7 +132,7 @@ export async function mostrar(root, { vivo }) {
     });
     $(base ? '#r-ubi' : nuevo ? '#r-cod' : '#r-nom').focus();
   }
-  root.querySelector('#nuevo').onclick = () => formulario(null);
+  if (crear) root.querySelector('#nuevo').onclick = () => formulario(null);
   filas.addEventListener('click', async e => {
     const b = e.target.closest('[data-acc]'); if (!b) return;
     const r = info.repositorios.find(x => x.secuencia === Number(b.closest('tr').dataset.sec));

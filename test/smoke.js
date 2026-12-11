@@ -226,27 +226,28 @@ async function comoApp(c, db, sql) {
     afirmar('el administrador ve roles, permisos (con pantalla, clase y alcance) y asignaciones', mat.status === 200 && mat.json.roles.length === 5
       && mat.json.permisos.length >= 5 && mat.json.permisos.every(p => p.pantalla && ['plataforma', 'operacion'].includes(p.clase) && ['interno', 'portal', 'ambos'].includes(p.alcance)));
     const permisosDe = async frasco => (await pedir(frasco, '/api/me')).json?.permisos || [];
-    afirmar('gerente NO cambia permisos (403)', (await pedir(G2.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'empleado', permiso: 'categorias.admin', otorgado: true } })).status === 403);
-    afirmar('al administrador no se le pueden quitar permisos', (await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'administrador', permiso: 'usuarios.admin', otorgado: false } })).status === 400);
-    afirmar('otorgar un permiso -> 200', (await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'empleado', permiso: 'categorias.admin', otorgado: true } })).status === 200);
-    afirmar('...y rige para el siguiente login (el empleado ahora administra categorías)', (await permisosDe((await entrar('empleado@vivero.com')).frasco)).includes('categorias.admin'));
-    await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'empleado', permiso: 'categorias.admin', otorgado: false } });
-    afirmar('...y al quitarlo ya no lo tiene', !(await permisosDe((await entrar('empleado@vivero.com')).frasco)).includes('categorias.admin'));
-    const filaQuitada = (await idDb.query(`SELECT "RolPrmAct", "RolPrmActPor" FROM "RolPermiso" WHERE "RolPrmRolNom" = 'empleado' AND "RolPrmPrmCod" = 'categorias.admin'`)).rows[0];
+    afirmar('gerente NO cambia permisos (403)', (await pedir(G2.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'empleado', permiso: 'categorias.total', otorgado: true } })).status === 403);
+    afirmar('al administrador no se le pueden quitar permisos', (await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'administrador', permiso: 'usuarios.total', otorgado: false } })).status === 400);
+    afirmar('otorgar un permiso -> 200', (await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'empleado', permiso: 'categorias.total', otorgado: true } })).status === 200);
+    const permE = await permisosDe((await entrar('empleado@vivero.com')).frasco);
+    afirmar('...y rige para el siguiente login: el control total de categorías da cada acción (ver, crear, editar, desactivar)', ['categorias.total', 'categorias.ver', 'categorias.crear', 'categorias.editar', 'categorias.desactivar'].every(p => permE.includes(p)), JSON.stringify(permE));
+    await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'empleado', permiso: 'categorias.total', otorgado: false } });
+    afirmar('...y al quitarlo ya no tiene ninguna', !(await permisosDe((await entrar('empleado@vivero.com')).frasco)).some(p => p.startsWith('categorias.')));
+    const filaQuitada = (await idDb.query(`SELECT "RolPrmAct", "RolPrmActPor" FROM "RolPermiso" WHERE "RolPrmRolNom" = 'empleado' AND "RolPrmPrmCod" = 'categorias.total'`)).rows[0];
     afirmar('6A.1: quitar un permiso no borra la fila: queda inactiva, con quién lo quitó', filaQuitada && filaQuitada.activo === false && !!filaQuitada.actualizado_por);
-    afirmar('6A.1: volver a darlo la reactiva (sin duplicar)', (await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'empleado', permiso: 'categorias.admin', otorgado: true } })).json?.cambiados?.length === 1
-      && (await idDb.query(`SELECT COUNT(*)::int n FROM "RolPermiso" WHERE "RolPrmRolNom" = 'empleado' AND "RolPrmPrmCod" = 'categorias.admin' AND "RolPrmAct"`)).rows[0].n === 1);
-    await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'empleado', permiso: 'categorias.admin', otorgado: false } });
+    afirmar('6A.1: volver a darlo la reactiva (sin duplicar)', (await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'empleado', permiso: 'categorias.total', otorgado: true } })).json?.cambiados?.length === 1
+      && (await idDb.query(`SELECT COUNT(*)::int n FROM "RolPermiso" WHERE "RolPrmRolNom" = 'empleado' AND "RolPrmPrmCod" = 'categorias.total' AND "RolPrmAct"`)).rows[0].n === 1);
+    await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'empleado', permiso: 'categorias.total', otorgado: false } });
     // Regla fija: un rol externo solo recibe permisos del portal (nada del apartado principal).
     // EN: Fixed rule: external roles only get portal permissions (nothing from the main app).
-    for (const permiso of ['inventario.ver', 'inventario.editar', 'categorias.admin', 'proveedores.editar']) {
+    for (const permiso of ['inventario.ver', 'inventario.editar', 'categorias.total', 'proveedores.editar']) {
       const r = await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'proveedor', permiso, otorgado: true } });
       afirmar(`6A.1: no se otorga ${permiso} al rol Proveedor, que es externo (400, con la razón)`, r.status === 400 && /todos los proveedores/.test(r.json?.error), r.json?.error);
     }
     afirmar('6A.1: un rol interno no recibe permisos del portal (400)', (await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'empleado', permiso: 'proveedor.catalogo', otorgado: true } })).status === 400);
     // Aunque la base los tuviera, el proveedor no los recibe ni le sirven.
     // EN: Even if the DB had them, the supplier neither gets nor can use them.
-    await idDb.query(`INSERT INTO "RolPermiso"("RolPrmRolNom", "RolPrmPrmCod") VALUES ('proveedor', 'inventario.ver'), ('proveedor', 'inventario.editar'), ('proveedor', 'categorias.admin'), ('proveedor', 'proveedores.editar') ON CONFLICT DO NOTHING`);
+    await idDb.query(`INSERT INTO "RolPermiso"("RolPrmRolNom", "RolPrmPrmCod") VALUES ('proveedor', 'inventario.ver'), ('proveedor', 'inventario.editar'), ('proveedor', 'categorias.total'), ('proveedor', 'proveedores.editar') ON CONFLICT DO NOTHING`);
     const P3 = await entrar('proveedor@vivero.com');
     const permP3 = await permisosDe(P3.frasco);
     afirmar('6A.1: aunque estén en la base, la sesión de un rol externo solo lleva permisos del portal', permP3.length > 0 && permP3.every(p => ['dashboard.ver', 'proveedor.cambiar_contacto', 'proveedor.catalogo', 'proveedor.editar_propio'].includes(p)), JSON.stringify(permP3));
@@ -254,7 +255,8 @@ async function comoApp(c, db, sql) {
     const yoP3 = (await pedir(P3.frasco, '/api/me')).json;
     afirmar('6A.1: /api/me dice el nombre visible del rol y que es externo', yoP3?.externo === true && yoP3?.rolNombre === 'Proveedor');
     const permAdmin = await permisosDe(A.frasco);
-    afirmar('6A.1: el administrador conserva todos los permisos, también los nuevos', ['usuarios.admin', 'permisos.admin', 'ordenes.ver', 'recepcion.ver', 'auditoria.ver', 'proveedores.calificaciones'].every(p => permAdmin.includes(p)));
+    afirmar('6A.1: el administrador conserva todos los permisos, también los nuevos', ['usuarios.total', 'usuarios.seguridad', 'roles.permisos', 'ordenes.ver', 'recepcion.ver', 'auditoria.ver', 'proveedores.calificaciones'].every(p => permAdmin.includes(p)));
+    afirmar('6A.3: ...pero no los retirados (usuarios.admin, permisos.admin y los demás «.admin» de pantalla)', !['usuarios.admin', 'permisos.admin', 'categorias.admin', 'plantillas.admin', 'repositorios.admin'].some(p => permAdmin.includes(p)));
     afirmar('6A.1: las calificaciones de proveedores del inicio solo llegan con su permiso (gerente sí, empleado no)',
       Array.isArray((await pedir(G2.frasco, '/api/dashboard')).json?.topProveedores) && (await pedir(E.frasco, '/api/dashboard')).json?.topProveedores === null);
 
@@ -264,15 +266,45 @@ async function comoApp(c, db, sql) {
     afirmar('6A.1: crear un rol interno bajo el Gerente -> 201, con identificador fijo y nivel 3', jefe.status === 201 && jefe.json.nombre === 'jefe_de_bodega' && jefe.json.nivel === 3 && jefe.json.externo === false, JSON.stringify(jefe.json));
     afirmar('6A.1: el gerente NO crea roles (403)', (await RL('POST', '', { etiqueta: 'Otro', padre: 'gerente' }, G2.frasco)).status === 403);
     afirmar('6A.1: no se repite el nombre de un rol, sin importar mayúsculas (409)', (await RL('POST', '', { etiqueta: 'jefe de bodega', padre: 'empleado' })).status === 409);
-    afirmar('6A.1: un rol interno no va directo bajo el Administrador (400)', (await RL('POST', '', { etiqueta: 'Subgerente', padre: 'administrador' })).status === 400);
+    const subg = await RL('POST', '', { etiqueta: 'Subgerente', padre: 'administrador' });
+    afirmar('6A.3: un rol interno puede ir directo bajo el Administrador (201, nivel 2)', subg.status === 201 && subg.json.padre === 'administrador' && subg.json.nivel === 2, JSON.stringify(subg.json));
     afirmar('6A.1: el padre debe existir (400)', (await RL('POST', '', { etiqueta: 'Huérfano', padre: 'no_existe' })).status === 400);
-    const consulta = await RL('POST', '', { etiqueta: 'Proveedor consulta', padre: 'proveedor' });
-    afirmar('6A.1: un rol bajo Proveedor nace externo', consulta.status === 201 && consulta.json.externo === true && consulta.json.nivel === 3);
+    afirmar('6A.3: el tipo lo dice el rol, no el padre: uno interno no va bajo Proveedor (400)', (await RL('POST', '', { etiqueta: 'Proveedor consulta', padre: 'proveedor' })).status === 400);
+    const consulta = await RL('POST', '', { etiqueta: 'Proveedor consulta', padre: 'proveedor', externo: true });
+    afirmar('6A.3: un rol externo bajo Proveedor (externo: true) -> 201', consulta.status === 201 && consulta.json.externo === true && consulta.json.nivel === 3);
     const aux = await RL('POST', '', { etiqueta: 'Auxiliar de bodega', padre: 'jefe_de_bodega' });
     afirmar('6A.1: los roles internos van a cualquier profundidad (nivel 4)', aux.status === 201 && aux.json.nivel === 4);
     afirmar('6A.1: un rol no queda debajo de su propio hijo (400)', (await RL('PATCH', '/jefe_de_bodega', { padre: 'auxiliar_de_bodega' })).status === 400);
     afirmar('6A.1: un rol interno no se mueve bajo uno externo (400)', (await RL('PATCH', '/auxiliar_de_bodega', { padre: 'proveedor' })).status === 400);
-    afirmar('6A.1: los roles de base no cambian de padre ni se desactivan (400)', (await RL('PATCH', '/empleado', { padre: 'jefe_de_bodega' })).status === 400 && (await RL('PATCH', '/gerente', { activo: false })).status === 400);
+    afirmar('6A.3: los roles de base no se desactivan ni cambian de tipo (400)', (await RL('PATCH', '/gerente', { activo: false })).status === 400 && (await RL('PATCH', '/empleado', { externo: true })).status === 400);
+    afirmar('6A.3: el Administrador nunca tiene rol padre (400)', (await RL('PATCH', '/administrador', { padre: 'gerente' })).status === 400);
+    // 6A.3: jerarquía opcional; un rol nuevo nace sin padre y sin permisos.
+    // EN: 6A.3: optional hierarchy; a new role starts with no parent and no permissions.
+    const conta = await RL('POST', '', { etiqueta: 'Contador', descripcion: 'Lleva las cuentas' });
+    afirmar('6A.3: un rol sin padre -> 201: interno, nivel 1, sin permisos', conta.status === 201 && conta.json.padre === null && conta.json.nivel === 1 && conta.json.externo === false
+      && !(await pedir(A.frasco, '/api/admin/permisos')).json.asignados.some(x => x.rol === 'contador'), JSON.stringify(conta.json));
+    afirmar('6A.3: se vuelve hijo de otro rol cuando se decide (200, nivel 3)', (await RL('PATCH', '/contador', { padre: 'gerente' })).json?.nivel === 3);
+    afirmar('6A.3: con padre de otro tipo no cambia de tipo (400)', (await RL('PATCH', '/contador', { externo: true })).status === 400);
+    const sinPadre = await RL('PATCH', '/contador', { padre: null });
+    afirmar('6A.3: y se le quita el padre (200, vuelve al nivel 1)', sinPadre.status === 200 && sinPadre.json.padre === null && sinPadre.json.nivel === 1);
+    afirmar('6A.3: sin cuentas, sin hijos y sin permisos del otro tipo cambia a externo y vuelve (200)', (await RL('PATCH', '/contador', { externo: true })).json?.externo === true && (await RL('PATCH', '/contador', { externo: false })).json?.externo === false);
+    await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'contador', otorgar: ['inventario.ver'] } });
+    const cambioTipo = await RL('PATCH', '/contador', { externo: true });
+    afirmar('6A.3: con permisos del apartado principal no pasa a externo (409, dice cuáles)', cambioTipo.status === 409 && /inventario/.test(cambioTipo.json?.error), cambioTipo.json?.error);
+    const prvSuelto = await RL('PATCH', '/proveedor', { padre: null });
+    afirmar('6A.3: la jerarquía de base también se puede quitar (Proveedor sin padre) y volver a poner', prvSuelto.json?.padre === null && (await RL('PATCH', '/proveedor', { padre: 'externo' })).json?.padre === 'externo');
+    const catalogo = (await pedir(A.frasco, '/api/admin/permisos')).json.permisos;
+    const grupos = [...new Set(catalogo.filter(p => p.grupo).map(p => p.grupo))];
+    afirmar('6A.3: cada pantalla con varias acciones tiene un solo permiso general (control total)', grupos.length >= 7 && grupos.every(g => catalogo.filter(p => p.grupo === g && p.total).length === 1), JSON.stringify(grupos));
+    afirmar('6A.3: el catálogo no muestra los permisos retirados', !catalogo.some(p => p.codigo.endsWith('.admin') && p.codigo !== 'parametros.admin'));
+    afirmar('6A.3: un permiso retirado no se otorga (400)', (await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'contador', otorgar: ['usuarios.admin'] } })).status === 400);
+    const asigG = (await pedir(A.frasco, '/api/admin/permisos')).json.asignados.filter(x => x.rol === 'gerente').map(x => x.permiso);
+    afirmar('6A.3: la migración dejó al Gerente con el control total de sus pantallas (sin las acciones sueltas)', ['inventario.total', 'proveedores.total', 'categorias.total', 'plantillas.total'].every(p => asigG.includes(p))
+      && !asigG.some(p => /^(inventario|proveedores|categorias|plantillas)\.(ver|editar)$/.test(p)), JSON.stringify(asigG));
+    const permG = await permisosDe(G2.frasco);
+    afirmar('6A.3: ...y el Gerente sigue con cada acción que tenía (crear, editar, desactivar, calificaciones, anular contactos)', ['inventario.crear', 'inventario.editar', 'inventario.desactivar', 'inventario.eliminar', 'proveedores.crear', 'proveedores.desactivar', 'proveedores.calificaciones', 'contactos.anular', 'categorias.editar', 'plantillas.desactivar'].every(p => permG.includes(p))
+      && !permG.some(p => p.startsWith('usuarios.') || p.startsWith('roles.')), JSON.stringify(permG));
+    afirmar('6A.3: las asignaciones traen desde cuándo rigen', (await pedir(A.frasco, '/api/admin/permisos')).json.asignados.every(x => x.desde));
     const ctrl = await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'jefe_de_bodega', permisos: ['inventario.ver', 'inventario.editar', 'dashboard.ver'], otorgado: true } });
     afirmar('6A.1: «Control total»: varios permisos de una vez', ctrl.status === 200 && ctrl.json.cambiados.length === 3);
     afirmar('6A.1: todo o nada: si uno no aplica, no se da ninguno (400)', (await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'proveedor_consulta', permisos: ['dashboard.ver', 'inventario.ver'], otorgado: true } })).status === 400
@@ -283,6 +315,85 @@ async function comoApp(c, db, sql) {
     const J = await entrar(emailJefe);
     afirmar('6A.1: una cuenta con un rol nuevo entra y usa sus permisos (ve y edita el inventario)', cuentaJefe.status === 201 && J.status === 200 && (await pedir(J.frasco, '/api/productos')).status === 200 && (await permisosDe(J.frasco)).includes('inventario.editar'));
     afirmar('6A.1: ...y no hereda nada del padre (no ve proveedores)', (await pedir(J.frasco, '/api/proveedores')).status === 403);
+    // 6A.2: el «Guardar» de la pantalla da y quita en la misma operación, todo o nada.
+    // EN: 6A.2: the screen's «Guardar» grants and removes in one operation, all or nothing.
+    const PERM = body => pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body });
+    const mixto = await PERM({ rol: 'jefe_de_bodega', otorgar: ['proveedores.ver'], quitar: ['inventario.editar'] });
+    afirmar('6A.2: dar y quitar en un solo «Guardar» -> 200 (dice qué se dio y qué se quitó)', mixto.status === 200 && mixto.json.otorgados.join() === 'proveedores.ver' && mixto.json.quitados.join() === 'inventario.editar', JSON.stringify(mixto.json));
+    const permJ = await permisosDe((await entrar(emailJefe)).frasco);
+    afirmar('6A.2: ...y rige en el siguiente ingreso', permJ.includes('proveedores.ver') && !permJ.includes('inventario.editar'));
+    afirmar('6A.2: un mismo permiso no se da y se quita a la vez (400)', (await PERM({ rol: 'jefe_de_bodega', otorgar: ['inventario.editar'], quitar: ['inventario.editar'] })).status === 400);
+    const asignadosJ = async () => (await pedir(A.frasco, '/api/admin/permisos')).json.asignados.filter(x => x.rol === 'jefe_de_bodega').map(x => x.permiso).sort().join();
+    const antesJ = await asignadosJ();
+    afirmar('6A.2: todo o nada: si lo que se da no aplica, tampoco se quita nada (400)', (await PERM({ rol: 'jefe_de_bodega', otorgar: ['proveedor.catalogo'], quitar: ['proveedores.ver'] })).status === 400 && (await asignadosJ()) === antesJ);
+    afirmar('6A.2: el rol Externo (solo agrupa) no recibe permisos (400)', (await PERM({ rol: 'externo', otorgar: ['dashboard.ver'] })).status === 400);
+    await PERM({ rol: 'jefe_de_bodega', otorgar: ['usuarios.ver'] });
+    const JU = await entrar(emailJefe);
+    afirmar('6A.2: con usuarios.ver (sin permisos de roles) se ven los roles y permisos, pero no se cambian (403)',
+      (await pedir(JU.frasco, '/api/admin/roles')).status === 200 && (await pedir(JU.frasco, '/api/admin/permisos')).status === 200
+      && (await pedir(JU.frasco, '/api/admin/roles', { method: 'POST', body: { etiqueta: 'Intruso' } })).status === 403
+      && (await pedir(JU.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'jefe_de_bodega', otorgar: ['roles.total'] } })).status === 403);
+    afirmar('6A.3: usuarios.ver ve los usuarios pero no los crea, edita, desactiva ni les restablece la clave (403)',
+      (await pedir(JU.frasco, '/api/admin/usuarios')).status === 200
+      && (await pedir(JU.frasco, '/api/admin/usuarios', { method: 'POST', body: { email: `x-${sufijo}@vivero.test`, rol: 'empleado', nombre: 'A', apellidos: 'B' } })).status === 403
+      && (await pedir(JU.frasco, `/api/admin/usuarios/${cuentaJefe.json.id}`, { method: 'PATCH', body: { nombre: 'Otro' } })).status === 403
+      && (await pedir(JU.frasco, `/api/admin/usuarios/${cuentaJefe.json.id}`, { method: 'PATCH', body: { activo: false } })).status === 403
+      && (await pedir(JU.frasco, `/api/admin/usuarios/${cuentaJefe.json.id}/reset-clave`, { method: 'POST' })).status === 403);
+    // Editar un rol no es desactivarlo, ni darle permisos. | EN: Editing a role is not deactivating it, nor granting.
+    await PERM({ rol: 'jefe_de_bodega', otorgar: ['roles.ver', 'roles.editar', 'inventario.editar'], quitar: ['usuarios.ver'] });
+    const JR = await entrar(emailJefe);
+    afirmar('6A.3: con roles.editar cambia el nombre de un rol (200)', (await pedir(JR.frasco, '/api/admin/roles/contador', { method: 'PATCH', body: { descripcion: 'Lleva la contabilidad' } })).status === 200);
+    afirmar('6A.3: ...pero sin roles.desactivar no lo desactiva, sin roles.crear no crea y sin roles.permisos no da permisos (403)',
+      (await pedir(JR.frasco, '/api/admin/roles/contador', { method: 'PATCH', body: { activo: false } })).status === 403
+      && (await pedir(JR.frasco, '/api/admin/roles', { method: 'POST', body: { etiqueta: 'Intruso' } })).status === 403
+      && (await pedir(JR.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'contador', otorgar: ['dashboard.ver'] } })).status === 403);
+    // Inventario por acción: el jefe tiene ver y editar; no crea, no desactiva y no elimina fotos.
+    // EN: Inventory per action: the chief can view and edit; cannot create, deactivate or delete photos.
+    const unProd = (await pedir(A.frasco, '/api/productos')).json[0];
+    const inv = [(await pedir(JR.frasco, `/api/productos/${unProd.id}`, { method: 'PUT', body: { nombre: unProd.nombre } })).status,
+      (await pedir(JR.frasco, '/api/productos', { method: 'POST', body: { nombre: 'X' } })).status,
+      (await pedir(JR.frasco, `/api/productos/${unProd.id}/activo`, { method: 'PATCH', body: { activo: false } })).status,
+      (await pedir(JR.frasco, `/api/productos/${unProd.id}/fotos/00000000-0000-0000-0000-000000000000`, { method: 'DELETE' })).status];
+    afirmar('6A.3: con inventario.editar (sin crear, desactivar ni eliminar) puede editar (el permiso lo deja pasar) pero no crea, no desactiva ni elimina fotos (403)',
+      inv[0] !== 403 && inv.slice(1).every(x => x === 403), JSON.stringify(inv));
+    // Costos aparte: editar productos NO muestra costos, ganancia ni el precio de cada proveedor.
+    // EN: Costs apart: editing products does NOT show costs, margin or each supplier's price.
+    const listaJ = (await pedir(JR.frasco, '/api/productos')).json;
+    afirmar('6A.3: sin inventario.costos, quien edita no recibe costo, ganancia, IVA ni los proveedores con su precio',
+      listaJ.length > 0 && listaJ.every(p => !('precio_base' in p) && !('pct_ganancia' in p) && !('pct_iva' in p) && !('costo_transporte' in p) && !('proveedores' in p)) && listaJ.every(p => 'categoria_id' in p));
+    const opJ = (await pedir(JR.frasco, '/api/productos/opciones')).json;
+    afirmar('6A.3: ...ni los artículos y precios del catálogo de los proveedores en el formulario', Array.isArray(opJ?.articulos) && opJ.articulos.length === 0 && opJ.proveedores.length === 0 && opJ.categorias.length > 0);
+    const antesP = (await pedir(A.frasco, '/api/productos')).json.find(x => x.id === unProd.id);
+    const sinCostos = { nombre: antesP.nombre, alias: antesP.alias, descripcion: antesP.descripcion, categoria_id: antesP.categoria_id, stock: antesP.stock, stock_minimo: antesP.stock_minimo + 1 };
+    afirmar('6A.3: ...no puede enviar costos ni proveedores (403)', (await pedir(JR.frasco, `/api/productos/${unProd.id}`, { method: 'PUT', body: { ...sinCostos, precio_base: 1 } })).status === 403
+      && (await pedir(JR.frasco, `/api/productos/${unProd.id}`, { method: 'PUT', body: { ...sinCostos, proveedores: [] } })).status === 403);
+    const editadoJ = await pedir(JR.frasco, `/api/productos/${unProd.id}`, { method: 'PUT', body: sinCostos });
+    const despuesP = (await pedir(A.frasco, '/api/productos')).json.find(x => x.id === unProd.id);
+    afirmar('6A.3: ...pero edita lo demás (200) y los costos, el precio y los proveedores quedan como estaban',
+      editadoJ.status === 200 && !('precio_base' in editadoJ.json) && despuesP.stock_minimo === antesP.stock_minimo + 1
+      && ['precio_base', 'costo_transporte', 'pct_ganancia', 'pct_iva', 'precio_venta'].every(k => String(despuesP[k]) === String(antesP[k]))
+      && JSON.stringify(despuesP.proveedores) === JSON.stringify(antesP.proveedores), JSON.stringify(editadoJ.json));
+    await pedir(A.frasco, `/api/productos/${unProd.id}`, { method: 'PUT', body: { ...sinCostos, stock_minimo: antesP.stock_minimo } });
+    afirmar('6A.3: crear un producto pide también ver costos (403 con inventario.crear solo)', await (async () => {
+      await PERM({ rol: 'jefe_de_bodega', otorgar: ['inventario.crear'] });
+      const st = (await pedir((await entrar(emailJefe)).frasco, '/api/productos', { method: 'POST', body: { nombre: 'X' } })).status;
+      await PERM({ rol: 'jefe_de_bodega', quitar: ['inventario.crear'] });
+      return st === 403;
+    })());
+    afirmar('6A.3: escribir a los proveedores es aparte: sin proveedores.contactar no usa las plantillas ni registra envíos ni anota contactos (403)',
+      (await pedir(JR.frasco, '/api/plantillas')).status === 403 && (await pedir(JR.frasco, '/api/plantillas/envio', { method: 'POST', body: {} })).status === 403);
+    afirmar('6A.3: la migración dio proveedores.contactar a quien veía proveedores, y los costos solo por el control total', (await permisosDe(G2.frasco)).includes('inventario.costos') && (await permisosDe(G2.frasco)).includes('proveedores.contactar')
+      && !(await permisosDe(JR.frasco)).includes('inventario.costos'));
+    // Categorías: editar sin desactivar. | EN: Categories: edit without deactivate.
+    await PERM({ rol: 'jefe_de_bodega', otorgar: ['categorias.ver', 'categorias.editar'], quitar: ['roles.ver', 'roles.editar'] });
+    const JC = await entrar(emailJefe);
+    const unaCat = (await pedir(A.frasco, '/api/categorias')).json[0];
+    afirmar('6A.3: con categorias.editar edita una categoría pero no la desactiva ni crea otras (403)',
+      (await pedir(JC.frasco, `/api/categorias/${unaCat.id}`, { method: 'PUT', body: { descripcion: unaCat.descripcion ?? '' } })).status === 200
+      && (await pedir(JC.frasco, `/api/categorias/${unaCat.id}`, { method: 'PUT', body: { activo: false } })).status === 403
+      && (await pedir(JC.frasco, '/api/categorias', { method: 'POST', body: { nombre: 'Intrusa' } })).status === 403);
+    await PERM({ rol: 'jefe_de_bodega', quitar: ['categorias.ver', 'categorias.editar'] });
+    await PERM({ rol: 'jefe_de_bodega', otorgar: ['inventario.editar'], quitar: ['proveedores.ver'] });
     afirmar('6A.1: el rol Externo solo agrupa: no se asigna a una cuenta (400)', (await pedir(A.frasco, '/api/admin/usuarios', { method: 'POST', body: { email: `test-ext-${sufijo}@vivero.test`, rol: 'externo', nombre: 'A', apellidos: 'B' } })).status === 400);
     afirmar('6A.1: renombrar un rol -> 200; el identificador no cambia', (await RL('PATCH', '/jefe_de_bodega', { etiqueta: 'Jefe de Almacén' })).json?.nombre === 'jefe_de_bodega');
     afirmar('6A.1: ...y la sesión muestra el nombre nuevo', (await pedir((await entrar(emailJefe)).frasco, '/api/me')).json?.rolNombre === 'Jefe de Almacén');
@@ -301,6 +412,7 @@ async function comoApp(c, db, sql) {
       && !(await comoApp(cfg.identidad, cfg.identidad.database, `DELETE FROM "RolPermiso" WHERE "RolPrmRolNom" = 'jefe_de_bodega'`)).ok
       && !(await comoApp(cfg.identidad, cfg.identidad.database, `UPDATE "Permiso" SET "PrmAlc" = 'ambos'`)).ok
       && !(await comoApp(cfg.identidad, cfg.identidad.database, `UPDATE "Rol" SET "RolNom" = 'otro' WHERE "RolNom" = 'auxiliar_de_bodega'`)).ok);
+    await RL('PATCH', '/contador', { activo: false }); await RL('PATCH', '/subgerente', { activo: false });
     await pedir(A.frasco, `/api/admin/usuarios/${cuentaJefe.json.id}`, { method: 'PATCH', body: { activo: false } });
     const unaCatP = (await pedir(A.frasco, '/api/categorias')).json[0].id;
     const unPrvP = (await pedir(A.frasco, '/api/proveedores')).json[0].id;
@@ -310,7 +422,7 @@ async function comoApp(c, db, sql) {
     const miCat = await pedir(P3.frasco, '/api/mi-proveedor', { method: 'PUT', body: { categorias: [unaCatP] } });
     afirmar('5B.11: ...y desde «Mi empresa» tampoco cambia sus categorías (400)', miCat.status === 400 && /categorias/.test(miCat.json?.error), miCat.json?.error);
     // Limpieza de la prueba. | EN: Test cleanup.
-    await idDb.query(`DELETE FROM "RolPermiso" WHERE "RolPrmRolNom" = 'proveedor' AND "RolPrmPrmCod" IN ('inventario.ver', 'inventario.editar', 'categorias.admin', 'proveedores.editar')`);
+    await idDb.query(`DELETE FROM "RolPermiso" WHERE "RolPrmRolNom" = 'proveedor' AND "RolPrmPrmCod" IN ('inventario.ver', 'inventario.editar', 'categorias.total', 'proveedores.editar')`);
 
     console.log('\n── Gestión de productos ──');
     const P_ = (frasco, metodo, ruta, body) => pedir(frasco, `/api/productos${ruta}`, { method: metodo, body });
@@ -1589,8 +1701,8 @@ async function comoApp(c, db, sql) {
         && inicial.variables.find(v => v.clave === 'producto')?.producto === true);
       afirmar('5C: el empleado las ve (las usa) pero el proveedor no (403)', (await PL(E.frasco)).status === 200 && (await PL(PC.frasco)).status === 403);
       const permisos = async frasco => (await pedir(frasco, '/api/me')).json.permisos;
-      afirmar('5C: el permiso plantillas.admin lo tienen el gerente y el administrador; el empleado no', (await permisos(G2.frasco)).includes('plantillas.admin')
-        && (await permisos(A.frasco)).includes('plantillas.admin') && !(await permisos(E.frasco)).includes('plantillas.admin'));
+      afirmar('5C: crear plantillas lo pueden el gerente y el administrador; el empleado no', (await permisos(G2.frasco)).includes('plantillas.crear')
+        && (await permisos(A.frasco)).includes('plantillas.crear') && !(await permisos(E.frasco)).includes('plantillas.crear'));
       const nueva = { nombre: 'Prueba Recordatorio', uso: 'otro', texto: 'Hola {contacto}, te recordamos de *{empresa}*\r\nque hoy es {fecha}.' };
       afirmar('5C: el empleado no crea plantillas (403)', (await PL(E.frasco, 'POST', '', nueva)).status === 403);
       const mal = async b => (await PL(G2.frasco, 'POST', '', { ...nueva, ...b })).status;

@@ -18,10 +18,10 @@ module.exports = ({ negocio }) => {
     const p = req.usuario.permisos;
     // Logo de proveedor: quien consulta proveedores o maneja usuarios, y la empresa; el de la empresa, todos.
     // EN: Supplier logo: supplier viewers, user admins and the company itself; the company logo, anyone logged in.
-    const permitido = (['perfil', 'usuario_doc'].includes(a.entidad) && (a.entidad_id === req.usuario.id || p.includes('usuarios.admin')))
+    const permitido = (['perfil', 'usuario_doc'].includes(a.entidad) && (a.entidad_id === req.usuario.id || p.includes('usuarios.ver')))
       || (a.entidad === 'producto' && p.includes('inventario.ver'))
       || a.entidad === 'empresa'
-      || (a.entidad === 'proveedor' && (p.includes('proveedores.ver') || p.includes('usuarios.admin')
+      || (a.entidad === 'proveedor' && (p.includes('proveedores.ver') || p.includes('usuarios.ver')
         || !!(await negocio.get('SELECT 1 FROM "Proveedor" WHERE "PrvId"::text = $1 AND $2 IN ("PrvCueId", "PrvTitCueId")', [a.entidad_id, req.usuario.id]))));
     if (!permitido) return res.status(403).json({ error: 'No tienes permiso para ver este archivo' });
     const etag = `"${a.sha256}"`;

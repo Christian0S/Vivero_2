@@ -40,7 +40,8 @@ export async function prepararFoto(archivo) {
 // «Guardar galería».
 //   onVista(lista)  -> cómo quedaría la galería (para pintarla arriba mientras hay cambios pendientes)
 //   onCambio(fotos) -> después de guardar, con las fotos ya guardadas
-export function seccionFotos(cont, productoId, { onCambio, onVista, inicial } = {}) {
+// quitar: false oculta «Quitar» (sin el permiso inventario.eliminar). | EN: quitar: false hides «Quitar».
+export function seccionFotos(cont, productoId, { onCambio, onVista, inicial, quitar: puedeQuitar = true } = {}) {
   const url = `/productos/${productoId}/fotos`;
   let fotos = [], ocupado = false, sec = 0;
   const pend = { nuevas: [], quitar: new Set(), principal: null };
@@ -66,7 +67,7 @@ export function seccionFotos(cont, productoId, { onCambio, onVista, inicial } = 
       const etiqueta = nueva ? '<span class="badge info">Nueva</span>' : quitada ? '<span class="badge danger">Se quitará</span>' : '';
       const acts = nueva ? botonIcono('trash', 'Descartar', `data-f="descartar" data-id="${f.id}"`, 'Descartar esta foto nueva')
         : quitada ? botonIcono('eye', 'Conservar', `data-f="conservar" data-id="${f.id}"`, 'Conservar esta foto')
-        : `${botonIcono('star', 'Hacer principal', `data-f="principal" data-id="${f.id}"`, 'Hacer principal esta foto')}${botonIcono('trash', 'Quitar', `data-f="quitar" data-id="${f.id}"`, 'Quitar esta foto de la galería')}`;
+        : `${botonIcono('star', 'Hacer principal', `data-f="principal" data-id="${f.id}"`, 'Hacer principal esta foto')}${puedeQuitar ? botonIcono('trash', 'Quitar', `data-f="quitar" data-id="${f.id}"`, 'Quitar esta foto de la galería') : ''}`;
       return `<li class="${quitada ? 'quitada' : ''}"><img src="${esc(f.miniUrl)}" alt="" loading="lazy">${etiqueta}<div class="fotos-acts">${acts}</div></li>`;
     };
     const cuadros = [...extras.map(f => cuadro(f, false)), ...pend.nuevas.map(n => cuadro(n, true))];

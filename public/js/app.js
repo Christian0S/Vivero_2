@@ -12,12 +12,14 @@ const NAV = [
   { g: 'op', r: 'proveedores', t: 'Proveedores', i: 'truck', perm: 'proveedores.ver' },
   { g: 'op', r: 'ordenes', t: 'Órdenes de compra', i: 'cart', soon: 1, perm: 'ordenes.ver' },
   { g: 'op', r: 'recepcion', t: 'Recepción de pedidos', i: 'cart', soon: 1, perm: 'recepcion.ver' },
-  { g: 'personal', r: 'usuarios', t: 'Usuarios', i: 'users', perm: 'usuarios.admin' },
-  { g: 'config', r: 'categorias', t: 'Categorías', i: 'tag', perm: 'categorias.admin' },
-  { g: 'config', r: 'plantillas', t: 'Mensajes de WhatsApp', i: 'chat', perm: 'plantillas.admin' },
+  { g: 'personal', r: 'usuarios', t: 'Usuarios', i: 'users', perm: 'usuarios.ver' },
+  { g: 'config', r: 'categorias', t: 'Categorías', i: 'tag', perm: 'categorias.ver' },
+  { g: 'config', r: 'plantillas', t: 'Mensajes de WhatsApp', i: 'chat', perm: 'plantillas.ver' },
   { g: 'config', r: 'parametros', t: 'Parámetros', i: 'settings', perm: 'parametros.admin' },
-  { g: 'config', r: 'permisos', t: 'Permisos', i: 'shield', perm: 'permisos.admin' },
-  { g: 'config', r: 'repositorios', t: 'Repositorios', i: 'folder', perm: 'repositorios.admin' },
+  // Roles y permisos: cada botón se muestra según su permiso (crear, editar, desactivar, asignar permisos).
+  // EN: Roles and permissions: each button shows by its permission.
+  { g: 'config', r: 'roles', t: 'Roles y permisos', i: 'shield', perm: 'roles.ver' },
+  { g: 'config', r: 'repositorios', t: 'Repositorios', i: 'folder', perm: 'repositorios.ver' },
   { g: 'control', r: 'auditoria', t: 'Auditoría', i: 'clipboard', soon: 1, perm: 'auditoria.ver' },
   { g: 'empresa', r: 'mi-empresa', t: 'Mi empresa', i: 'truck', perm: 'proveedor.editar_propio', externo: true },
   // Catálogo de la empresa. | EN: The company's catalog.
@@ -33,7 +35,7 @@ const NAV = [
   proveedores: () => import('./pages/suppliers.js'),
   categorias: () => import('./pages/categories.js'),
   usuarios: () => import('./pages/users.js'),
-  permisos: () => import('./pages/permissions.js'),
+  roles: () => import('./pages/roles.js'),
   parametros: () => import('./pages/settings.js'),
   repositorios: () => import('./pages/repositories.js'),
   plantillas: () => import('./pages/templates.js'),
@@ -56,7 +58,8 @@ let token = 0, usuario, visibles = [];
 
 // Una entrada se muestra si cumple su permiso y, si lo declara, el tipo de rol (externo o interno).
 // EN: An entry shows if it meets its permission and, when declared, the role type (external or internal).
-const calcularVisibles = () => NAV.filter(n => (!n.perm || usuario.permisos.includes(n.perm)) && (n.externo === undefined || n.externo === !!usuario.externo));
+const tienePerm = p => !p || [].concat(p).some(x => usuario.permisos.includes(x));
+const calcularVisibles = () => NAV.filter(n => tienePerm(n.perm) && (n.externo === undefined || n.externo === !!usuario.externo));
 
 async function salir() { try { await api('/auth/logout', { method: 'POST' }); } finally { location.replace('/login.html'); } }
 
@@ -194,7 +197,8 @@ function exigirCambioDeClave() {
 async function navegar() {
   const turno = ++token;
   document.body.classList.remove('nav-open');
-  const [raw, qs] = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('?');
+  let [raw, qs] = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('?');
+  if (raw === 'permisos') raw = 'roles';   // Dirección anterior. | EN: Old address.
   const permitidas = [...visibles.map(n => n.r), 'perfil'];
   const pantalla = permitidas.includes(raw) ? raw : (permitidas.includes('dashboard') ? 'dashboard' : permitidas[0]);
   document.querySelectorAll('.nav a').forEach(a => (a.dataset.r === pantalla ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));

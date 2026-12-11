@@ -1,4 +1,4 @@
-// Categorías y sus características. Gerente y administrador (permiso categorias.admin).
+// Categorías y sus características. Un permiso por acción: categorias.ver, .crear, .editar y .desactivar.
 // Nada se borra: categorías y características se desactivan.
 import { api } from '../api.js';
 import { filtroEstado } from '../filters.js';
@@ -8,11 +8,14 @@ export const titulo = 'Categorías';
 
 const TIPOS = { texto: 'Texto libre', numero: 'Número', opciones: 'Lista de opciones', si_no: 'Sí / No' };
 
-export async function mostrar(root, { vivo }) {
+export async function mostrar(root, { usuario, vivo }) {
+  // Cada botón según su permiso. | EN: Each button by its permission.
+  const puede = p => usuario.permisos.includes(p);
+  const crear = puede('categorias.crear'), editar = puede('categorias.editar'), desactivar = puede('categorias.desactivar');
   let cats = await api('/categorias?todas=1');
   if (!vivo()) return;
   root.innerHTML = `<div class="page-head"><div><h1>Categorías</h1><p>Organiza el inventario y define qué datos lleva cada tipo de producto (altura, luz, material…).</p></div>
-      <button class="btn primary" id="nueva" type="button">Nueva categoría</button></div>
+      ${crear ? '<button class="btn primary" id="nueva" type="button">Nueva categoría</button>' : ''}</div>
     <div class="toolbar"><div id="estados"></div></div>
     <div class="cat-lista" id="lista"></div>`;
   const lista = root.querySelector('#lista');
@@ -21,16 +24,16 @@ export async function mostrar(root, { vivo }) {
 
   const chipCar = (k) => `<li class="${k.activo ? '' : 'off'}"><div><strong>${esc(k.nombre)}</strong>${k.unidad ? ` <span class="muted">(${esc(k.unidad)})</span>` : ''}
       <small>${TIPOS[k.tipo]}${k.tipo === 'opciones' ? `: ${esc(k.opciones.join(', '))}` : ''}${k.publico ? '' : ' · interna'}${k.activo ? '' : ' · inactiva'}${k.usos ? ` · en ${k.usos} producto(s)` : ''}</small></div>
-      ${botonIcono('edit', 'Editar característica', `data-car="${k.id}"`, `Editar la característica ${k.nombre}`)}</li>`;
+      ${editar ? botonIcono('edit', 'Editar característica', `data-car="${k.id}"`, `Editar la característica ${k.nombre}`) : ''}</li>`;
   function repintar() {
     fEstado.contar(cats.filter(c => !c.activo).length);
     lista.innerHTML = cats.filter(c => fEstado.coincide(c.activo)).map(c => `<article class="card cat-card ${c.activo ? '' : 'row-off'}" data-id="${c.id}">
         <header>${img(c.imagen_url || '', '')}<div><h2>${esc(c.nombre)} ${c.activo ? '' : '<span class="badge">Inactiva</span>'}</h2>
           <p class="muted">${esc(c.descripcion || 'Sin descripción')}</p>
           <p class="cat-cuentas">${c.productos} producto(s) activos · ${c.proveedores} proveedor(es) activos</p></div>
-          <div class="acts">${botonIcono('edit', 'Editar categoría', 'data-acc="editar"', `Editar la categoría ${c.nombre}`)}${
-            botonIcono(c.activo ? 'eyeOff' : 'eye', c.activo ? 'Desactivar' : 'Activar', 'data-acc="activo"', `${c.activo ? 'Desactivar' : 'Activar'} ${c.nombre}`)}</div></header>
-        <div class="cat-cars"><div class="cat-cars-head"><strong>Características</strong><button class="btn sm" type="button" data-acc="car">Agregar característica</button></div>
+          <div class="acts">${editar ? botonIcono('edit', 'Editar categoría', 'data-acc="editar"', `Editar la categoría ${c.nombre}`) : ''}${
+            desactivar ? botonIcono(c.activo ? 'eyeOff' : 'eye', c.activo ? 'Desactivar' : 'Activar', 'data-acc="activo"', `${c.activo ? 'Desactivar' : 'Activar'} ${c.nombre}`) : ''}</div></header>
+        <div class="cat-cars"><div class="cat-cars-head"><strong>Características</strong>${editar ? '<button class="btn sm" type="button" data-acc="car">Agregar característica</button>' : ''}</div>
           ${c.caracteristicas.length ? `<ul>${c.caracteristicas.map(chipCar).join('')}</ul>` : '<p class="muted">Aún no tiene características.</p>'}</div>
       </article>`).join('') || `<div class="card empty"><h2>${fEstado.valor() === 'inactivos' ? 'No hay categorías inactivas' : 'No hay categorías'}</h2></div>`;
     marcarImagenesCargadas(lista);
@@ -130,6 +133,6 @@ export async function mostrar(root, { vivo }) {
       catch (ex) { mostrarAviso(ex.message, 'error'); }
     }
   });
-  root.querySelector('#nueva').onclick = () => formCategoria();
+  if (crear) root.querySelector('#nueva').onclick = () => formCategoria();
   repintar();
 }

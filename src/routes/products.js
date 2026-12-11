@@ -1,4 +1,7 @@
-// Inventario. Ver: permiso inventario.ver. Crear, editar y activar/desactivar: inventario.editar. Los proveedores del
+// Inventario. Un permiso por acción: inventario.ver, .crear, .editar (datos, stock y fotos), .desactivar (y activar),
+// .eliminar (fotos) y .costos (costo, ganancia, IVA, precio de venta y proveedores con su precio); inventario.total los da
+// todos. Sin .costos, editar conserva esos valores y no los recibe; crear un producto pide .costos (se llenan al crearlo).
+// Las fotos de un producto nuevo las sube quien lo crea. Los proveedores del
 // producto (uno o varios) están en Abastecimiento; el stock es uno solo. Precio de venta: si no se envía, el servidor
 // pone el SUGERIDO (cálculo exacto redondeado para dar cambio fácil). Si se envía (precio elegido a mano), la ganancia
 // la recalcula el servidor a partir de ese precio: nunca quedan incoherentes.
@@ -126,8 +129,16 @@ async function validarProveedores(negocio, lista, actual) {
 module.exports = ({ negocio }) => {
   const r = express.Router();
   r.use(exigirSesion(), exigirPermiso('inventario.ver'));
-  const editar = exigirPermiso('inventario.editar');
-  const soloEditor = req => tiene(req.usuario, 'inventario.editar');
+  const crear = exigirPermiso('inventario.crear'), editar = exigirPermiso('inventario.editar');
+  const desactivar = exigirPermiso('inventario.desactivar'), eliminar = exigirPermiso('inventario.eliminar');
+  const fotos = exigirPermiso('inventario.crear', 'inventario.editar');
+  const verCostos = req => tiene(req.usuario, 'inventario.costos');
+  // Lo que solo se ve y se cambia con inventario.costos. | EN: Only seen and changed with inventario.costos.
+  const COSTOS = ['precio_base', 'costo_transporte', 'pct_ganancia', 'pct_iva', 'precio_venta', 'proveedores'];
+  const SIN_COSTOS = 'No tienes permiso para ver ni cambiar costos, precios ni proveedores del producto';
+  // Quien maneja productos (cualquier acción además de ver) ve costos y los desactivados.
+  // EN: Whoever manages products (any action besides viewing) sees costs and inactive ones.
+  const soloEditor = req => ['inventario.crear', 'inventario.editar', 'inventario.desactivar', 'inventario.eliminar'].some(p => tiene(req.usuario, p));
 
   // Quien edita ve además costos, márgenes y productos inactivos; quien solo consulta, no.
   // EN: Editors also see costs, margins and inactive products; viewers do not.
@@ -142,7 +153,11 @@ module.exports = ({ negocio }) => {
       FROM "Abastecimiento" a JOIN "Proveedor" v ON v."PrvId" = a."AbaPrvId" LEFT JOIN "ProveedorArticulo" x ON x."PrvArtId" = a."AbaPrvArtId"
       WHERE a."AbaProId" = p."ProId" AND a."AbaAct") AS proveedores`;
   const FROM = `FROM "Producto" p LEFT JOIN "Categoria" c ON c."CatId" = p."ProCatId"`;
-  const fila = id => negocio.get(`SELECT ${SELECT_EDITOR} ${FROM} WHERE p."ProId" = $1`, [id]);
+  // Quien maneja productos sin ver costos: lo mismo que quien consulta, más su categoría y estado.
+  // EN: Product managers without cost access: same as viewers, plus category and status.
+  const SELECT_GESTOR = `${SELECT_BASE}, p."ProCatId", p."ProAct"`;
+  const columnas = req => (verCostos(req) ? SELECT_EDITOR : SELECT_GESTOR);
+  const fila = (id, req) => negocio.get(`SELECT ${columnas(req)} ${FROM} WHERE p."ProId" = $1`, [id]);
   const idValido = s => (/^[1-9][0-9]{0,9}$/.test(s) && Number(s) <= 2147483647 ? Number(s) : null);
   // Guarda los valores de características dentro de la transacción. Quita los que no son de la categoría actual.
   // Devuelve los cambios como { nombre: [antes, después] } para la auditoría.
@@ -200,12 +215,12 @@ module.exports = ({ negocio }) => {
   r.get('/', async (req, res) => {
     if (!soloEditor(req)) return res.json(await negocio.all(`SELECT ${SELECT_BASE} ${FROM} WHERE p."ProAct" ORDER BY p."ProNom"`));
     const inactivos = req.query.inactivos === '1';
-    res.json(await negocio.all(`SELECT ${SELECT_EDITOR} ${FROM} ${inactivos ? '' : 'WHERE p."ProAct"'} ORDER BY p."ProNom"`));
+    res.json(await negocio.all(`SELECT ${columnas(req)} ${FROM} ${inactivos ? '' : 'WHERE p."ProAct"'} ORDER BY p."ProNom"`));
   });
 
   // Lo que necesita el formulario: categorías, proveedores activos y valores por defecto de Parámetros.
   // EN: What the form needs: categories, active suppliers and default values from Settings.
-  r.get('/opciones', editar, async (req, res) => {
+  r.get('/opciones', fotos, async (req, res) => {
     const [categorias, proveedores, articulos, params] = await Promise.all([
       negocio.all('SELECT "CatId", "CatNom", "CatAct" FROM "Categoria" ORDER BY "CatNom"'),
       // Proveedores: los inactivos también se eligen. | EN: Suppliers: inactive ones can be chosen too.
@@ -218,10 +233,13 @@ module.exports = ({ negocio }) => {
       negocio.all(`SELECT "ParCla", "ParVal" FROM "Parametro" WHERE "ParCla" IN ('inventario.iva_por_defecto', 'inventario.stock_minimo_por_defecto')`),
     ]);
     const v = Object.fromEntries(params.map(p => [p.clave, Number(p.valor)]));
-    res.json({ categorias, proveedores, articulos: articulos.map(a => ({ ...a, precio: Number(a.precio) })), defaults: { iva: v['inventario.iva_por_defecto'] ?? 19, stock_minimo: v['inventario.stock_minimo_por_defecto'] ?? 0 } });
+    // Proveedores y precios de su catálogo, solo con inventario.costos. | EN: Suppliers and catalog prices only with costs.
+    const costos = verCostos(req);
+    res.json({ categorias, proveedores: costos ? proveedores : [], articulos: costos ? articulos.map(a => ({ ...a, precio: Number(a.precio) })) : [], defaults: { iva: v['inventario.iva_por_defecto'] ?? 19, stock_minimo: v['inventario.stock_minimo_por_defecto'] ?? 0 } });
   });
 
-  r.post('/', editar, async (req, res) => {
+  r.post('/', crear, async (req, res) => {
+    if (!verCostos(req)) return res.status(403).json({ error: 'Crear un producto pide también ver costos: el costo y la ganancia se llenan al crearlo' });
     const { error, datos, imagen, valores, proveedores } = await validar(negocio, req.body || {}, null);
     if (error) return res.status(400).json({ error });
     let categorias = [];
@@ -236,15 +254,24 @@ module.exports = ({ negocio }) => {
         ...(Object.keys(car).length ? { caracteristicas: car } : {}) }));
       return n.id;
     });
-    res.status(201).json({ ...(await fila(id)), categoria_agregada_a: categorias });
+    res.status(201).json({ ...(await fila(id, req)), categoria_agregada_a: categorias });
   });
 
   r.put('/:id', editar, async (req, res) => {
     const id = idValido(req.params.id);
     const antes = id && await negocio.get('SELECT * FROM "Producto" WHERE "ProId" = $1', [id]);
     if (!antes) return res.status(404).json({ error: 'El producto no existe' });
-    const { error, datos, imagen, valores, proveedores } = await validar(negocio, req.body || {}, antes);
+    let cuerpo = req.body || {};
+    // Sin inventario.costos: no los recibe y conserva los guardados (los proveedores sin enviar se conservan).
+    // EN: Without inventario.costos: not accepted; stored values are kept (unsent suppliers are kept).
+    if (!verCostos(req)) {
+      if (COSTOS.some(k => k in cuerpo)) return res.status(403).json({ error: SIN_COSTOS });
+      cuerpo = { ...cuerpo, precio_base: Number(antes.precio_base), costo_transporte: Number(antes.costo_transporte), pct_iva: Number(antes.pct_iva), precio_venta: Number(antes.precio_venta) };
+    }
+    const { error, datos, imagen, valores, proveedores } = await validar(negocio, cuerpo, antes);
     if (error) return res.status(400).json({ error });
+    // La ganancia guardada no se recalcula si no se tocaron los costos. | EN: Stored margin is kept when costs are untouched.
+    if (!verCostos(req)) datos.pct_ganancia = Number(antes.pct_ganancia);
     const cambios = {};
     for (const k of CAMPOS) if (String(antes[k] ?? null) !== String(datos[k] ?? null)) cambios[k] = [antes[k], datos[k]];
     let categorias = [];
@@ -266,7 +293,7 @@ module.exports = ({ negocio }) => {
       // Cada campo: [antes, después]. | EN: Each field: [before, after].
       await auditar(t, req, 'producto_modificado', id, JSON.stringify(cambios));
     });
-    res.json({ ...(await fila(id)), categoria_agregada_a: categorias });
+    res.json({ ...(await fila(id, req)), categoria_agregada_a: categorias });
   });
 
   // Características del producto con su valor (para el detalle y el formulario).
@@ -279,7 +306,7 @@ module.exports = ({ negocio }) => {
 
   // No se borran productos (las órdenes los referencian): se desactivan y salen del catálogo.
   // EN: Products are never deleted (orders reference them): they are deactivated and leave the catalog.
-  r.patch('/:id/activo', editar, async (req, res) => {
+  r.patch('/:id/activo', desactivar, async (req, res) => {
     const id = idValido(req.params.id);
     if (typeof req.body?.activo !== 'boolean') return res.status(400).json({ error: 'Indica si el producto queda activo o inactivo' });
     if (!id || !(await negocio.get('SELECT 1 FROM "Producto" WHERE "ProId" = $1', [id]))) return res.status(404).json({ error: 'El producto no existe' });
@@ -287,7 +314,7 @@ module.exports = ({ negocio }) => {
       await t.run('UPDATE "Producto" SET "ProAct" = $1, "ProActEn" = now(), "ProActPor" = $2 WHERE "ProId" = $3', [req.body.activo, req.usuario.id, id]);
       await auditar(t, req, req.body.activo ? 'producto_activado' : 'producto_desactivado', id, '');
     });
-    res.json(await fila(id));
+    res.json(await fila(id, req));
   });
 
   // ── Fotos del producto ──
@@ -306,7 +333,7 @@ module.exports = ({ negocio }) => {
     res.json(await listarFotos(id));
   });
 
-  r.post('/:id/fotos', editar, express.raw({ type: 'image/webp', limit: repos.TECHO }), async (req, res) => {
+  r.post('/:id/fotos', fotos, express.raw({ type: 'image/webp', limit: repos.TECHO }), async (req, res) => {
     const id = idValido(req.params.id);
     const prod = id && await negocio.get('SELECT p."ProId", c."CatNom" AS categoria FROM "Producto" p LEFT JOIN "Categoria" c ON c."CatId" = p."ProCatId" WHERE p."ProId" = $1', [id]);
     if (!prod) return res.status(404).json({ error: 'El producto no existe' });
@@ -363,7 +390,7 @@ module.exports = ({ negocio }) => {
     res.status(201).json(await listarFotos(id));
   });
 
-  r.patch('/:id/fotos/:fid/principal', editar, async (req, res) => {
+  r.patch('/:id/fotos/:fid/principal', fotos, async (req, res) => {
     const id = idValido(req.params.id);
     if (!id) return res.status(404).json({ error: 'La foto no existe' });
     await negocio.tx(async t => {
@@ -380,7 +407,7 @@ module.exports = ({ negocio }) => {
 
   // Quitar una foto: deja de verse y sus archivos se BORRAN del disco; el registro queda como historial.
   // EN: Remove a photo: hidden and its files DELETED from disk; the record stays as history.
-  r.delete('/:id/fotos/:fid', editar, async (req, res) => {
+  r.delete('/:id/fotos/:fid', eliminar, async (req, res) => {
     const id = idValido(req.params.id);
     if (!id) return res.status(404).json({ error: 'La foto no existe' });
     const f = await negocio.tx(async t => {

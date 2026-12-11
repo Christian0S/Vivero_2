@@ -17,17 +17,28 @@ function ponerCookies(res, access, refresh) {
 }
 function quitarCookies(res) { res.clearCookie('access', { path: '/' }); res.clearCookie('refresh', { path: '/api/auth' }); }
 
-// El administrador siempre tiene TODOS los permisos (también los que se creen después). Regla fija: un rol externo solo
-// recibe permisos del portal y uno interno solo del apartado principal, aunque la base dijera otra cosa. Un rol
-// desactivado no da permisos.
-// EN: The administrator always has ALL permissions (including future ones). Fixed rule: external roles only get portal
-// permissions and internal ones only main-app ones, whatever the DB says. A deactivated role grants nothing.
+// El administrador siempre tiene TODOS los permisos vigentes (también los que se creen después). Un permiso general
+// («control total» de una pantalla) da todas las acciones vigentes de su grupo. Regla fija: un rol externo solo recibe
+// permisos del portal y uno interno solo del apartado principal, aunque la base dijera otra cosa. Un rol desactivado
+// no da permisos y un permiso retirado no se da a nadie.
+// EN: The administrator always has ALL current permissions (including future ones). A general permission («full
+// control» of a screen) grants every current action of its group. Fixed rule: external roles only get portal
+// permissions and internal ones only main-app ones. A deactivated role grants nothing; retired permissions go to nobody.
 async function permisosDe(db, rol) {
   const filas = await db.all(`SELECT p."PrmCod" AS permiso FROM "Permiso" p JOIN "Rol" r ON r."RolNom" = $1 AND r."RolAct"
-    WHERE r."RolNom" = $2 OR (EXISTS (SELECT 1 FROM "RolPermiso" rp WHERE rp."RolPrmRolNom" = r."RolNom" AND rp."RolPrmPrmCod" = p."PrmCod" AND rp."RolPrmAct")
-      AND p."PrmAlc" IN ('ambos', CASE WHEN r."RolExt" THEN 'portal' ELSE 'interno' END))
+    WHERE p."PrmAct" AND (r."RolNom" = $2 OR (EXISTS (SELECT 1 FROM "RolPermiso" rp JOIN "Permiso" q ON q."PrmCod" = rp."RolPrmPrmCod" AND q."PrmAct"
+        WHERE rp."RolPrmRolNom" = r."RolNom" AND rp."RolPrmAct" AND (q."PrmCod" = p."PrmCod" OR (q."PrmTot" AND q."PrmGrp" = p."PrmGrp")))
+      AND p."PrmAlc" IN ('ambos', CASE WHEN r."RolExt" THEN 'portal' ELSE 'interno' END)))
     ORDER BY 1`, [rol, ROL_BASE.ADMIN]);
   return filas.map(f => f.permiso);
+}
+// Roles activos que tienen un permiso (directo o por el general de su pantalla); el Administrador siempre.
+// EN: Active roles holding a permission (directly or through their screen's general one); Administrador always.
+async function rolesConPermiso(db, permiso) {
+  const roles = await db.all('SELECT "RolNom" FROM "Rol" WHERE "RolAct"');
+  const con = [];
+  for (const r of roles) if ((await permisosDe(db, r.nombre)).includes(permiso)) con.push(r.nombre);
+  return con;
 }
 // El token lleva el nombre visible del rol y si es externo.
 // EN: The token carries the role's visible name and whether it is external.
@@ -45,4 +56,4 @@ async function iniciarFamilia(db, cuentaId, req) {
 }
 const revocarCuenta = (db, cuentaId) => db.run('UPDATE "Sesion" SET "SesRev" = true WHERE "SesCueId" = $1 AND NOT "SesRev"', [cuentaId]);
 
-module.exports = { huella, nuevoToken, ponerCookies, quitarCookies, permisosDe, emitirAcceso, iniciarFamilia, revocarCuenta, RENOVACION_DIAS, FAMILIA_MAX_DIAS, GRACIA_SEG };
+module.exports = { huella, nuevoToken, ponerCookies, quitarCookies, permisosDe, rolesConPermiso, emitirAcceso, iniciarFamilia, revocarCuenta, RENOVACION_DIAS, FAMILIA_MAX_DIAS, GRACIA_SEG };
