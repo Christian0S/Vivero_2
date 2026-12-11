@@ -194,12 +194,33 @@ module.exports = ({ negocio }) => {
     // El envío puede tardar hasta 15 s. | EN: Sending may take up to 15 s.
     res.json(await identidad(req, 'POST', '/correo/prueba', { para: req.body?.para }, 40000)));
 
-  r.get('/permisos', exigirPermiso('roles.ver', 'usuarios.ver'), async (req, res) => res.json(await identidad(req, 'GET', '/permisos')));
+  // Nombre de cada cuenta (del perfil) o, si no tiene, su correo. | EN: Each account's name (profile) or its email.
+  const nombres = async ids => {
+    const filas = ids.length ? await negocio.all('SELECT "PerCueId", "PerNom", "PerApe" FROM "Perfil" WHERE "PerCueId" = ANY($1)', [[...new Set(ids)]]) : [];
+    return new Map(filas.map(p => [p.cuenta_id, `${p.nombre || ''} ${p.apellidos || ''}`.trim()]));
+  };
+  r.get('/permisos', exigirPermiso('roles.ver', 'usuarios.ver', 'permisos.aprobar'), async (req, res) => {
+    const datos = await identidad(req, 'GET', '/permisos');
+    const n = await nombres(datos.solicitudes.flatMap(x => [x.pedida_por, x.respondida_por].filter(Boolean)));
+    for (const x of datos.solicitudes) {
+      x.pedidaPorNombre = n.get(x.pedida_por) || x.pedidaPorEmail;
+      x.respondidaPorNombre = x.respondida_por ? n.get(x.respondida_por) || x.respondidaPorEmail : null;
+    }
+    res.json(datos);
+  });
   r.put('/permisos', exigirPermiso('roles.permisos'), async (req, res) => {
     const salida = await identidad(req, 'PUT', '/permisos', req.body);
-    await auditar(req, 'permisos_modificados', JSON.stringify(req.body));
+    await auditar(req, 'permisos_modificados', JSON.stringify(salida.solicitados?.length ? { ...req.body, solicitados: salida.solicitados } : req.body));
     res.json(salida);
   });
+  // Solicitudes de permisos (6B): identidad revisa quién puede responderlas. | EN: Permission requests (6B).
+  for (const [accion, permiso] of [['aprobar', 'permisos.aprobar'], ['rechazar', 'permisos.aprobar'], ['retirar', null]]) {
+    r.post(`/solicitudes/:id/${accion}`, permiso ? exigirPermiso(permiso) : (req, res, next) => next(), async (req, res) => {
+      const salida = await identidad(req, 'POST', `/solicitudes/${encodeURIComponent(req.params.id)}/${accion}`, req.body || {});
+      await auditar(req, `permiso_${salida.estado}`, JSON.stringify({ solicitud: salida.id, rol: salida.rol, permiso: salida.permiso, motivo: req.body?.motivo || undefined }));
+      res.json(salida);
+    });
+  }
 
   // Roles (6A): viven en identidad; aquí se reenvían y quedan en la auditoría del negocio.
   // EN: Roles (6A): they live in identity; forwarded here and logged in the business audit.

@@ -10,13 +10,15 @@ const CONTACTO_CATALOGO = Object.keys(NOMBRE_CONTACTO);
 
 // Pregunta a identidad por la seguridad de la propia cuenta (con su token); corto, no demora la campana.
 // EN: Asks identity about the user's own account security (with their token); short, so the bell is not delayed.
-const seguridad = async req => {
+const deIdentidad = async (req, ruta, ms = 2000) => {
   try {
-    const r = await fetch(`${process.env.IDENTIDAD_URL || 'http://127.0.0.1:3001'}/interno/mi-seguridad`,
-      { headers: { Authorization: `Bearer ${req.cookies.access}` }, signal: AbortSignal.timeout(2000) });
+    const r = await fetch(`${process.env.IDENTIDAD_URL || 'http://127.0.0.1:3001'}/interno/${ruta}`,
+      { headers: { Authorization: `Bearer ${req.cookies.access}` }, signal: AbortSignal.timeout(ms) });
     return r.ok ? await r.json() : null;
   } catch { return null; }
 };
+const seguridad = req => deIdentidad(req, 'mi-seguridad');
+const fechaCorta = f => new Date(f).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
 
 module.exports = ({ negocio }) => {
   const r = express.Router();
@@ -88,6 +90,26 @@ module.exports = ({ negocio }) => {
           detalle: `${desactivado ? `Motivo: ${String(d.motivo).replace(/\.$/, '')}. ` : ''}Lo hizo ${c.quien || 'otra persona'} el ${cuando}.`.replace(/\.\.$/, '.'), enlace: `#/proveedores?detalle=${c.entidad_id}`, descartable: true });
       }
     }
+    // Permisos (6B): solicitudes que puedo responder (no se quitan: salen hasta responderlas), respuestas a las mías y
+    // accesos nuevos que otros dieron a un rol (para quien aprueba permisos).
+    // EN: Permissions (6B): requests I may answer (not dismissible), answers to mine, and new access given to a role.
+    const perm = await deIdentidad(req, 'mis-avisos-permisos', 4000);
+    if (perm) {
+      const ids = [...perm.porResponder.map(x => x.pedida_por), ...perm.respondidas.map(x => x.respondida_por), ...perm.accesos.map(x => x.actorId)].filter(Boolean);
+      const perfiles = ids.length ? await negocio.all('SELECT "PerCueId", "PerNom", "PerApe" FROM "Perfil" WHERE "PerCueId" = ANY($1)', [[...new Set(ids)]]) : [];
+      const nombre = new Map(perfiles.map(p => [p.cuenta_id, `${p.nombre || ''} ${p.apellidos || ''}`.trim()]));
+      for (const x of perm.porResponder) avisos.push({ id: `solicitud_permiso:${x.id}`, tipo: 'solicitud_permiso',
+        titulo: `Solicitud de permiso para «${x.rolNombre}»`,
+        detalle: `${nombre.get(x.pedida_por) || x.pedidaPorEmail} pide: ${x.permisoNombre}. Respóndela en Roles y permisos.`, enlace: '#/roles?solicitudes=1' });
+      for (const x of perm.respondidas) avisos.push({ id: `solicitud_respondida:${x.id}`, tipo: 'solicitud_respondida', descartable: true,
+        titulo: x.estado === 'aprobada' ? 'Aprobaron tu solicitud de permiso' : 'Rechazaron tu solicitud de permiso',
+        detalle: `${x.permisoNombre} para «${x.rolNombre}». Respondió ${nombre.get(x.respondida_por) || x.respondidaPorEmail} el ${fechaCorta(x.respondida_en)}.${x.motivo ? ` Motivo: ${x.motivo.replace(/\.$/, '')}.` : ''}`.replace(/\.\.(?= |$)/g, '.'),
+        enlace: '#/roles?solicitudes=1' });
+      for (const x of perm.accesos) avisos.push({ id: `acceso_nuevo:${x.id}`, tipo: 'acceso_nuevo', descartable: true,
+        titulo: `Acceso nuevo para el rol «${x.rolNombre}»`,
+        detalle: `Los usuarios con rol ${x.rolNombre} tienen acceso nuevo a: ${x.permisos.join('; ')}. ${x.porSolicitud ? 'Lo aprobó' : 'Lo dio'} ${nombre.get(x.actorId) || 'otra persona'} el ${fechaCorta(x.fecha)}.`.replace(/\.\.$/, '.'),
+        enlace: `#/roles?rol=${encodeURIComponent(x.rol)}` });
+    }
     // Aviso de seguridad para TODOS (también proveedores): su contraseña se cambió en los últimos 7 días.
     // Lo da identidad; si no responde, la campana sigue sin este aviso. Se puede quitar (queda en la base).
     const seg = await seguridad(req);
@@ -107,7 +129,7 @@ module.exports = ({ negocio }) => {
   // EN: Dismiss a notice (only dismissible ones); repeating it is harmless.
   r.post('/quitar', exigirSesion(), async (req, res) => {
     const id = typeof req.body?.id === 'string' ? req.body.id : '';
-    if (!/^(clave_cambiada:[0-9A-Za-z:.-]{1,60}|(contacto_cambiado|catalogo|proveedor_estado):[1-9][0-9]{0,18})$/.test(id)) return res.status(400).json({ error: 'Ese aviso no se puede quitar' });
+    if (!/^(clave_cambiada:[0-9A-Za-z:.-]{1,60}|(contacto_cambiado|catalogo|proveedor_estado|solicitud_respondida|acceso_nuevo):[1-9][0-9]{0,18})$/.test(id)) return res.status(400).json({ error: 'Ese aviso no se puede quitar' });
     await negocio.run('INSERT INTO "NotificacionQuitada" ("NotQuiCueId", "NotQuiAvi") VALUES ($1, $2) ON CONFLICT DO NOTHING', [req.usuario.id, id]);
     res.json({ quitado: id });
   });

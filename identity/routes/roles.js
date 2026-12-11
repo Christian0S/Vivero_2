@@ -10,11 +10,13 @@ const db = require('../db');
 const { evento } = require('../lib/events');
 const { exigirPermiso, tiene } = require('../../shared/auth');
 const { ROL_BASE } = require('../../shared/roles');
+const A = require('../lib/approvals');
+const avisos = require('../lib/notices');
 
 const r = express.Router();
-// Ver: quien ve los roles o los usuarios (el formulario de usuarios elige el rol).
-// EN: View: role viewers or user viewers (the user form picks the role).
-const VER = exigirPermiso('roles.ver', 'usuarios.ver');
+// Ver: quien ve los roles o los usuarios (el formulario de usuarios elige el rol), y quien aprueba permisos (6B).
+// EN: View: role viewers, user viewers (the user form picks the role) and permission approvers (6B).
+const VER = exigirPermiso('roles.ver', 'usuarios.ver', A.APROBAR);
 const texto = (v, max) => String(v ?? '').trim().replace(/\s+/g, ' ').slice(0, max);
 
 // Roles con su nivel en la cadena (1 = sin padre), sus cuentas activas y sus hijos activos.
@@ -155,14 +157,18 @@ r.patch('/roles/:nombre', exigirPermiso('roles.editar', 'roles.desactivar'), asy
   res.json(await uno(actual.nombre));
 });
 
-// Roles, permisos vigentes (por pantalla, con su grupo y si es el general) y asignaciones activas con su fecha.
-// EN: Roles, current permissions (by screen, with group and whether general) and active grants with their date.
+// Roles, permisos vigentes (por pantalla, con su grupo y si es el general), asignaciones activas con su fecha y las
+// solicitudes (pendientes y respondidas en 30 días), con cuáles puede aprobar quien pregunta.
+// EN: Roles, current permissions, active grants with their date and requests (pending and answered within 30 days),
+// flagging which ones the caller may approve.
 r.get('/permisos', VER, async (req, res) => {
-  const [roles, permisos, asignados] = await Promise.all([listar(),
+  const dias = await A.diasParaAprobar(req);
+  const [roles, permisos, asignados, solicitudes] = await Promise.all([listar(),
     db.all('SELECT "PrmCod", "PrmDes", "PrmPan", "PrmCla", "PrmAlc", "PrmOrd", "PrmGrp", "PrmTot" FROM "Permiso" WHERE "PrmAct" ORDER BY "PrmOrd", "PrmCod"'),
     db.all(`SELECT rp."RolPrmRolNom", rp."RolPrmPrmCod", COALESCE(rp."RolPrmActEn", rp."RolPrmCreEn") AS desde
-      FROM "RolPermiso" rp JOIN "Permiso" p ON p."PrmCod" = rp."RolPrmPrmCod" AND p."PrmAct" WHERE rp."RolPrmAct"`)]);
-  res.json({ roles, permisos, asignados });
+      FROM "RolPermiso" rp JOIN "Permiso" p ON p."PrmCod" = rp."RolPrmPrmCod" AND p."PrmAct" WHERE rp."RolPrmAct"`),
+    A.listar(db, { dias, para: req.usuario.id })]);
+  res.json({ roles, permisos, asignados, solicitudes, diasParaAprobar: dias });
 });
 
 // Da y quita permisos a un rol, todo o nada. Dos formas:
@@ -195,9 +201,19 @@ r.put('/permisos', exigirPermiso('roles.permisos'), async (req, res) => {
   if (fuera.length) return res.status(400).json({ error: rol.externo
     ? `«${rol.etiqueta}» es un rol externo: no recibe permisos del apartado principal (darían acceso a los productos, las categorías y los datos de todos los proveedores). No se otorga: ${fuera.map(p => p.descripcion).join('; ')}`
     : `«${rol.etiqueta}» es un rol interno: los permisos del portal de proveedores no aplican. No se otorga: ${fuera.map(p => p.descripcion).join('; ')}` });
+  // Lo que necesita aprobación queda como solicitud (6B); quitar siempre rige de inmediato.
+  // EN: Grants needing approval become requests (6B); removals always apply immediately.
+  const porAprobar = otorgar.filter(p => A.necesitaAprobacion(req.usuario, rol.nombre, p));
+  const directos = otorgar.filter(p => !porAprobar.includes(p));
   const hecho = await db.tx(async t => {
-    const dados = [], quitados = [];
-    for (const p of otorgar) {
+    const dados = [], quitados = [], solicitados = [], yaPedidos = [];
+    for (const p of porAprobar) {
+      if (await t.get('SELECT 1 FROM "RolPermiso" WHERE "RolPrmRolNom" = $1 AND "RolPrmPrmCod" = $2 AND "RolPrmAct"', [rol.nombre, p])) continue;
+      const f = await t.get(`INSERT INTO "SolicitudPermiso"("SolPrmRolNom", "SolPrmPrmCod", "SolPrmCrePor") VALUES ($1,$2,$3)
+        ON CONFLICT ("SolPrmRolNom", "SolPrmPrmCod") WHERE "SolPrmEst" = 'pendiente' DO NOTHING RETURNING "SolPrmId"`, [rol.nombre, p, req.usuario.id]);
+      (f ? solicitados : yaPedidos).push(f ? { id: f.id, permiso: p } : p);
+    }
+    for (const p of directos) {
       const f = await t.run(`INSERT INTO "RolPermiso"("RolPrmRolNom", "RolPrmPrmCod", "RolPrmCrePor") VALUES ($1,$2,$3)
         ON CONFLICT ("RolPrmRolNom", "RolPrmPrmCod") DO UPDATE SET "RolPrmAct" = true, "RolPrmActEn" = now(), "RolPrmActPor" = $3 WHERE NOT "RolPermiso"."RolPrmAct"`, [rol.nombre, p, req.usuario.id]);
       if (f.rowCount) dados.push(p);
@@ -206,13 +222,85 @@ r.put('/permisos', exigirPermiso('roles.permisos'), async (req, res) => {
       const f = await t.run(`UPDATE "RolPermiso" SET "RolPrmAct" = false, "RolPrmActEn" = now(), "RolPrmActPor" = $3 WHERE "RolPrmRolNom" = $1 AND "RolPrmPrmCod" = $2 AND "RolPrmAct"`, [rol.nombre, p, req.usuario.id]);
       if (f.rowCount) quitados.push(p);
     }
-    return { dados, quitados };
+    return { dados, quitados, solicitados, yaPedidos };
   });
+  for (const x of hecho.solicitados) await evento(db, req, { tipo: 'permiso_solicitado', actorId: req.usuario.id, detalle: `${x.permiso} para ${rol.nombre} (solicitud ${x.id})` });
+  if (hecho.solicitados.length) await avisarAprobadores(req, rol, hecho.solicitados.map(x => x.permiso));
   const detalle = [hecho.dados.length && `otorgó ${hecho.dados.join(', ')}`, hecho.quitados.length && `quitó ${hecho.quitados.join(', ')}`].filter(Boolean).join('; ');
   if (detalle) await evento(db, req, { tipo: 'permisos_modificados', actorId: req.usuario.id, detalle: `${detalle} a ${rol.nombre}` });
   // Rige para quien entre o renueve desde ahora (máx. 10 min).
   // EN: Applies to anyone who logs in or refreshes from now on (10 min max).
-  res.json({ rol: rol.nombre, otorgados: hecho.dados, quitados: hecho.quitados, cambiados: [...hecho.dados, ...hecho.quitados] });
+  res.json({ rol: rol.nombre, otorgados: hecho.dados, quitados: hecho.quitados, cambiados: [...hecho.dados, ...hecho.quitados],
+    solicitados: hecho.solicitados.map(x => x.permiso), yaPedidos: hecho.yaPedidos });
+});
+
+// Correo a quienes pueden aprobar; si el correo falla, la solicitud igual queda (y sale en la campana).
+// EN: Email to approvers; if mail fails the request still stands (and shows in the bell).
+async function avisarAprobadores(req, rol, codigos) {
+  const [quienes, nombres] = await Promise.all([A.aprobadores(db, await A.diasParaAprobar(req), req.usuario.id),
+    db.all('SELECT "PrmDes" FROM "Permiso" WHERE "PrmCod" = ANY($1) ORDER BY "PrmOrd"', [codigos])]);
+  await Promise.all(quienes.map(c => avisos.solicitudPermiso(c.email, { quien: req.usuario.email, rol: rol.etiqueta, permisos: nombres.map(n => n.descripcion) })
+    .catch(() => null)));
+}
+
+// Responder una solicitud: aprobar o rechazar (quien puede aprobarla) o retirarla (quien la pidió). Nada se borra.
+// EN: Answer a request: approve/reject (an eligible approver) or withdraw (the requester). Nothing is deleted.
+async function pendiente(t, id) {
+  return t.get(`SELECT s."SolPrmId", s."SolPrmRolNom", s."SolPrmPrmCod", s."SolPrmCrePor", s."SolPrmEst", p."PrmDes", p."PrmAlc", p."PrmAct", c."CueEma"
+    FROM "SolicitudPermiso" s JOIN "Permiso" p ON p."PrmCod" = s."SolPrmPrmCod" JOIN "Cuenta" c ON c."CueId" = s."SolPrmCrePor"
+    WHERE s."SolPrmId" = $1 FOR UPDATE OF s`, [id]);
+}
+const idSolicitud = v => /^[1-9][0-9]{0,17}$/.test(String(v)) ? String(v) : null;
+
+const responder = aprobar => async (req, res) => {
+  const id = idSolicitud(req.params.id);
+  if (!id) return res.status(400).json({ error: 'Solicitud inválida' });
+  const motivo = texto(req.body?.motivo, 301);
+  if (motivo.length > 300) return res.status(400).json({ error: 'El motivo admite hasta 300 caracteres' });
+  const dias = await A.diasParaAprobar(req);
+  const salida = await db.tx(async t => {
+    const s = await pendiente(t, id);
+    if (!s) return { status: 404, error: 'La solicitud no existe' };
+    if (s.estado !== 'pendiente') return { status: 409, error: 'Esta solicitud ya se respondió' };
+    if (s.pedida_por === req.usuario.id) return { status: 403, error: 'No puedes responder tu propia solicitud: la responde otra persona con «Aprobar permisos»' };
+    if (!(await A.aprobadores(t, dias, s.pedida_por)).some(c => c.id === req.usuario.id))
+      return { status: 403, error: `Para responder solicitudes necesitas tener «Aprobar permisos» desde hace ${dias} días, sin cambiar de rol` };
+    const rol = await uno(s.rol);
+    if (aprobar) {
+      if (!rol?.activo) return { status: 409, error: 'El rol está desactivado: actívalo antes de aprobar' };
+      if (!s.vigente) return { status: 409, error: 'Ese permiso ya no se usa: recházala' };
+      if (s.alcance !== 'ambos' && s.alcance !== (rol.externo ? 'portal' : 'interno')) return { status: 409, error: 'Ese permiso no aplica al tipo del rol: recházala' };
+      await t.run(`INSERT INTO "RolPermiso"("RolPrmRolNom", "RolPrmPrmCod", "RolPrmCrePor") VALUES ($1,$2,$3)
+        ON CONFLICT ("RolPrmRolNom", "RolPrmPrmCod") DO UPDATE SET "RolPrmAct" = true, "RolPrmActEn" = now(), "RolPrmActPor" = $3 WHERE NOT "RolPermiso"."RolPrmAct"`, [s.rol, s.permiso, req.usuario.id]);
+    }
+    await t.run(`UPDATE "SolicitudPermiso" SET "SolPrmEst" = $1, "SolPrmResPor" = $2, "SolPrmResEn" = now(), "SolPrmMot" = $3 WHERE "SolPrmId" = $4`,
+      [aprobar ? 'aprobada' : 'rechazada', req.usuario.id, motivo, id]);
+    return { s, rol };
+  });
+  if (salida.error) return res.status(salida.status).json({ error: salida.error });
+  const { s, rol } = salida;
+  await evento(db, req, { tipo: aprobar ? 'permiso_aprobado' : 'permiso_rechazado', cuentaId: s.pedida_por, actorId: req.usuario.id,
+    detalle: aprobar ? `otorgó ${s.permiso} a ${s.rol} (solicitud ${id})` : `${s.permiso} para ${s.rol} (solicitud ${id})${motivo ? `: ${motivo}` : ''}` });
+  await avisos.solicitudRespondida(s.email, { aprobada: aprobar, rol: rol?.etiqueta || s.rol, permiso: s.descripcion, quien: req.usuario.email, motivo }).catch(() => null);
+  res.json({ id: Number(id), estado: aprobar ? 'aprobada' : 'rechazada', rol: s.rol, permiso: s.permiso });
+};
+r.post('/solicitudes/:id/aprobar', exigirPermiso(A.APROBAR), responder(true));
+r.post('/solicitudes/:id/rechazar', exigirPermiso(A.APROBAR), responder(false));
+
+r.post('/solicitudes/:id/retirar', async (req, res) => {
+  const id = idSolicitud(req.params.id);
+  if (!id) return res.status(400).json({ error: 'Solicitud inválida' });
+  const salida = await db.tx(async t => {
+    const s = await pendiente(t, id);
+    if (!s) return { status: 404, error: 'La solicitud no existe' };
+    if (s.pedida_por !== req.usuario.id) return { status: 403, error: 'Solo quien pidió la solicitud la puede retirar' };
+    if (s.estado !== 'pendiente') return { status: 409, error: 'Esta solicitud ya se respondió' };
+    await t.run(`UPDATE "SolicitudPermiso" SET "SolPrmEst" = 'retirada', "SolPrmResPor" = $1, "SolPrmResEn" = now() WHERE "SolPrmId" = $2`, [req.usuario.id, id]);
+    return { s };
+  });
+  if (salida.error) return res.status(salida.status).json({ error: salida.error });
+  await evento(db, req, { tipo: 'permiso_retirado', cuentaId: req.usuario.id, actorId: req.usuario.id, detalle: `${salida.s.permiso} para ${salida.s.rol} (solicitud ${id})` });
+  res.json({ id: Number(id), estado: 'retirada' });
 });
 
 module.exports = { router: r, uno, asignable };

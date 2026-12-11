@@ -22,5 +22,12 @@ module.exports = ({ negocio }) => {
     if (!e) return res.status(403).json({ error: 'No eres el titular de una empresa sin persona de contacto' });
     res.json({ empresa: e.nombre, titularId: e.titular_id });
   });
+  // Días con «Aprobar permisos» para poder aprobar (6B); el valor vive en Parámetros.
+  // EN: Days holding «Aprobar permisos» needed to approve (6B); the value lives in Parámetros.
+  r.get('/dias-aprobar-permisos', exigirSesion({ bearer: true }), async (req, res) => {
+    const p = await negocio.get(`SELECT "ParVal" FROM "Parametro" WHERE "ParCla" = 'seguridad.dias_aprobar_permisos'`);
+    const dias = Number(p?.valor);
+    res.json({ dias: Number.isInteger(dias) && dias >= 1 ? dias : 30 });
+  });
   return r;
 };

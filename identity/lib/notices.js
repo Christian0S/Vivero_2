@@ -159,4 +159,39 @@ ${quienHizo(por)} registró al personal de ${proveedor} el ${cuando}.
     + '¿No reconoces este cambio? Avísale de inmediato al administrador.',
 }));
 
-module.exports = { claveTemporal, claveCambiada, prueba, contactoNuevo, contactoCambiado };
+// Alguien pidió un permiso para su propio rol (o «Aprobar permisos»): le llega a quien puede aprobarlo.
+// EN: Someone requested a permission for their own role (or «Aprobar permisos»): sent to whoever may approve it.
+const solicitudPermiso = (email, { quien, rol, permisos }) => {
+  const cuando = ahora();
+  return enviar(email, `solicitud de permisos para el rol ${rol}`, () => ({
+    titulo: 'Solicitud de permisos',
+    resumen: `${quien} pide permisos nuevos para el rol ${rol}.`,
+    bloques: [
+      B.parrafo('Hola,'),
+      B.parrafo(`${quien} pidió estos permisos para el rol «${rol}». No se aplican hasta que alguien con «Aprobar permisos» los apruebe.`),
+      B.datos([['Rol', rol], ['Permisos', permisos.join('; ')], ['Pedido por', quien], ['Fecha y hora', cuando]]),
+      B.parrafo('Revísala en Roles y permisos → Solicitudes, donde puedes aprobarla o rechazarla.'),
+      B.boton('Ingresar al sistema', enlace()),
+    ],
+    texto: `Hola,\n\n${quien} pidió permisos para el rol «${rol}» el ${cuando}:\n  ${permisos.join('\n  ')}\n\n`
+      + 'No se aplican hasta que alguien con «Aprobar permisos» los apruebe. Revísala en Roles y permisos → Solicitudes.',
+  }));
+};
+
+// La respuesta a una solicitud le llega a quien la pidió. | EN: The answer is sent to the requester.
+const solicitudRespondida = (email, { aprobada, rol, permiso, quien, motivo }) => {
+  const cuando = ahora();
+  return enviar(email, `${aprobada ? 'aprobaron' : 'rechazaron'} tu solicitud de permisos`, () => ({
+    titulo: aprobada ? 'Solicitud aprobada' : 'Solicitud rechazada',
+    resumen: `${permiso} para el rol ${rol}.`,
+    bloques: [
+      B.parrafo('Hola,'),
+      B.parrafo(aprobada ? `${quien} aprobó tu solicitud: el rol «${rol}» ya tiene el permiso. Rige desde el próximo ingreso (máximo 10 minutos).`
+        : `${quien} rechazó tu solicitud: el rol «${rol}» sigue sin el permiso.`),
+      B.datos([['Rol', rol], ['Permiso', permiso], ['Respondió', quien], ['Fecha y hora', cuando], ...(motivo ? [['Motivo', motivo]] : [])]),
+    ],
+    texto: `Hola,\n\n${quien} ${aprobada ? 'aprobó' : 'rechazó'} tu solicitud el ${cuando}.\n  Rol: ${rol}\n  Permiso: ${permiso}\n${motivo ? `  Motivo: ${motivo}\n` : ''}`,
+  }));
+};
+
+module.exports = { claveTemporal, claveCambiada, prueba, contactoNuevo, contactoCambiado, solicitudPermiso, solicitudRespondida };

@@ -18,7 +18,7 @@ const NAV = [
   { g: 'config', r: 'parametros', t: 'Parámetros', i: 'settings', perm: 'parametros.admin' },
   // Roles y permisos: cada botón se muestra según su permiso (crear, editar, desactivar, asignar permisos).
   // EN: Roles and permissions: each button shows by its permission.
-  { g: 'config', r: 'roles', t: 'Roles y permisos', i: 'shield', perm: 'roles.ver' },
+  { g: 'config', r: 'roles', t: 'Roles y permisos', i: 'shield', perm: ['roles.ver', 'permisos.aprobar'] },
   { g: 'config', r: 'repositorios', t: 'Repositorios', i: 'folder', perm: 'repositorios.ver' },
   { g: 'control', r: 'auditoria', t: 'Auditoría', i: 'clipboard', soon: 1, perm: 'auditoria.ver' },
   { g: 'empresa', r: 'mi-empresa', t: 'Mi empresa', i: 'truck', perm: 'proveedor.editar_propio', externo: true },

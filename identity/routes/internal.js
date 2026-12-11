@@ -12,6 +12,7 @@ const correo = require('../../shared/mail');
 const { exigirSesion, exigirPermiso, tiene } = require('../../shared/auth');
 const { ROL_BASE } = require('../../shared/roles');
 const Roles = require('./roles');
+const A = require('../lib/approvals');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -33,6 +34,33 @@ r.get('/mi-seguridad', async (req, res) => {
   const e = await db.get(`SELECT "BitSegCreEn", "BitSegAge" FROM "BitacoraSeguridad" WHERE "BitSegCueId" = $1 AND "BitSegTip" = 'clave_cambiada'
       AND "BitSegCreEn" > now() - interval '7 days' ORDER BY "BitSegCreEn" DESC LIMIT 1`, [req.usuario.id]);
   res.json({ claveCambiada: e ? { fecha: e.creado_en, equipo: equipo(e.agente) } : null });
+});
+
+// Avisos de permisos para la campana (6B): solicitudes que esta cuenta puede responder, respuestas a las suyas
+// (30 días) y, para quien aprueba permisos, los accesos nuevos que otros dieron a un rol (30 días).
+// EN: Permission notices for the bell (6B): requests this account may answer, answers to its own (30 days) and, for
+// approvers, new access others gave to a role (30 days).
+r.get('/mis-avisos-permisos', async (req, res) => {
+  const dias = await A.diasParaAprobar(req);
+  const solicitudes = await A.listar(db, { dias, para: req.usuario.id });
+  const porResponder = solicitudes.filter(x => x.puedoAprobar);
+  const respondidas = solicitudes.filter(x => x.mia && ['aprobada', 'rechazada'].includes(x.estado));
+  let accesos = [];
+  if (tiene(req.usuario, A.APROBAR)) {
+    const ev = await db.all(`SELECT "BitSegId", "BitSegTip", "BitSegDet", "BitSegCreEn", "BitSegActCueId" FROM "BitacoraSeguridad"
+      WHERE "BitSegTip" IN ('permisos_modificados', 'permiso_aprobado') AND "BitSegDet" LIKE 'otorgó %' AND "BitSegCreEn" > now() - interval '30 days'
+        AND "BitSegActCueId" IS DISTINCT FROM $1 ORDER BY "BitSegId" DESC LIMIT 20`, [req.usuario.id]);
+    const [roles, permisos] = await Promise.all([db.all('SELECT "RolNom", "RolEti" FROM "Rol"'), db.all('SELECT "PrmCod", "PrmDes" FROM "Permiso"')]);
+    const eti = new Map(roles.map(x => [x.nombre, x.etiqueta])), des = new Map(permisos.map(x => [x.codigo, x.descripcion]));
+    for (const e of ev) {
+      // «otorgó a, b[; quitó c] a rol[ (solicitud n)]» | EN: detail format written by roles.js.
+      const m = /^otorgó (.+?)(?:; quitó .+?)? a ([a-z0-9_]+)(?: \(solicitud \d+\))?$/.exec(e.detalle || '');
+      if (!m) continue;
+      accesos.push({ id: e.id, rol: m[2], rolNombre: eti.get(m[2]) || m[2], permisos: m[1].split(', ').map(c => des.get(c) || c),
+        fecha: e.creado_en, actorId: e.actor_id, porSolicitud: e.tipo === 'permiso_aprobado' });
+    }
+  }
+  res.json({ porResponder, respondidas, accesos });
 });
 
 r.get('/cuentas', exigirPermiso('usuarios.ver'), async (req, res) =>
@@ -113,7 +141,8 @@ r.patch('/cuentas/:id', exigirPermiso('usuarios.editar', 'usuarios.desactivar'),
     const otros = await db.get(`SELECT COUNT(*)::int n FROM "Cuenta" WHERE "CueRolNom" = $2 AND "CueAct" AND "CueId" <> $1`, [id, ROL_BASE.ADMIN]);
     if (otros.n === 0) return res.status(400).json({ error: 'Debe quedar al menos un administrador activo' });
   }
-  try { await db.run('UPDATE "Cuenta" SET "CueRolNom" = $1, "CueAct" = $2, "CueEma" = $3 WHERE "CueId" = $4', [rol, activo, email, id]); }
+  // «CueRolDes»: desde cuándo tiene su rol (cuenta para poder aprobar permisos, 6B). | EN: Role-since date (6B approvers).
+  try { await db.run('UPDATE "Cuenta" SET "CueRolNom" = $1, "CueAct" = $2, "CueEma" = $3, "CueRolDes" = CASE WHEN "CueRolNom" = $1 THEN "CueRolDes" ELSE now() END WHERE "CueId" = $4', [rol, activo, email, id]); }
   catch (e) {
     if (e.code === '23503') return res.status(400).json({ error: 'El rol no existe' });
     if (e.code === '23505') return res.status(409).json({ error: 'Ya existe una cuenta con ese correo' });

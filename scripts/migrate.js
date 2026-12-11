@@ -9,7 +9,9 @@ const BASES = [
   { nombre: 'identidad', c: cfg.identidad, dir: 'migrations/identity', soloInsercion: ['BitacoraSeguridad', 'Permiso'],
     // Roles: se crean, se editan y se desactivan; un permiso quitado queda inactivo. Nada se borra.
     // EN: Roles: created, edited and deactivated; a removed grant stays inactive. Nothing is deleted.
-    soloColumnas: { Rol: ['RolEti', 'RolDes', 'RolPadNom', 'RolExt', 'RolAct', 'RolActEn', 'RolActPor'], RolPermiso: ['RolPrmAct', 'RolPrmActEn', 'RolPrmActPor'] } },
+    soloColumnas: { Rol: ['RolEti', 'RolDes', 'RolPadNom', 'RolExt', 'RolAct', 'RolActEn', 'RolActPor'], RolPermiso: ['RolPrmAct', 'RolPrmActEn', 'RolPrmActPor'],
+      // Solicitudes de permisos (6B): solo se responden o se retiran. | EN: Permission requests: only answered or withdrawn.
+      SolicitudPermiso: ['SolPrmEst', 'SolPrmResPor', 'SolPrmResEn', 'SolPrmMot'] } },
   // Archivo: la app puede insertar y leer, y solo marcar como eliminado (nunca borrar ni cambiar la huella)
   // ProductoFoto: igual, y además puede cambiar cuál es la foto principal
   { nombre: 'negocio', c: cfg.negocio, dir: 'migrations/business', soloInsercion: ['Auditoria', 'NotificacionQuitada', 'ProveedorArticuloPrecio'],

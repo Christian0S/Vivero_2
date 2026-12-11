@@ -752,6 +752,11 @@ label.radio input { width: 1.1rem; height: 1.1rem; accent-color: var(--brand-600
 .perm-cab { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin: 1.6rem 0 .75rem; padding-top: 1.2rem; border-top: 1px solid var(--border); }
 .perm-titulo { margin: 0; font-size: 1.05rem; }
 .perm-tabla td small { display: block; margin-top: .2rem; }
+/* 6B: pedidos que esperan aprobación y contador de la pestaña. | EN: requests awaiting approval and tab counter. */
+.perm-tabla tr.row-pend td { background: color-mix(in srgb, var(--warn-bg) 45%, transparent); }
+.perm-tabla .acts .btn.sm + .btn.sm { margin-left: .35rem; }
+.perm-tabla .btn.danger { border-color: var(--danger); color: var(--danger); }
+.param-tab-aviso[hidden] { display: none; }
 .perm-incluye { font-size: .78rem; }
 /* Ventana «Agregar permisos». | EN: «Agregar permisos» dialog. */
 .ap-lista { display: grid; gap: .8rem; max-height: min(60vh, 560px); overflow: auto; padding-right: .3rem; }

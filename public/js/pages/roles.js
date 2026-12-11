@@ -1,16 +1,18 @@
 // Roles y permisos (6A.3). A la derecha, el listado de roles (con su jerarquía si la tienen); a la izquierda, el rol
 // elegido: sus datos (nombre, descripción, tipo interno/externo y de quién es hijo, opcional) y la grilla con los
 // permisos que tiene, con «Agregar permisos» y «Quitar» en cada fila. Cada acción pide su propio permiso. La pestaña
-// «Vista general» pone todos los roles lado a lado (solo lectura).
+// «Vista general» pone todos los roles lado a lado (solo lectura). Desde la 6B, lo que alguien pide para su propio rol
+// (o «Aprobar permisos» para cualquiera) queda como solicitud: se ve en la grilla y en la pestaña «Solicitudes».
 // EN: Roles and permissions (6A.3). Right: role list (with hierarchy if any); left: chosen role data (name, description,
 // internal/external type, optional parent) and a grid with its permissions, with «Agregar permisos» and «Quitar».
 // EN: Each action needs its own permission. The «Vista general» tab shows every role side by side (read-only).
+// EN: Since 6B, self-requested permissions (or «Aprobar permisos» for any role) become requests («Solicitudes» tab).
 import { api } from '../api.js';
 import { filtroEstado } from '../filters.js';
 import { esc, dialogo, mostrarAviso, confirmar, salirDePagina, marcarPaginaGuardada, guardarSoloConCambios, botonIcono, fechaDia } from '../ui.js';
 export const titulo = 'Roles y permisos';
 
-const ADMIN = 'administrador', EXTERNO = 'externo';
+const ADMIN = 'administrador', EXTERNO = 'externo', APROBAR = 'permisos.aprobar';
 // Un permiso aplica a un rol según su alcance: externo → portal; interno → apartado principal; ambos → todos.
 // EN: A permission applies to a role by scope: external → portal; internal → main app; both → everyone.
 const aplica = (externo, p) => p.alcance === 'ambos' || p.alcance === (externo ? 'portal' : 'interno');
@@ -22,19 +24,22 @@ const accion = p => ACCION[p.codigo.split('.').pop()] || p.descripcion;
 
 export async function mostrar(root, { usuario, parametros, vivo }) {
   const puede = p => usuario.permisos.includes(p);
-  const P = { crear: puede('roles.crear'), editar: puede('roles.editar'), desactivar: puede('roles.desactivar'), permisos: puede('roles.permisos') };
+  const P = { crear: puede('roles.crear'), editar: puede('roles.editar'), desactivar: puede('roles.desactivar'), permisos: puede('roles.permisos'), aprobar: puede(APROBAR) };
+  // ¿Darle este permiso a este rol queda como solicitud? (mismo criterio que el servidor) | EN: Same rule as the server.
+  const pideAprobacion = (r, codigo) => usuario.rol !== ADMIN && (r.nombre === usuario.rol || codigo === APROBAR);
   let datos = await api('/admin/permisos');
   if (!vivo()) return;
-  let elegido = parametros.get('rol') || ADMIN, pestana = 'roles';
+  let elegido = parametros.get('rol') || ADMIN, pestana = parametros.get('solicitudes') ? 'solicitudes' : 'roles';
 
   root.innerHTML = `<div class="page-head"><div><h1>Roles y permisos</h1>
       <p>Cada rol tiene sus propios permisos: un rol hijo no hereda los del padre. La jerarquía es opcional y la decides tú.</p></div>
       ${P.crear ? '<button class="btn primary" id="nuevo-rol" type="button">Nuevo rol</button>' : ''}</div>
-    ${P.crear || P.editar || P.desactivar || P.permisos ? '' : '<div class="notice">Puedes ver los roles y sus permisos; para cambiarlos se necesitan los permisos de «Roles y permisos».</div>'}
+    ${P.crear || P.editar || P.desactivar || P.permisos ? '' : `<div class="notice">Puedes ver los roles y sus permisos${P.aprobar ? ' y responder las solicitudes de permisos' : ''}; para cambiarlos se necesitan los permisos de «Roles y permisos».</div>`}
     <div class="card param-card">
       <div class="param-tabs" role="tablist" aria-label="Secciones de roles">
         <button class="param-tab" type="button" role="tab" id="tab-roles" aria-controls="panel-roles" data-tab="roles">Roles</button>
         <button class="param-tab" type="button" role="tab" id="tab-general" aria-controls="panel-general" data-tab="general">Vista general</button>
+        <button class="param-tab" type="button" role="tab" id="tab-solicitudes" aria-controls="panel-solicitudes" data-tab="solicitudes">Solicitudes <span class="param-tab-aviso" id="n-solicitudes" title="Por responder" hidden></span></button>
       </div>
       <section class="param-panel" role="tabpanel" id="panel-roles" aria-labelledby="tab-roles">
         <div class="roles-layout">
@@ -43,6 +48,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
         </div>
       </section>
       <section class="param-panel" role="tabpanel" id="panel-general" aria-labelledby="tab-general" hidden></section>
+      <section class="param-panel" role="tabpanel" id="panel-solicitudes" aria-labelledby="tab-solicitudes" hidden></section>
     </div>`;
   const $ = s => root.querySelector(s);
   const rolDe = n => datos.roles.find(r => r.nombre === n);
@@ -146,7 +152,10 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     $('#estado-rol')?.addEventListener('click', () => cambiarEstado(r));
     if (editable) enlazarDatos(r);
     $('#agregar-permisos')?.addEventListener('click', () => dialogoAgregar(r));
-    $('#perm-tabla')?.addEventListener('click', e => { const b = e.target.closest('[data-quitar]'); if (b) quitar(r, b.dataset.quitar); });
+    $('#perm-tabla')?.addEventListener('click', e => {
+      const b = e.target.closest('[data-quitar]'); if (b) return quitar(r, b.dataset.quitar);
+      responderDesde(e);
+    });
   }
 
   // Datos del rol: «Hijo de» se llena según el tipo elegido. | EN: Role data: «Hijo de» follows the chosen type.
@@ -180,14 +189,18 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     });
   }
 
-  // Grilla con los permisos que tiene el rol. | EN: Grid with the role's permissions.
+  // Grilla con los permisos que tiene el rol y, aparte, los pedidos que esperan aprobación (6B).
+  // EN: Grid with the role's permissions and, below, requests awaiting approval (6B).
+  const pendientesDe = r => datos.solicitudes.filter(x => x.rol === r.nombre && x.estado === 'pendiente' && permiso(x.permiso));
   function seccionPermisos(r) {
     if (r.nombre === EXTERNO) return '<h3 class="perm-titulo">Permisos</h3><div class="notice">Externo solo agrupa a los roles externos: no se asigna a cuentas y no tiene permisos.</div>';
     if (r.nombre === ADMIN) return `<h3 class="perm-titulo">Permisos</h3><div class="notice">El Administrador siempre tiene todos los permisos (${datos.permisos.length}), también los que se creen después. No se le pueden quitar: es la cuenta principal del sistema.</div>`;
-    const puedeCambiar = P.permisos && r.activo;
+    const puedeCambiar = P.permisos && r.activo, propio = pideAprobacion(r, '');
     const filas = asignados(r).map(a => ({ ...a, p: permiso(a.permiso) })).sort((x, y) => x.p.orden - y.p.orden);
+    const pedidos = pendientesDe(r).map(x => ({ ...x, p: permiso(x.permiso) }));
     const totales = new Set(filas.filter(f => f.p.total).map(f => f.p.grupo));
-    const pendientesDe = disponibles(r).length;
+    const porAgregar = disponibles(r).length;
+    const conAcciones = puedeCambiar || pedidos.some(x => x.mia || x.puedoAprobar);
     const fila = ({ p, desde }) => `<tr data-permiso="${esc(p.codigo)}"${aplica(r.externo, p) ? '' : ' class="row-off"'}>
         <td><strong>${esc(p.descripcion)}</strong>
           ${p.total ? `<small class="muted perm-incluye">Incluye: ${esc(delGrupo(p.grupo).map(accion).join(', '))}</small>` : ''}
@@ -196,31 +209,47 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
         <td>${esc(p.pantalla)}</td>
         <td>${p.clase === 'plataforma' ? 'Plataforma' : 'Operación'}</td>
         <td class="nowrap">${esc(fechaDia(desde))}</td>
-        ${puedeCambiar ? `<td class="acts-col"><div class="acts">${botonIcono('cerrar', 'Quitar', `data-quitar="${esc(p.codigo)}"`, `Quitar el permiso «${p.descripcion}» a ${r.etiqueta}`)}</div></td>` : ''}</tr>`;
+        ${conAcciones ? `<td class="acts-col"><div class="acts">${puedeCambiar ? botonIcono('cerrar', 'Quitar', `data-quitar="${esc(p.codigo)}"`, `Quitar el permiso «${p.descripcion}» a ${r.etiqueta}`) : ''}</div></td>` : ''}</tr>`;
+    const filaPedido = x => `<tr class="row-pend" data-pendiente="${x.id}">
+        <td><strong>${esc(x.p.descripcion)}</strong><small><span class="badge warn">Pendiente de aprobación</span> ${x.mia ? 'Lo pediste tú' : `Lo pidió ${esc(x.pedidaPorNombre)}`}</small></td>
+        <td>${esc(x.p.pantalla)}</td>
+        <td>${x.p.clase === 'plataforma' ? 'Plataforma' : 'Operación'}</td>
+        <td class="nowrap">${esc(fechaDia(x.pedida_en))}</td>
+        ${conAcciones ? `<td class="acts-col"><div class="acts">${botonesSolicitud(x)}</div></td>` : ''}</tr>`;
     return `<div class="perm-cab"><h3 class="perm-titulo">Permisos <span class="muted">(${filas.length})</span></h3>
-        ${puedeCambiar ? `<button class="btn primary sm" type="button" id="agregar-permisos" ${pendientesDe ? '' : 'disabled title="Ya tiene todos los permisos que aplican"'}>Agregar permisos</button>` : ''}</div>
+        ${puedeCambiar ? `<button class="btn primary sm" type="button" id="agregar-permisos" ${porAgregar ? '' : 'disabled title="Ya tiene todos los permisos que aplican"'}>${propio ? 'Pedir permisos' : 'Agregar permisos'}</button>` : ''}</div>
       ${!r.activo ? '<div class="notice warn">El rol está desactivado: actívalo para cambiar sus permisos.</div>' : ''}
-      ${filas.length ? `<div class="table-wrap"><table class="perm-tabla" id="perm-tabla"><thead><tr><th>Permiso</th><th>Pantalla</th><th>Clase</th><th>Desde</th>${puedeCambiar ? '<th class="acts-col"><span class="sr-only">Acciones</span></th>' : ''}</tr></thead>
-        <tbody>${filas.map(fila).join('')}</tbody></table></div>`
+      ${puedeCambiar && propio ? '<div class="notice" id="aviso-propio">Es tu propio rol: lo que pidas queda como solicitud hasta que otra persona con «Aprobar permisos» lo apruebe.</div>' : ''}
+      ${filas.length || pedidos.length ? `<div class="table-wrap"><table class="perm-tabla" id="perm-tabla"><thead><tr><th>Permiso</th><th>Pantalla</th><th>Clase</th><th>Desde</th>${conAcciones ? '<th class="acts-col"><span class="sr-only">Acciones</span></th>' : ''}</tr></thead>
+        <tbody>${filas.map(fila).join('')}${pedidos.map(filaPedido).join('')}</tbody></table></div>`
         : `<div class="card empty"><h2>Sin permisos</h2><p>${puedeCambiar ? 'Usa «Agregar permisos» para darle acceso a las pantallas que necesita.' : 'Este rol aún no tiene permisos.'}</p></div>`}`;
   }
-  // Permisos que se le pueden agregar: los que aplican a su tipo y no tiene. | EN: Grantable: applicable and not held.
-  const disponibles = r => { const ya = new Set(asignados(r).map(a => a.permiso)); return datos.permisos.filter(p => aplica(r.externo, p) && !ya.has(p.codigo)); };
+  // Botones de una solicitud pendiente: responderla (quien puede aprobar) o retirarla (quien la pidió).
+  // EN: Buttons for a pending request: answer it (eligible approver) or withdraw it (requester).
+  const botonesSolicitud = x => x.mia ? `<button class="btn sm" type="button" data-retirar="${x.id}">Retirar</button>`
+    : x.puedoAprobar ? `<button class="btn primary sm" type="button" data-aprobar="${x.id}">Aprobar</button><button class="btn sm danger" type="button" data-rechazar="${x.id}">Rechazar</button>` : '';
+  // Permisos que se le pueden agregar: los que aplican a su tipo, no tiene ni están pedidos.
+  // EN: Grantable: applicable, not held and not already requested.
+  const disponibles = r => {
+    const ya = new Set([...asignados(r).map(a => a.permiso), ...pendientesDe(r).map(x => x.permiso)]);
+    return datos.permisos.filter(p => aplica(r.externo, p) && !ya.has(p.codigo));
+  };
 
   function dialogoAgregar(r) {
-    const lista = disponibles(r), ya = efectivos(r);
+    const lista = disponibles(r), ya = efectivos(r), propio = pideAprobacion(r, '');
     const grupos = new Map();
     for (const p of lista) { if (!grupos.has(p.pantalla)) grupos.set(p.pantalla, []); grupos.get(p.pantalla).push(p); }
-    const d = dialogo(`<h2 id="ap-t">Agregar permisos a «${esc(r.etiqueta)}»</h2>
+    const d = dialogo(`<h2 id="ap-t">${propio ? 'Pedir permisos para' : 'Agregar permisos a'} «${esc(r.etiqueta)}»</h2>
       <p class="muted" style="margin:.3rem 0 1rem">Marca los que necesita. «Control total» da todas las acciones de esa pantalla, también las que se agreguen después.</p>
+      ${propio ? '<div class="notice warn" id="ap-propio">Es tu propio rol: nada se aplica todavía. Cada permiso queda como solicitud hasta que otra persona con «Aprobar permisos» lo apruebe.</div>' : ''}
       <form id="ap-form" novalidate>
         <div class="ap-lista">${[...grupos].map(([pantalla, ps]) => `<fieldset class="perm-grupo"><legend><span>${esc(pantalla)}</span></legend>
           ${ps.map(p => `<label class="perm-item${p.total ? ' perm-total-item' : ''}"><input type="checkbox" value="${esc(p.codigo)}" ${p.total ? `data-total="${esc(p.grupo)}"` : p.grupo ? `data-grupo="${esc(p.grupo)}"` : ''} ${ya.has(p.codigo) ? 'checked disabled' : ''}>
-            <span>${esc(p.descripcion)}${p.total ? `<small class="muted">Incluye: ${esc(delGrupo(p.grupo).map(accion).join(', '))}</small>` : ''}${ya.has(p.codigo) ? '<small class="muted">Ya lo tiene por el control total</small>' : ''}</span></label>`).join('')}</fieldset>`).join('')}</div>
-        <div class="dlg-actions"><button class="btn" type="button" data-cancel>Cancelar</button><button class="btn primary" type="submit" id="ap-ok" disabled>Agregar</button></div>
+            <span>${esc(p.descripcion)}${p.total ? `<small class="muted">Incluye: ${esc(delGrupo(p.grupo).map(accion).join(', '))}</small>` : ''}${ya.has(p.codigo) ? '<small class="muted">Ya lo tiene por el control total</small>' : ''}${!propio && pideAprobacion(r, p.codigo) ? '<small class="muted">Pasa por aprobación: lo aprueba otra persona con este mismo permiso</small>' : ''}</span></label>`).join('')}</fieldset>`).join('')}</div>
+        <div class="dlg-actions"><button class="btn" type="button" data-cancel>Cancelar</button><button class="btn primary" type="submit" id="ap-ok" disabled>${propio ? 'Pedir' : 'Agregar'}</button></div>
       </form>`, { clase: 'wide' });
     d.setAttribute('aria-labelledby', 'ap-t');
-    const f = d.querySelector('#ap-form'), ok = d.querySelector('#ap-ok');
+    const f = d.querySelector('#ap-form'), ok = d.querySelector('#ap-ok'), verbo = propio ? 'Pedir' : 'Agregar';
     const marcados = () => [...f.querySelectorAll('input:checked:not(:disabled)')].map(c => c.value);
     f.addEventListener('change', e => {
       // Con el control total marcado, las acciones sueltas de esa pantalla sobran. | EN: With full control, single actions are redundant.
@@ -229,19 +258,23 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
         c.disabled = e.target.checked; if (e.target.checked) c.checked = false;
       });
       const n = marcados().length;
-      ok.disabled = !n; ok.textContent = n ? `Agregar (${n})` : 'Agregar';
+      ok.disabled = !n; ok.textContent = n ? `${verbo} (${n})` : verbo;
     });
     d.querySelector('[data-cancel]').addEventListener('click', () => d.close(true));
     f.addEventListener('submit', async e => {
       e.preventDefault();
       const otorgar = marcados(); if (!otorgar.length) return;
-      ok.disabled = true; ok.textContent = 'Agregando…';
+      ok.disabled = true; ok.textContent = propio ? 'Pidiendo…' : 'Agregando…';
       try {
-        await api('/admin/permisos', { method: 'PUT', body: { rol: r.nombre, otorgar } });
+        const x = await api('/admin/permisos', { method: 'PUT', body: { rol: r.nombre, otorgar } });
         d.close(true);
-        mostrarAviso(`${plural(otorgar.length, 'permiso agregado', 'permisos agregados')}. Rige en el próximo ingreso de cada persona con este rol (máximo 10 minutos).`);
+        const partes = [];
+        if (x.otorgados.length) partes.push(`${plural(x.otorgados.length, 'permiso agregado', 'permisos agregados')}. Rige en el próximo ingreso de cada persona con este rol (máximo 10 minutos)`);
+        if (x.solicitados.length) partes.push(`${plural(x.solicitados.length, 'permiso quedó', 'permisos quedaron')} como solicitud: se aplica cuando otra persona con «Aprobar permisos» lo apruebe`);
+        if (x.yaPedidos.length) partes.push(plural(x.yaPedidos.length, 'ya estaba pedido', 'ya estaban pedidos'));
+        mostrarAviso(`${partes.join('. ')}.`);
         await recargar();
-      } catch (ex) { mostrarAviso(ex.message, 'error'); ok.disabled = false; ok.textContent = `Agregar (${otorgar.length})`; }
+      } catch (ex) { mostrarAviso(ex.message, 'error'); ok.disabled = false; ok.textContent = `${verbo} (${otorgar.length})`; }
     });
   }
 
@@ -255,7 +288,74 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     } catch (ex) { mostrarAviso(ex.message, 'error'); }
   }
 
-  async function recargar() { datos = await api('/admin/permisos'); pintarArbol(); pintarDetalle(); if (pestana === 'general') pintarGeneral(); }
+  async function recargar() { datos = await api('/admin/permisos'); pintarArbol(); pintarDetalle(); contarSolicitudes(); if (pestana === 'general') pintarGeneral(); if (pestana === 'solicitudes') pintarSolicitudes(); }
+
+  // ── Solicitudes (6B): pendientes primero, luego las respondidas en los últimos 30 días ──
+  // EN: ── Requests (6B): pending first, then those answered in the last 30 days ──
+  const ESTADO = { pendiente: ['warn', 'Pendiente'], aprobada: ['ok', 'Aprobada'], rechazada: ['danger', 'Rechazada'], retirada: ['', 'Retirada'] };
+  function contarSolicitudes() {
+    const n = datos.solicitudes.filter(x => x.puedoAprobar).length, b = $('#n-solicitudes');
+    b.textContent = n; b.hidden = !n;
+  }
+  function pintarSolicitudes() {
+    const pend = datos.solicitudes.filter(x => x.estado === 'pendiente'), resp = datos.solicitudes.filter(x => x.estado !== 'pendiente');
+    const fila = x => {
+      const p = permiso(x.permiso), [cl, txt] = ESTADO[x.estado];
+      return `<tr data-solicitud="${x.id}"><td><strong>${esc(p?.descripcion || x.permisoNombre)}</strong><small class="muted">${esc(p?.pantalla || '')}</small></td>
+        <td><a href="#/roles?rol=${esc(x.rol)}" data-ir="${esc(x.rol)}">${esc(x.rolNombre)}</a></td>
+        <td>${x.mia ? 'Tú' : esc(x.pedidaPorNombre)}<small class="muted">${esc(fechaDia(x.pedida_en))}</small></td>
+        <td><span class="badge ${cl}">${txt}</span>${x.estado !== 'pendiente' && x.estado !== 'retirada' ? `<small class="muted">${esc(x.respondidaPorNombre || '')} · ${esc(fechaDia(x.respondida_en))}</small>` : ''}${x.motivo ? `<small class="muted">Motivo: ${esc(x.motivo)}</small>` : ''}</td>
+        ${x.estado === 'pendiente' ? `<td class="acts-col"><div class="acts">${botonesSolicitud(x)}</div></td>` : '<td></td>'}</tr>`;
+    };
+    const tabla = (lista, vacio) => lista.length ? `<div class="table-wrap"><table class="perm-tabla"><thead><tr><th>Permiso</th><th>Rol</th><th>Lo pidió</th><th>Estado</th><th class="acts-col"><span class="sr-only">Acciones</span></th></tr></thead>
+      <tbody>${lista.map(fila).join('')}</tbody></table></div>` : `<p class="muted">${vacio}</p>`;
+    $('#panel-solicitudes').innerHTML = `<p class="muted" style="margin-bottom:1rem">Lo que alguien pide para su propio rol, o «Aprobar permisos» para cualquier rol, espera aquí a que otra persona lo apruebe.
+        Responde quien tiene «Aprobar permisos» desde hace al menos ${datos.diasParaAprobar} días sin cambiar de rol (si nadie cumple, quien lo tiene hace más tiempo); nunca quien lo pidió.</p>
+      <h3 class="perm-titulo">Pendientes <span class="muted">(${pend.length})</span></h3>${tabla(pend, 'No hay solicitudes pendientes.')}
+      <h3 class="perm-titulo" style="margin-top:1.5rem">Respondidas en los últimos 30 días</h3>${tabla(resp, 'Ninguna en los últimos 30 días.')}`;
+  }
+  $('#panel-solicitudes').addEventListener('click', e => {
+    const a = e.target.closest('[data-ir]');
+    if (a) { e.preventDefault(); if (!filtro.coincide(rolDe(a.dataset.ir)?.activo)) filtro.poner('todos'); ponerPestana('roles'); elegir(a.dataset.ir); return; }
+    responderDesde(e);
+  });
+  // Aprobar, rechazar (con motivo opcional) o retirar. | EN: Approve, reject (optional reason) or withdraw.
+  async function responderDesde(e) {
+    const b = e.target.closest('[data-aprobar],[data-rechazar],[data-retirar]'); if (!b) return;
+    const accion = b.dataset.aprobar ? 'aprobar' : b.dataset.rechazar ? 'rechazar' : 'retirar';
+    const x = datos.solicitudes.find(s => String(s.id) === (b.dataset.aprobar || b.dataset.rechazar || b.dataset.retirar)); if (!x) return;
+    const que = `«${x.permisoNombre}» para el rol «${x.rolNombre}»`;
+    let cuerpo = {};
+    if (accion === 'aprobar' && !(await confirmar(`El rol tendrá ${que}. Rige en el próximo ingreso de cada persona con ese rol (máximo 10 minutos).`, { titulo: '¿Aprobar la solicitud?', aceptar: 'Aprobar' }))) return;
+    if (accion === 'retirar' && !(await confirmar(`Se retira tu solicitud de ${que}. Queda en el historial.`, { titulo: '¿Retirar la solicitud?', aceptar: 'Retirar' }))) return;
+    if (accion === 'rechazar') {
+      const motivo = await pedirMotivo(que); if (motivo === null) return;
+      cuerpo = { motivo };
+    }
+    b.disabled = true;
+    try {
+      await api(`/admin/solicitudes/${x.id}/${accion}`, { method: 'POST', body: cuerpo });
+      mostrarAviso(accion === 'aprobar' ? 'Solicitud aprobada: el rol ya tiene el permiso' : accion === 'rechazar' ? 'Solicitud rechazada' : 'Solicitud retirada');
+      await recargar();
+    } catch (ex) { mostrarAviso(ex.message, 'error'); b.disabled = false; }
+  }
+  // Motivo del rechazo (opcional); null si se cancela. | EN: Rejection reason (optional); null if cancelled.
+  function pedirMotivo(que) {
+    return new Promise(listo => {
+      const d = dialogo(`<h2 id="rz-t">¿Rechazar la solicitud?</h2>
+        <form id="rz-form" class="form-grid" novalidate>
+          <p class="muted">${esc(que)} no se aplica. Queda en el historial y se avisa a quien la pidió.</p>
+          <div class="field"><label for="rz-mot">Motivo <span class="muted">(opcional)</span></label><textarea class="input" id="rz-mot" maxlength="300" rows="3"></textarea></div>
+          <div class="dlg-actions"><button class="btn" type="button" data-cancel>Cancelar</button><button class="btn danger-solid" type="submit" id="rz-ok">Rechazar</button></div>
+        </form>`);
+      d.setAttribute('aria-labelledby', 'rz-t');
+      let valor = null;
+      d.querySelector('[data-cancel]').addEventListener('click', () => d.close());
+      d.querySelector('#rz-form').addEventListener('submit', e => { e.preventDefault(); valor = d.querySelector('#rz-mot').value.trim(); d.close(); });
+      d.addEventListener('close', () => listo(valor), { once: true });
+      d.querySelector('#rz-mot').focus();
+    });
+  }
 
   async function cambiarEstado(r) {
     if (!(await salirDePagina())) return;
@@ -333,8 +433,9 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
   function ponerPestana(t) {
     pestana = t;
     root.querySelectorAll('.param-tab').forEach(b => { const si = b.dataset.tab === t; b.setAttribute('aria-selected', String(si)); b.tabIndex = si ? 0 : -1; });
-    $('#panel-roles').hidden = t !== 'roles'; $('#panel-general').hidden = t !== 'general';
+    $('#panel-roles').hidden = t !== 'roles'; $('#panel-general').hidden = t !== 'general'; $('#panel-solicitudes').hidden = t !== 'solicitudes';
     if (t === 'general') pintarGeneral();
+    if (t === 'solicitudes') pintarSolicitudes();
   }
   root.querySelector('.param-tabs').addEventListener('click', async e => {
     const b = e.target.closest('[data-tab]'); if (!b || b.dataset.tab === pestana) return;
@@ -343,12 +444,13 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
   });
   root.querySelector('.param-tabs').addEventListener('keydown', e => {
     if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
-    const otra = pestana === 'roles' ? 'general' : 'roles'; ponerPestana(otra); root.querySelector(`#tab-${otra}`).focus();
+    const orden = ['roles', 'general', 'solicitudes'], i = orden.indexOf(pestana);
+    const otra = orden[(i + (e.key === 'ArrowRight' ? 1 : orden.length - 1)) % orden.length]; ponerPestana(otra); root.querySelector(`#tab-${otra}`).focus();
   });
 
   // El rol pedido en la dirección: si el filtro lo oculta, se muestran todos.
   // EN: The role in the URL: if the filter hides it, show all.
   if (!rolDe(elegido)) elegido = ADMIN;
   if (!filtro.coincide(rolDe(elegido).activo)) filtro.poner('todos');
-  ponerPestana('roles'); pintarArbol(); pintarDetalle();
+  pintarArbol(); pintarDetalle(); contarSolicitudes(); ponerPestana(pestana);
 }

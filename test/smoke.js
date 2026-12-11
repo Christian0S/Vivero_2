@@ -394,12 +394,77 @@ async function comoApp(c, db, sql) {
       && (await pedir(JC.frasco, '/api/categorias', { method: 'POST', body: { nombre: 'Intrusa' } })).status === 403);
     await PERM({ rol: 'jefe_de_bodega', quitar: ['categorias.ver', 'categorias.editar'] });
     await PERM({ rol: 'jefe_de_bodega', otorgar: ['inventario.editar'], quitar: ['proveedores.ver'] });
+    // 6B: control de permisos propios. Lo que alguien se da a su propio rol, o «Aprobar permisos» a cualquier rol, queda
+    // como solicitud que aprueba otra persona; a otros roles rige de inmediato; el Administrador queda fuera de la regla.
+    // EN: 6B: self-granted permissions (or «Aprobar permisos» to any role) become requests; other roles apply at once.
+    await PERM({ rol: 'jefe_de_bodega', otorgar: ['roles.ver', 'roles.permisos'] });
+    const JB = await entrar(emailJefe);
+    const PERMJ = body => pedir(JB.frasco, '/api/admin/permisos', { method: 'PUT', body });
+    const propio = await PERMJ({ rol: 'jefe_de_bodega', otorgar: ['proveedores.ver'] });
+    afirmar('6B: darse un permiso a su propio rol queda como solicitud y no se aplica', propio.status === 200 && propio.json.solicitados.join() === 'proveedores.ver'
+      && propio.json.otorgados.length === 0 && !(await asignadosJ()).split(',').includes('proveedores.ver'), JSON.stringify(propio.json));
+    afirmar('6B: ...y pedirlo otra vez no repite la solicitud', (await PERMJ({ rol: 'jefe_de_bodega', otorgar: ['proveedores.ver'] })).json?.yaPedidos.join() === 'proveedores.ver');
+    const aOtro = await PERMJ({ rol: 'contador', otorgar: ['dashboard.ver'] });
+    afirmar('6B: dar permisos a otro rol rige de inmediato', aOtro.status === 200 && aOtro.json.otorgados.join() === 'dashboard.ver' && !aOtro.json.solicitados.length);
+    const aprobarOtro = await PERMJ({ rol: 'contador', otorgar: ['permisos.aprobar'] });
+    afirmar('6B: dar «Aprobar permisos» a cualquier rol también queda como solicitud', aprobarOtro.json?.solicitados.join() === 'permisos.aprobar', JSON.stringify(aprobarOtro.json));
+    const deAdmin = await PERM({ rol: 'contador', otorgar: ['categorias.ver'] });
+    afirmar('6B: el Administrador queda fuera de la regla: lo que da rige de inmediato', deAdmin.json?.otorgados.join() === 'categorias.ver' && !deAdmin.json.solicitados.length);
+    const solicitudes = async (frasco = A.frasco) => (await pedir(frasco, '/api/admin/permisos')).json.solicitudes;
+    const solJ = (await solicitudes(JB.frasco)).find(x => x.rol === 'jefe_de_bodega' && x.permiso === 'proveedores.ver' && x.estado === 'pendiente');
+    const solC = (await solicitudes()).find(x => x.rol === 'contador' && x.permiso === 'permisos.aprobar' && x.estado === 'pendiente');
+    afirmar('6B: la solicitud se ve con quién la pidió, y quien la pidió no puede aprobarla', solJ?.mia === true && solJ.puedoAprobar === false && solJ.pedidaPorNombre === 'Julio Bodega', JSON.stringify(solJ));
+    afirmar('6B: quien pidió no responde su propia solicitud (403)', (await pedir(JB.frasco, `/api/admin/solicitudes/${solJ.id}/aprobar`, { method: 'POST' })).status === 403);
+    afirmar('6B: los días para aprobar salen de Parámetros (30 al empezar)', (await pedir(A.frasco, '/api/admin/permisos')).json.diasParaAprobar === 30);
+    // Nadie tiene «Aprobar permisos» hace 30 días: aprueba quien lo tiene hace más tiempo (el administrador, 10 días).
+    // EN: Nobody has held it for 30 days: the longest holder (the administrator, 10 days) approves.
+    await idDb.query(`UPDATE "Cuenta" SET "CueRolDes" = now() - CASE "CueRolNom" WHEN 'administrador' THEN interval '10 days' ELSE interval '5 days' END WHERE "CueRolNom" IN ('administrador', 'gerente')`);
+    await idDb.query(`UPDATE "RolPermiso" SET "RolPrmCreEn" = now() - interval '5 days', "RolPrmActEn" = NULL WHERE "RolPrmRolNom" = 'gerente' AND "RolPrmPrmCod" = 'permisos.aprobar'`);
+    const deA = (await solicitudes()).find(x => x.id === solJ.id), deG = (await solicitudes(G2.frasco)).find(x => x.id === solJ.id);
+    const noG = await pedir(G2.frasco, `/api/admin/solicitudes/${solJ.id}/aprobar`, { method: 'POST' });
+    afirmar('6B: si nadie cumple los días, aprueba quien lo tiene hace más tiempo; el Gerente todavía no (403)',
+      deA?.puedoAprobar === true && deG?.puedoAprobar === false && noG.status === 403 && /30 días/.test(noG.json?.error), JSON.stringify([deA?.puedoAprobar, deG?.puedoAprobar, noG.status, noG.json]));
+    // El Gerente lleva 40 días con el permiso y en su rol: ahora él aprueba (y el administrador, recién creado, no).
+    // EN: The Gerente has held it for 40 days in the same role: now they approve (the new administrator does not).
+    await idDb.query(`UPDATE "Cuenta" SET "CueRolDes" = now() - interval '40 days' WHERE "CueRolNom" = 'gerente'`);
+    await idDb.query(`UPDATE "RolPermiso" SET "RolPrmCreEn" = now() - interval '40 days', "RolPrmActEn" = NULL WHERE "RolPrmRolNom" = 'gerente' AND "RolPrmPrmCod" = 'permisos.aprobar'`);
+    afirmar('6B: con 30 días o más en el permiso y en su rol, el Gerente aprueba; el administrador recién creado ya no',
+      (await solicitudes(G2.frasco)).find(x => x.id === solJ.id)?.puedoAprobar === true && (await solicitudes()).find(x => x.id === solJ.id)?.puedoAprobar === false);
+    const campanaG = (await pedir(G2.frasco, '/api/notificaciones')).json.items;
+    afirmar('6B: la campana de quien puede aprobar muestra las solicitudes (no se quitan) y los accesos nuevos que otros dieron a un rol',
+      campanaG.some(i => i.id === `solicitud_permiso:${solJ.id}` && !i.descartable && /Julio Bodega pide/.test(i.detalle))
+      && campanaG.some(i => i.tipo === 'acceso_nuevo' && i.descartable && /Contador/.test(i.titulo) && /Ver la pantalla de inicio/.test(i.detalle)), JSON.stringify(campanaG.filter(i => /solicitud|acceso/.test(i.tipo))));
+    const rechazo = await pedir(G2.frasco, `/api/admin/solicitudes/${solC.id}/rechazar`, { method: 'POST', body: { motivo: 'El contador no aprueba permisos' } });
+    afirmar('6B: rechazar una solicitud (con motivo): el rol no recibe el permiso', rechazo.status === 200 && rechazo.json.estado === 'rechazada'
+      && !(await pedir(A.frasco, '/api/admin/permisos')).json.asignados.some(x => x.rol === 'contador' && x.permiso === 'permisos.aprobar'));
+    const aprobada = await pedir(G2.frasco, `/api/admin/solicitudes/${solJ.id}/aprobar`, { method: 'POST' });
+    afirmar('6B: aprobarla le da el permiso al rol, y rige en el siguiente ingreso', aprobada.status === 200 && (await asignadosJ()).split(',').includes('proveedores.ver')
+      && (await permisosDe((await entrar(emailJefe)).frasco)).includes('proveedores.ver'), JSON.stringify(aprobada.json));
+    afirmar('6B: una solicitud respondida no se vuelve a responder (409)', (await pedir(G2.frasco, `/api/admin/solicitudes/${solJ.id}/rechazar`, { method: 'POST', body: {} })).status === 409);
+    const campanaJ = (await pedir(JB.frasco, '/api/notificaciones')).json.items;
+    afirmar('6B: quien pidió ve la respuesta en la campana (y la puede quitar)', campanaJ.some(i => i.id === `solicitud_respondida:${solJ.id}` && i.descartable && /Aprobaron/.test(i.titulo))
+      && (await pedir(JB.frasco, '/api/notificaciones/quitar', { method: 'POST', body: { id: `solicitud_respondida:${solJ.id}` } })).status === 200);
+    const otraSol = (await PERMJ({ rol: 'jefe_de_bodega', otorgar: ['categorias.ver'] })).json;
+    const idOtra = (await solicitudes(JB.frasco)).find(x => x.permiso === 'categorias.ver' && x.estado === 'pendiente')?.id;
+    afirmar('6B: solo quien pidió retira su solicitud (403 para otro; 200 para quien la pidió) y no se borra',
+      otraSol.solicitados.join() === 'categorias.ver' && (await pedir(G2.frasco, `/api/admin/solicitudes/${idOtra}/retirar`, { method: 'POST' })).status === 403
+      && (await pedir(JB.frasco, `/api/admin/solicitudes/${idOtra}/retirar`, { method: 'POST' })).json?.estado === 'retirada'
+      && (await solicitudes()).find(x => x.id === idOtra)?.estado === 'retirada');
+    const bit = (await idDb.query(`SELECT "BitSegTip" FROM "BitacoraSeguridad" WHERE "BitSegTip" LIKE 'permiso\\_%' AND "BitSegCreEn" > now() - interval '5 minutes'`)).rows.map(x => x.tipo ?? x.BitSegTip);
+    afirmar('6B: cada paso queda en la bitácora (solicitado, aprobado, rechazado, retirado)', ['permiso_solicitado', 'permiso_aprobado', 'permiso_rechazado', 'permiso_retirado'].every(t => bit.includes(t)), bit.join());
+    await idDb.query(`UPDATE "Cuenta" SET "CueRolDes" = now() WHERE "CueRolNom" IN ('administrador', 'gerente')`);
+    await idDb.query(`UPDATE "RolPermiso" SET "RolPrmCreEn" = now() WHERE "RolPrmRolNom" = 'gerente' AND "RolPrmPrmCod" = 'permisos.aprobar'`);
+    await PERM({ rol: 'jefe_de_bodega', quitar: ['roles.ver', 'roles.permisos', 'proveedores.ver'] });
+    await PERM({ rol: 'contador', quitar: ['dashboard.ver', 'categorias.ver'] });
     afirmar('6A.1: el rol Externo solo agrupa: no se asigna a una cuenta (400)', (await pedir(A.frasco, '/api/admin/usuarios', { method: 'POST', body: { email: `test-ext-${sufijo}@vivero.test`, rol: 'externo', nombre: 'A', apellidos: 'B' } })).status === 400);
     afirmar('6A.1: renombrar un rol -> 200; el identificador no cambia', (await RL('PATCH', '/jefe_de_bodega', { etiqueta: 'Jefe de Almacén' })).json?.nombre === 'jefe_de_bodega');
     afirmar('6A.1: ...y la sesión muestra el nombre nuevo', (await pedir((await entrar(emailJefe)).frasco, '/api/me')).json?.rolNombre === 'Jefe de Almacén');
     const conCuentas = await RL('PATCH', '/jefe_de_bodega', { activo: false });
     afirmar('6A.1: no se desactiva un rol con cuentas activas (409, dice cuántas)', conCuentas.status === 409 && /una cuenta activa/.test(conCuentas.json?.error), conCuentas.json?.error);
+    const rolDesde = async () => (await idDb.query('SELECT "CueRolDes" FROM "Cuenta" WHERE "CueId" = $1', [cuentaJefe.json.id])).rows[0];
+    await idDb.query(`UPDATE "Cuenta" SET "CueRolDes" = now() - interval '40 days' WHERE "CueId" = $1`, [cuentaJefe.json.id]);
     await pedir(A.frasco, `/api/admin/usuarios/${cuentaJefe.json.id}`, { method: 'PATCH', body: { rol: 'empleado' } });
+    afirmar('6B: cambiar el rol de una cuenta reinicia desde cuándo tiene su rol (cuenta para poder aprobar permisos)', await (async () => { const f = await rolDesde(); return Date.now() - new Date(f.rol_desde ?? f.CueRolDes).getTime() < 60000; })());
     afirmar('6A.1: no se desactiva un rol con hijos activos (409)', (await RL('PATCH', '/jefe_de_bodega', { activo: false })).status === 409);
     afirmar('6A.1: un rol sin cuentas ni hijos se desactiva (200)', (await RL('PATCH', '/auxiliar_de_bodega', { activo: false })).status === 200 && (await RL('PATCH', '/jefe_de_bodega', { activo: false })).json?.activo === false);
     afirmar('6A.1: un rol desactivado no se asigna (400)', (await pedir(A.frasco, `/api/admin/usuarios/${cuentaJefe.json.id}`, { method: 'PATCH', body: { rol: 'jefe_de_bodega' } })).status === 400);
@@ -1016,13 +1081,13 @@ async function comoApp(c, db, sql) {
     console.log('\n── Parámetros del sistema ──');
     afirmar('gerente NO ve parámetros (403)', (await pedir(G2.frasco, '/api/parametros')).status === 403);
     const par = await pedir(A.frasco, '/api/parametros');
-    afirmar('el administrador ve los parámetros por grupo', par.status === 200 && par.json.length === 19 && par.json.some(p => p.clave === 'empresa.nombre'));
+    afirmar('el administrador ve los parámetros por grupo', par.status === 200 && par.json.length === 20 && par.json.some(p => p.clave === 'empresa.nombre'));
     // La pantalla arma las pestañas con el orden y las ayudas que da la base.
     // EN: The screen builds tabs with the order and help text from the DB.
     {
       const ords = par.json.map(p => p.orden), grupos = [...new Set(par.json.map(p => p.grupo))];
       afirmar('los parámetros llegan ordenados por su orden', ords.every((o, i) => i === 0 || ords[i - 1] <= o), ords.join(','));
-      afirmar('los grupos quedan en el orden previsto', grupos.join('|') === 'Datos de la empresa|Imagen de la empresa|Contacto|Catálogo|Inventario|Pedidos|Alertas', grupos.join('|'));
+      afirmar('los grupos quedan en el orden previsto', grupos.join('|') === 'Datos de la empresa|Imagen de la empresa|Contacto|Catálogo|Inventario|Pedidos|Alertas|Seguridad', grupos.join('|'));
       afirmar('cada parámetro trae su ayuda (o null) y una etiqueta corta', par.json.every(p => 'ayuda' in p && p.descripcion.length <= 45), par.json.filter(p => p.descripcion.length > 45).map(p => p.clave).join(','));
       afirmar('los grupos de un parámetro quedan juntos (sin saltos)', grupos.length === par.json.filter((p, i, a) => i === 0 || a[i - 1].grupo !== p.grupo).length);
     }
