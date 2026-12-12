@@ -12,7 +12,10 @@ export async function mostrar(root, { usuario, vivo }) {
   // Cada botón según su permiso. | EN: Each button by its permission.
   const puede = p => usuario.permisos.includes(p);
   const crear = puede('categorias.crear'), editar = puede('categorias.editar'), desactivar = puede('categorias.desactivar');
-  let cats = await api('/categorias?todas=1');
+  // Unidades de medida para las características numéricas (se eligen de la tabla, 6C.1).
+  // EN: Units of measure for numeric features (picked from the table, 6C.1).
+  const [cats0, unidades] = await Promise.all([api('/categorias?todas=1'), crear || editar ? api('/categorias/unidades') : []]);
+  let cats = cats0;
   if (!vivo()) return;
   root.innerHTML = `<div class="page-head"><div><h1>Categorías</h1><p>Organiza el inventario y define qué datos lleva cada tipo de producto (altura, luz, material…).</p></div>
       ${crear ? '<button class="btn primary" id="nueva" type="button">Nueva categoría</button>' : ''}</div>
@@ -93,7 +96,9 @@ export async function mostrar(root, { usuario, vivo }) {
           <div class="field"><label for="k-tipo">Tipo de dato</label><select class="input" id="k-tipo" ${usada ? 'disabled' : ''}>${Object.entries(TIPOS).map(([v, t]) => `<option value="${v}" ${v === (k?.tipo || 'texto') ? 'selected' : ''}>${t}</option>`).join('')}</select>
             ${usada ? '<span class="hint">No se cambia: ya hay productos con valor.</span>' : ''}</div>
         </div>
-        <div class="field" id="k-uni-campo"><label for="k-uni">Unidad <span class="muted">(opcional: cm, kg, L…)</span></label><input class="input" id="k-uni" maxlength="12" value="${esc(k?.unidad || '')}"></div>
+        <div class="field" id="k-uni-campo"><label for="k-uni">Unidad <span class="muted">(opcional)</span></label><select class="input" id="k-uni">
+          <option value="">Sin unidad</option>${unidades.map(u => `<option value="${u.id}" ${u.id === k?.unidad_id ? 'selected' : ''}>${esc(u.nombre)} (${esc(u.abreviatura)})</option>`).join('')}</select>
+          <span class="hint">Se agregan en Unidades de medida.</span></div>
         <div class="field" id="k-ops-campo"><label for="k-ops">Opciones <span class="muted">(una por línea, de 2 a 20)</span></label><textarea class="input" id="k-ops" rows="4">${esc((k?.opciones || []).join('\n'))}</textarea></div>
         <label class="check"><input type="checkbox" id="k-pub" ${k?.publico === false ? '' : 'checked'}> Mostrar en el catálogo público</label>
         ${k ? `<label class="check"><input type="checkbox" id="k-act" ${k.activo ? 'checked' : ''}> Activa (si la desactivas deja de pedirse y de mostrarse; los valores se conservan)</label>` : ''}
@@ -108,7 +113,7 @@ export async function mostrar(root, { usuario, vivo }) {
     $('form').addEventListener('submit', async e => {
       e.preventDefault(); const boton = e.submitter; boton.disabled = true;
       const tipo = $('#k-tipo').value;
-      const cuerpo = { nombre: $('#k-nom').value, publico: $('#k-pub').checked, unidad: tipo === 'numero' ? $('#k-uni').value : '' };
+      const cuerpo = { nombre: $('#k-nom').value, publico: $('#k-pub').checked, unidad_id: tipo === 'numero' ? Number($('#k-uni').value) || null : null };
       if (!usada) cuerpo.tipo = tipo;
       if (tipo === 'opciones') cuerpo.opciones = $('#k-ops').value.split('\n').map(s => s.trim()).filter(Boolean);
       if (k) cuerpo.activo = $('#k-act').checked;

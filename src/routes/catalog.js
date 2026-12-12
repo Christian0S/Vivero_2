@@ -83,7 +83,8 @@ module.exports = ({ negocio }) => {
       ORDER BY "ProFotPri" DESC, "ProFotCreEn", "ProFotId"`, [id])).map(f => ({ mini: `/api/catalogo/imagenes/${f.mini_id}`, grande: `/api/catalogo/imagenes/${f.grande_id}`, ancho: f.ancho, alto: f.alto }));
     // Características públicas (las internas solo se ven en el inventario).
     // EN: Public features (internal ones only show in inventory).
-    p.caracteristicas = await negocio.all(`SELECT k."CarNom", k."CarTip", k."CarUni", pc."ProCarVal" FROM "Caracteristica" k
+    p.caracteristicas = await negocio.all(`SELECT k."CarNom", k."CarTip", m."UniMedAbr" AS unidad, pc."ProCarVal" FROM "Caracteristica" k
+        LEFT JOIN "UnidadMedida" m ON m."UniMedId" = k."CarUniMedId"
         JOIN "ProductoCaracteristica" pc ON pc."ProCarCarId" = k."CarId" AND pc."ProCarProId" = $1
       WHERE k."CarCatId" = (SELECT "ProCatId" FROM "Producto" WHERE "ProId" = $1) AND k."CarAct" AND k."CarPub" ORDER BY k."CarOrd", k."CarNom"`, [id]);
     res.set('Cache-Control', 'public, max-age=60');

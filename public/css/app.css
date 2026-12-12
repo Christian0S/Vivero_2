@@ -47,6 +47,8 @@ input[type=file]:focus-visible::file-selector-button { outline: 2px solid var(--
 .spinner { width: 1.05em; height: 1.05em; border: 2.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .field { display: grid; gap: .35rem; }
+/* Un campo con hidden se oculta (si no, display: grid le gana). | EN: A hidden field stays hidden (display: grid would win). */
+.field[hidden] { display: none; }
 .field label { font-weight: 600; font-size: .875rem; }
 .input { width: 100%; min-height: 44px; padding: 0 .9rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); }
 .input:focus { border-color: var(--brand-500); outline: 3px solid color-mix(in srgb, var(--brand-500) 25%, transparent); }

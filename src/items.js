@@ -74,21 +74,32 @@ const agregarCategoria = async (t, proveedorId, categoriaId) =>
   !!(await t.get('INSERT INTO "ProveedorCategoria"("PrvCatPrvId", "PrvCatCatId") VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING "PrvCatCatId"', [proveedorId, categoriaId]));
 const repetido = e => e.code === '23505' ? { status: 409, error: 'Ya hay un artículo con ese nombre en este catálogo' } : null;
 
-// por: 'proveedor' (desde «Mis artículos») o 'vivero' (desde la ficha del proveedor).
-// EN: por: 'proveedor' (from «Mis artículos») or 'vivero' (from the supplier card).
-async function crear(negocio, req, empresa, datos, por) {
-  try {
-    return await negocio.tx(async t => {
-      const n = await t.get(`INSERT INTO "ProveedorArticulo"("PrvArtPrvId", "PrvArtCatId", "PrvArtNom", "PrvArtDes", "PrvArtUniMedId", "PrvArtPreUni", "PrvArtCrePor", "PrvArtActPor")
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING "PrvArtId"`, [empresa.id, datos.categoria_id, datos.nombre, datos.descripcion ?? null, datos.unidad_id, datos.precio, req.usuario.id]);
-      await t.run('INSERT INTO "ProveedorArticuloPrecio"("PrvArtPrePrvArtId", "PrvArtPreAnt", "PrvArtPreNue", "PrvArtPreCueId") VALUES ($1, NULL, $2, $3)', [n.id, datos.precio, req.usuario.id]);
-      const categoriaNueva = await agregarCategoria(t, empresa.id, datos.categoria_id);
-      const fila = await uno(t, empresa.id, n.id);
-      await auditar(t, req, empresa.id, 'articulo_creado', { articulo: n.id, nombre: fila.nombre, empresa: empresa.nombre, precio: fila.precio, unidad: fila.unidad, categoria: fila.categoria, categoriaNueva, por });
-      return { fila: { ...fila, categoria_nueva: categoriaNueva } };
-    });
-  } catch (e) { const r = repetido(e); if (r) return r; throw e; }
+// Crea el artículo dentro de una transacción ya abierta (la usa también el Inventario, 6C.1).
+// por: 'proveedor' (desde «Mis artículos»), 'vivero' (desde la ficha del proveedor) o 'inventario' (al guardar un producto).
+// EN: Creates the item inside an open transaction (also used by Inventory, 6C.1). por: who created it.
+async function crearEn(t, req, empresa, datos, por) {
+  const n = await t.get(`INSERT INTO "ProveedorArticulo"("PrvArtPrvId", "PrvArtCatId", "PrvArtNom", "PrvArtDes", "PrvArtUniMedId", "PrvArtPreUni", "PrvArtCrePor", "PrvArtActPor")
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING "PrvArtId"`, [empresa.id, datos.categoria_id, datos.nombre, datos.descripcion ?? null, datos.unidad_id, datos.precio, req.usuario.id]);
+  await t.run('INSERT INTO "ProveedorArticuloPrecio"("PrvArtPrePrvArtId", "PrvArtPreAnt", "PrvArtPreNue", "PrvArtPreCueId") VALUES ($1, NULL, $2, $3)', [n.id, datos.precio, req.usuario.id]);
+  const categoriaNueva = await agregarCategoria(t, empresa.id, datos.categoria_id);
+  const fila = await uno(t, empresa.id, n.id);
+  await auditar(t, req, empresa.id, 'articulo_creado', { articulo: n.id, nombre: fila.nombre, empresa: empresa.nombre, precio: fila.precio, unidad: fila.unidad, categoria: fila.categoria, categoriaNueva, por });
+  return { fila: { ...fila, categoria_nueva: categoriaNueva } };
 }
+async function crear(negocio, req, empresa, datos, por) {
+  try { return await negocio.tx(t => crearEn(t, req, empresa, datos, por)); } catch (e) { const r = repetido(e); if (r) return r; throw e; }
+}
+
+// Nombre que aún no está en el catálogo del proveedor: «base», «base (2)», «base (3)»… (hasta 120 caracteres).
+// EN: A name not yet in the supplier's catalog: «base», «base (2)», «base (3)»… (up to 120 characters).
+async function nombreLibre(t, proveedorId, base) {
+  const raiz = base.trim().replace(/\s+/g, ' ').slice(0, 114).trim();
+  const usados = new Set((await t.all('SELECT lower(btrim("PrvArtNom")) AS n FROM "ProveedorArticulo" WHERE "PrvArtPrvId" = $1', [proveedorId])).map(x => x.n));
+  for (let k = 1; ; k++) { const n = k === 1 ? raiz : `${raiz} (${k})`; if (!usados.has(n.toLowerCase())) return n; }
+}
+// La unidad por defecto de un artículo nuevo: «Unidad» (o la primera, si la renombraron).
+// EN: Default unit for a new item: «Unidad» (or the first one, if renamed).
+const unidadPorDefecto = async t => (await t.get(`SELECT "UniMedId" FROM "UnidadMedida" ORDER BY lower(btrim("UniMedNom")) = 'unidad' DESC, "UniMedId" LIMIT 1`)).id;
 
 async function actualizar(negocio, req, empresa, id, datos, por) {
   try {
@@ -129,4 +140,4 @@ async function cambiarFoto(negocio, req, empresa, id, quitar) {
   return { fila: await uno(negocio, empresa.id, id) };
 }
 
-module.exports = { listar, uno, unidades, validar, crear, actualizar, precios, cambiarFoto };
+module.exports = { listar, uno, unidades, validar, crear, crearEn, nombreLibre, unidadPorDefecto, actualizar, precios, cambiarFoto };

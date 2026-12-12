@@ -11,6 +11,7 @@ const { precioSugerido, gananciaDesdePrecio } = require('../../shared/prices');
 const almacen = require('../storage');
 const repos = require('../repositories');
 const logos = require('../logos');
+const articulos = require('../items');
 
 // Fotos: el navegador manda la grande y la miniatura ya reducidas, en WebP, en un solo envío
 // (primero la miniatura; la cabecera X-Mini-Bytes dice dónde termina). El servidor valida, limpia y guarda.
@@ -176,14 +177,36 @@ module.exports = ({ negocio }) => {
     }
     return cambios;
   }
-  const leerCaracteristicas = (id, soloPublicas = false) => negocio.all(`SELECT k."CarId", k."CarNom", k."CarTip", k."CarUni", pc."ProCarVal" FROM "Producto" p
+  const leerCaracteristicas = (id, soloPublicas = false) => negocio.all(`SELECT k."CarId", k."CarNom", k."CarTip", m."UniMedAbr" AS unidad, pc."ProCarVal" FROM "Producto" p
       JOIN "Caracteristica" k ON k."CarCatId" = p."ProCatId" AND k."CarAct" ${soloPublicas ? 'AND k."CarPub"' : ''}
+      LEFT JOIN "UnidadMedida" m ON m."UniMedId" = k."CarUniMedId"
       JOIN "ProductoCaracteristica" pc ON pc."ProCarProId" = p."ProId" AND pc."ProCarCarId" = k."CarId"
     WHERE p."ProId" = $1 ORDER BY k."CarOrd", k."CarNom"`, [id]);
+  // Artículo nuevo en el catálogo del proveedor hecho con el producto (6C.1): su nombre (sin repetir en ese catálogo),
+  // su categoría, su descripción (o sus características con unidad), la unidad «Unidad» y como precio el costo
+  // unitario (1 si es 0). Devuelve el id del artículo y su nombre.
+  // EN: New supplier catalog item made from the product (6C.1). Returns the item id and name.
+  async function articuloDesdeProducto(t, req, proveedorId, productoId, p) {
+    const v = await t.get('SELECT "PrvId", "PrvNom" FROM "Proveedor" WHERE "PrvId" = $1', [proveedorId]);
+    let descripcion = p.descripcion?.trim();
+    if (!descripcion) {
+      const cars = await t.all(`SELECT k."CarNom", k."CarTip", m."UniMedAbr" AS unidad, pc."ProCarVal" FROM "ProductoCaracteristica" pc
+          JOIN "Caracteristica" k ON k."CarId" = pc."ProCarCarId" AND k."CarAct" LEFT JOIN "UnidadMedida" m ON m."UniMedId" = k."CarUniMedId"
+        WHERE pc."ProCarProId" = $1 AND btrim(pc."ProCarVal") <> '' ORDER BY k."CarOrd", k."CarNom"`, [productoId]);
+      descripcion = cars.map(k => `${k.nombre}: ${k.tipo === 'si_no' ? (k.valor === 'si' ? 'Sí' : 'No') : k.unidad ? `${k.valor} ${k.unidad}` : k.valor}`).join(' · ');
+    }
+    const datos = { nombre: await articulos.nombreLibre(t, v.id, p.nombre), categoria_id: p.categoria_id, descripcion: descripcion?.slice(0, 500) || null,
+      unidad_id: await articulos.unidadPorDefecto(t), precio: Number(p.precio_base) > 0 ? Number(p.precio_base) : 1 };
+    const { fila } = await articulos.crearEn(t, req, v, datos, 'inventario');
+    return { id: fila.id, nombre: fila.nombre, proveedor: v.nombre, categoriaNueva: fila.categoria_nueva };
+  }
+
   // Guarda la lista de proveedores del producto dentro de la transacción. Nada se borra: el que sale queda inactivo y
-  // si vuelve se activa la misma fila. Cada proveedor recibe la categoría del producto si aún no la tenía. Devuelve {
-  // cambio: [antes, después] | null, categorias: [proveedores a los que se agregó la categoría] }.
-  async function guardarProveedores(t, req, id, categoriaId, lista) {
+  // si vuelve se activa la misma fila. Cada proveedor recibe la categoría del producto si aún no la tenía. El proveedor
+  // sin artículo enlazado recibe uno hecho con el producto (6C.1). Devuelve { cambio: [antes, después] | null,
+  // categorias: [proveedores a los que se agregó la categoría], creados: [{ proveedor, articulo }] }.
+  async function guardarProveedores(t, req, id, producto, lista) {
+    const categoriaId = producto.categoria_id, creados = [];
     const filas = await t.all(`SELECT a."AbaId", a."AbaPrvId", a."AbaPrvArtId", a."AbaAct", v."PrvNom", x."PrvArtNom" FROM "Abastecimiento" a
       JOIN "Proveedor" v ON v."PrvId" = a."AbaPrvId" LEFT JOIN "ProveedorArticulo" x ON x."PrvArtId" = a."AbaPrvArtId" WHERE a."AbaProId" = $1`, [id]);
     const porProv = new Map(filas.map(f => [f.proveedor_id, f]));
@@ -193,6 +216,13 @@ module.exports = ({ negocio }) => {
     const antes = await texto();
     if (lista) {
       for (const x of lista) {
+        // Sin artículo: conserva el que ya tenía enlazado; si nunca tuvo, se le crea uno con el producto.
+        // EN: No item: keep the one already linked; if it never had one, create it from the product.
+        if (!x.articulo_id && porProv.get(x.proveedor_id)?.articulo_id) x.articulo_id = porProv.get(x.proveedor_id).articulo_id;
+        if (!x.articulo_id) {
+          const a = await articuloDesdeProducto(t, req, x.proveedor_id, id, producto);
+          x.articulo_id = a.id; creados.push({ proveedor: a.proveedor, articulo: a.nombre, categoriaNueva: a.categoriaNueva });
+        }
         const f = porProv.get(x.proveedor_id);
         if (!f) await t.run('INSERT INTO "Abastecimiento"("AbaProId", "AbaPrvId", "AbaPrvArtId", "AbaCrePor", "AbaActPor") VALUES ($1, $2, $3, $4, $4)', [id, x.proveedor_id, x.articulo_id, req.usuario.id]);
         else if (!f.activo || f.articulo_id !== x.articulo_id)
@@ -206,9 +236,11 @@ module.exports = ({ negocio }) => {
     // EN: The product's category is added to each active supplier in the list that lacks it.
     const agregadas = await t.all(`INSERT INTO "ProveedorCategoria"("PrvCatPrvId", "PrvCatCatId")
         SELECT a."AbaPrvId", $2 FROM "Abastecimiento" a WHERE a."AbaProId" = $1 AND a."AbaAct" ON CONFLICT DO NOTHING RETURNING "PrvCatPrvId"`, [id, categoriaId]);
-    const categorias = agregadas.length ? (await t.all('SELECT "PrvNom" FROM "Proveedor" WHERE "PrvId" = ANY($1::int[]) ORDER BY "PrvNom"', [agregadas.map(x => x.proveedor_id)])).map(x => x.nombre) : [];
+    // También cuenta la categoría que recibió el proveedor al crearle el artículo. | EN: Also counts the one added with the new item.
+    const categorias = [...new Set([...(agregadas.length ? (await t.all('SELECT "PrvNom" FROM "Proveedor" WHERE "PrvId" = ANY($1::int[])', [agregadas.map(x => x.proveedor_id)])).map(x => x.nombre) : []),
+      ...creados.filter(x => x.categoriaNueva).map(x => x.proveedor)])].sort((a, b) => a.localeCompare(b, 'es'));
     const despues = await texto();
-    return { cambio: antes !== despues ? [antes, despues] : null, categorias };
+    return { cambio: antes !== despues ? [antes, despues] : null, categorias, creados: creados.map(({ proveedor, articulo }) => ({ proveedor, articulo })) };
   }
   const auditar = (t, req, accion, id, detalle) => t.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudEntId", "AudDet") VALUES ($1,$2,'producto',$3,$4)`, [req.usuario.id, accion, id, detalle]);
 
@@ -243,19 +275,19 @@ module.exports = ({ negocio }) => {
     if (!verCostos(req)) return res.status(403).json({ error: 'Crear un producto pide también ver costos: el costo y la ganancia se llenan al crearlo' });
     const { error, datos, imagen, valores, proveedores } = await validar(negocio, req.body || {}, null);
     if (error) return res.status(400).json({ error });
-    let categorias = [];
+    let categorias = [], creados = [];
     const id = await negocio.tx(async t => {
       const n = await t.get(`INSERT INTO "Producto"("ProNom", "ProDes", "ProCatId", "ProPreBas", "ProPctGan", "ProPctIva", "ProPreVen", "ProSto", "ProStoMin", "ProCrePor", "ProActPor", "ProImaUrl", "ProAli", "ProCosTra")
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11,$12,$13) RETURNING "ProId"`,
         [datos.nombre, datos.descripcion, datos.categoria_id, datos.precio_base, datos.pct_ganancia, datos.pct_iva, datos.precio_venta, datos.stock, datos.stock_minimo, req.usuario.id, imagen, datos.alias, datos.costo_transporte]);
       const car = await guardarCaracteristicas(t, n.id, datos.categoria_id, valores);
-      const prov = await guardarProveedores(t, req, n.id, datos.categoria_id, proveedores || []);
-      categorias = prov.categorias;
+      const prov = await guardarProveedores(t, req, n.id, datos, proveedores || []);
+      categorias = prov.categorias; creados = prov.creados;
       await auditar(t, req, 'producto_creado', n.id, JSON.stringify({ ...datos, proveedores: prov.cambio?.[1] ?? null, ...(categorias.length ? { categoria_agregada_a: categorias } : {}),
-        ...(Object.keys(car).length ? { caracteristicas: car } : {}) }));
+        ...(creados.length ? { articulos_creados: creados } : {}), ...(Object.keys(car).length ? { caracteristicas: car } : {}) }));
       return n.id;
     });
-    res.status(201).json({ ...(await fila(id, req)), categoria_agregada_a: categorias });
+    res.status(201).json({ ...(await fila(id, req)), categoria_agregada_a: categorias, articulos_creados: creados });
   });
 
   r.put('/:id', editar, async (req, res) => {
@@ -275,13 +307,14 @@ module.exports = ({ negocio }) => {
     if (!verCostos(req)) datos.pct_ganancia = Number(antes.pct_ganancia);
     const cambios = {};
     for (const k of CAMPOS) if (String(antes[k] ?? null) !== String(datos[k] ?? null)) cambios[k] = [antes[k], datos[k]];
-    let categorias = [];
+    let categorias = [], creados = [];
     await negocio.tx(async t => {
       const car = await guardarCaracteristicas(t, id, datos.categoria_id, valores);
       if (Object.keys(car).length) cambios.caracteristicas = car;
-      const prov = await guardarProveedores(t, req, id, datos.categoria_id, proveedores);
+      const prov = await guardarProveedores(t, req, id, datos, proveedores);
       if (prov.cambio) cambios.proveedores = prov.cambio;
-      categorias = prov.categorias;
+      categorias = prov.categorias; creados = prov.creados;
+      if (creados.length) cambios.articulos_creados = creados;
       if (categorias.length) cambios.categoria_agregada_a = categorias;
       // Guardar sin cambios no ensucia la auditoría. | EN: Saving with no changes does not clutter the audit log.
       if (!Object.keys(cambios).length) return;
@@ -294,7 +327,7 @@ module.exports = ({ negocio }) => {
       // Cada campo: [antes, después]. | EN: Each field: [before, after].
       await auditar(t, req, 'producto_modificado', id, JSON.stringify(cambios));
     });
-    res.json({ ...(await fila(id, req)), categoria_agregada_a: categorias });
+    res.json({ ...(await fila(id, req)), categoria_agregada_a: categorias, articulos_creados: creados });
   });
 
   // Características del producto con su valor (para el detalle y el formulario).

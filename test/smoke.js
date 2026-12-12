@@ -632,10 +632,20 @@ async function comoApp(c, db, sql) {
     afirmar('característica de lista con una sola opción -> 400; tipo inválido -> 400', (await C_(G2.frasco, 'POST', `/${nc.json.id}/caracteristicas`, { nombre: 'Prueba Color', tipo: 'opciones', opciones: ['Rojo'] })).status === 400
       && (await C_(G2.frasco, 'POST', `/${nc.json.id}/caracteristicas`, { nombre: 'Prueba Raro', tipo: 'fecha' })).status === 400);
     const catProd = (await ngDb.query('SELECT "ProCatId" FROM "Producto" WHERE "ProId" = $1', [pid])).rows[0].categoria_id;
-    const ka = await C_(G2.frasco, 'POST', `/${catProd}/caracteristicas`, { nombre: 'Prueba Altura', tipo: 'numero', unidad: 'cm' });
+    // 6C.1: la unidad se elige de la tabla Unidades de medida (por id). | EN: The unit is picked from the table (by id).
+    const uniCm = (await ngDb.query(`SELECT "UniMedId" FROM "UnidadMedida" WHERE "UniMedAbr" = 'cm'`)).rows[0]?.id;
+    afirmar('6C.1: la migración pasó «cm» de las características a la tabla («Centímetro») y ya no hay unidad escrita a mano',
+      !!uniCm && (await ngDb.query(`SELECT 1 FROM information_schema.columns WHERE table_name = 'Caracteristica' AND column_name = 'CarUni'`)).rowCount === 0
+      && (await ngDb.query(`SELECT 1 FROM "UnidadMedida" WHERE "UniMedId" = $1 AND "UniMedNom" = 'Centímetro'`, [uniCm])).rowCount === 1);
+    const unidadesCat = await C_(G2.frasco, 'GET', '/unidades');
+    afirmar('6C.1: el formulario de características trae la lista de unidades; el empleado no (403)', unidadesCat.status === 200 && unidadesCat.json.some(u => u.id === uniCm && u.abreviatura === 'cm')
+      && (await C_(E.frasco, 'GET', '/unidades')).status === 403);
+    afirmar('6C.1: unidad escrita a mano o que no existe -> 400', (await C_(G2.frasco, 'POST', `/${catProd}/caracteristicas`, { nombre: 'Prueba Ancho', tipo: 'numero', unidad: 'cm' })).status === 400
+      && (await C_(G2.frasco, 'POST', `/${catProd}/caracteristicas`, { nombre: 'Prueba Ancho', tipo: 'numero', unidad_id: 999999 })).status === 400);
+    const ka = await C_(G2.frasco, 'POST', `/${catProd}/caracteristicas`, { nombre: 'Prueba Altura', tipo: 'numero', unidad_id: uniCm });
     const kb = await C_(G2.frasco, 'POST', `/${catProd}/caracteristicas`, { nombre: 'Prueba Luz', tipo: 'opciones', opciones: ['Sol', 'Sombra'], publico: false });
     const kAlt = ka.json?.caracteristicas.find(k => k.nombre === 'Prueba Altura'), kLuz = kb.json?.caracteristicas.find(k => k.nombre === 'Prueba Luz');
-    afirmar('agregar características (número con unidad y lista interna) -> 201', ka.status === 201 && kb.status === 201 && kAlt?.unidad === 'cm' && kLuz?.publico === false);
+    afirmar('agregar características (número con unidad y lista interna) -> 201', ka.status === 201 && kb.status === 201 && kAlt?.unidad === 'cm' && kAlt?.unidad_id === uniCm && kLuz?.publico === false);
     const conCar = body => P_(G2.frasco, 'PUT', `/${pid}`, { ...prodBase, precio_base: 20000, stock: 50, ...body });
     afirmar('valor inválido en una característica -> 400 (opción que no existe, número negativo, característica de otra categoría)',
       (await conCar({ caracteristicas: { [kLuz.id]: 'Lluvia' } })).status === 400 && (await conCar({ caracteristicas: { [kAlt.id]: -3 } })).status === 400
@@ -1337,6 +1347,10 @@ async function comoApp(c, db, sql) {
       afirmar('5A: el formulario de productos sabe todas las categorías de cada proveedor', (await H(G2.frasco, 'GET', '/api/productos/opciones')).json.proveedores.find(v => v.id === pA.id)?.categorias.includes(otraCat));
       await ngDb.query('DELETE FROM "Abastecimiento" WHERE "AbaProId" = $1', [prodOtra.json?.id ?? 0]);
       await ngDb.query('DELETE FROM "Producto" WHERE "ProId" = $1', [prodOtra.json?.id ?? 0]);
+      // 6C.1: el producto le creó un artículo en esa categoría; sin él, la categoría queda libre.
+      // EN: 6C.1: the product created an item in that category; without it, the category is free.
+      await ngDb.query('DELETE FROM "ProveedorArticuloPrecio" WHERE "PrvArtPrePrvArtId" IN (SELECT "PrvArtId" FROM "ProveedorArticulo" WHERE "PrvArtPrvId" = $1 AND "PrvArtCatId" = $2)', [pA.id, otraCat]);
+      await ngDb.query('DELETE FROM "ProveedorArticulo" WHERE "PrvArtPrvId" = $1 AND "PrvArtCatId" = $2', [pA.id, otraCat]);
       const unaCat = await H(G2.frasco, 'PUT', `/api/proveedores/${pA.id}`, { categorias: [pA.categoria_id] });
       afirmar('5A: sin productos de esa categoría, ya se puede quitar', unaCat.status === 200 && unaCat.json.categorias.length === 1);
       afirmar('el administrador también edita proveedores', (await H(A.frasco, 'PUT', `/api/proveedores/${pB.id}`, { ciudad: 'Cali' })).status === 200);
@@ -1739,7 +1753,7 @@ async function comoApp(c, db, sql) {
       {
         const U = (metodo, ruta = '', body, frasco = A.frasco) => pedir(frasco, `/api/unidades${ruta}`, { method: metodo, body });
         const lista = (await U('GET')).json;
-        afirmar('6C: la lista de Parámetros pasó a la tabla, en su orden y con su abreviatura', lista.map(u => `${u.nombre}:${u.abreviatura}`).join(',') === 'Unidad:und,Docena:doc,Bulto:bto,Kilo:kg,Litro:L,Metro:m'
+        afirmar('6C: la lista de Parámetros pasó a la tabla, en su orden y con su abreviatura', lista.map(u => `${u.nombre}:${u.abreviatura}`).join(',') === 'Unidad:und,Docena:doc,Bulto:bto,Kilo:kg,Litro:L,Metro:m,Centímetro:cm'
           && lista.find(u => u.nombre === 'Bulto').articulos >= 1, JSON.stringify(lista));
         afirmar('6C: el parámetro viejo ya no existe y el artículo ya no guarda la unidad como texto',
           !(await ngDb.query(`SELECT 1 FROM "Parametro" WHERE "ParCla" = 'proveedores.unidades'`)).rowCount
@@ -1824,13 +1838,16 @@ async function comoApp(c, db, sql) {
       afirmar('5B.15: ...y el detalle de Z ya no lo muestra', !(await pedir(G2.frasco, `/api/proveedores/${Z.id}/productos`)).json.some(x => x.id === pa.json.id));
       const vuelve = await PB('PUT', `/${pa.json.id}`, { ...base, proveedores: [{ proveedor_id: X.id, articulo_id: artX.json.id }, { proveedor_id: Z.id }] });
       afirmar('5B.15: si vuelve, se activa la misma fila (sin duplicar)', vuelve.status === 200 && (await ngDb.query('SELECT count(*)::int n FROM "Abastecimiento" WHERE "AbaProId" = $1 AND "AbaPrvId" = $2', [pa.json.id, Z.id])).rows[0].n === 1
-        && vuelve.json.proveedores.find(x => x.proveedor_id === Z.id).articulo_id === null);
+        && vuelve.json.proveedores.find(x => x.proveedor_id === Z.id).articulo_id === artZ.json.id);
+      afirmar('6C.1: al volver sin indicar artículo, conserva el que tenía enlazado (no crea otro)', (await ngDb.query('SELECT count(*)::int n FROM "ProveedorArticulo" WHERE "PrvArtPrvId" = $1', [Z.id])).rows[0].n === 1);
       const aud = (await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'producto_modificado' AND "AudEntId" = $1 ORDER BY "AudId" DESC LIMIT 1`, [String(pa.json.id)])).rows[0];
       afirmar('5B.15: el cambio de proveedores queda en la auditoría (antes y después)', !!aud && JSON.parse(aud.detalle).proveedores?.length === 2, aud?.detalle);
       const nada = await PB('PUT', `/${pa.json.id}`, { ...base });
       afirmar('5B.15: sin enviar «proveedores» al editar, se conservan', nada.status === 200 && nada.json.proveedores.length === 2);
-      await pedir(G2.frasco, `/api/proveedores/${Z.id}/articulos/${artZ.json.id}`, { method: 'PUT', body: { activo: false } });
-      const artOff = await PB('PUT', `/${pa.json.id}`, { ...base, proveedores: [{ proveedor_id: X.id, articulo_id: artX.json.id }, { proveedor_id: Z.id, articulo_id: artZ.json.id }] });
+      // Un artículo inactivo que no estaba enlazado no se puede enlazar. | EN: An inactive item not already linked cannot be linked.
+      const artZ2 = (await pedir(G2.frasco, `/api/proveedores/${Z.id}/articulos`, { method: 'POST', body: { nombre: 'Prueba Planta A (otra)', categoria_id: X.categoria_id, unidad_id: UNI.Unidad, precio: 7000 } })).json;
+      await pedir(G2.frasco, `/api/proveedores/${Z.id}/articulos/${artZ2.id}`, { method: 'PUT', body: { activo: false } });
+      const artOff = await PB('PUT', `/${pa.json.id}`, { ...base, proveedores: [{ proveedor_id: X.id, articulo_id: artX.json.id }, { proveedor_id: Z.id, articulo_id: artZ2.id }] });
       afirmar('5B.15: no se enlaza un artículo inactivo', artOff.status === 400 && /inactivo/.test(artOff.json?.error), artOff.json?.error);
       afirmar('5B.15: la app no puede borrar filas de Abastecimiento (permisos de la base)', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "Abastecimiento"')).ok
         && !(await comoApp(cfg.negocio, cfg.negocio.database, 'UPDATE "Abastecimiento" SET "AbaProId" = 1')).ok);
@@ -1838,6 +1855,31 @@ async function comoApp(c, db, sql) {
       const catsZ = (await ngDb.query('SELECT "PrvCatCatId" FROM "ProveedorCategoria" WHERE "PrvCatPrvId" = $1', [Z.id])).rows.map(x => x.categoria_id).filter(c => c !== X.categoria_id);
       const quitarCat = await pedir(G2.frasco, `/api/proveedores/${Z.id}`, { method: 'PUT', body: { categorias: [Z.categoria_id, ...catsZ.filter(c => c !== Z.categoria_id)] } });
       afirmar('5B.15: a Z no se le quita la categoría de un producto que suministra', quitarCat.status === 400 && /producto/.test(quitarCat.json?.error), quitarCat.json?.error);
+
+      // 6C.1: el proveedor sin artículo enlazado recibe uno hecho con el producto.
+      // EN: 6C.1: a supplier without a linked item gets one made from the product.
+      const artDe = nombre => ngDb.query(`SELECT a."PrvArtId" AS art, a."PrvArtCatId" AS cat, a."PrvArtDes" AS des, a."PrvArtPreUni"::float AS pre, m."UniMedNom" AS uni
+        FROM "ProveedorArticulo" a JOIN "UnidadMedida" m ON m."UniMedId" = a."PrvArtUniMedId" WHERE a."PrvArtPrvId" = $1 AND a."PrvArtNom" = $2`, [X.id, nombre]).then(r => r.rows[0]);
+      const auto = await PB('POST', '', { ...base, nombre: 'Prueba Catálogo Auto', descripcion: 'Planta de prueba para el catálogo', precio_base: 12345, costo_transporte: 500, proveedores: [{ proveedor_id: X.id }] });
+      const artAuto = await artDe('Prueba Catálogo Auto');
+      afirmar('6C.1: al guardar un producto, el proveedor sin artículo recibe uno: nombre, categoría y descripción del producto, «Unidad» y el costo unitario (sin transporte)',
+        auto.status === 201 && !!artAuto && artAuto.cat === base.categoria_id && artAuto.des === 'Planta de prueba para el catálogo' && artAuto.pre === 12345 && artAuto.uni === 'Unidad'
+        && auto.json.proveedores[0].articulo_id === artAuto.art, JSON.stringify({ e: auto.json?.error, artAuto }));
+      afirmar('6C.1: la respuesta dice a qué catálogo se agregó', JSON.stringify(auto.json.articulos_creados) === JSON.stringify([{ proveedor: X.nombre, articulo: 'Prueba Catálogo Auto' }]), JSON.stringify(auto.json.articulos_creados));
+      afirmar('6C.1: queda su primer precio en el historial y en la auditoría del proveedor («por inventario»)',
+        (await ngDb.query('SELECT 1 FROM "ProveedorArticuloPrecio" WHERE "PrvArtPrePrvArtId" = $1', [artAuto?.art ?? 0])).rowCount === 1
+        && (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'articulo_creado' AND "AudEnt" = 'proveedor' AND "AudDet" LIKE '%"por":"inventario"%' AND "AudDet" LIKE $1`, [`%"articulo":${artAuto?.art}%`])).rowCount === 1);
+      afirmar('6C.1: al editar sin cambiar proveedores no se crea otro artículo', (await PB('PUT', `/${auto.json.id}`, { ...base, nombre: 'Prueba Catálogo Auto', descripcion: 'Planta de prueba para el catálogo', precio_base: 12345, costo_transporte: 500, proveedores: [{ proveedor_id: X.id }] })).status === 200
+        && (await ngDb.query(`SELECT count(*)::int n FROM "ProveedorArticulo" WHERE "PrvArtPrvId" = $1 AND "PrvArtNom" LIKE 'Prueba Catálogo Auto%'`, [X.id])).rows[0].n === 1);
+      const gemelo = await PB('POST', '', { ...base, nombre: 'Prueba Catálogo Auto', precio_base: 0, proveedores: [{ proveedor_id: X.id }] });
+      const artGemelo = await artDe('Prueba Catálogo Auto (2)');
+      afirmar('6C.1: si el nombre ya está en el catálogo, el nuevo lleva « (2)»; con costo 0, el precio queda en 1', gemelo.status === 201 && !!artGemelo && artGemelo.pre === 1
+        && gemelo.json.proveedores[0].articulo_id === artGemelo.art, JSON.stringify({ e: gemelo.json?.error, artGemelo }));
+      const kNum = (await ngDb.query(`SELECT k."CarId" AS kid, k."CarCatId" AS kcat, k."CarNom" AS knom, m."UniMedAbr" AS kabr FROM "Caracteristica" k JOIN "UnidadMedida" m ON m."UniMedId" = k."CarUniMedId"
+        WHERE k."CarTip" = 'numero' AND k."CarAct" AND k."CarNom" NOT LIKE 'Prueba%' ORDER BY k."CarId" LIMIT 1`)).rows[0];
+      const sinDes = await PB('POST', '', { ...base, nombre: 'Prueba Sin Descripción', categoria_id: kNum.kcat, descripcion: '', caracteristicas: { [kNum.kid]: 45 }, proveedores: [{ proveedor_id: X.id }] });
+      afirmar('6C.1: sin descripción, el artículo lleva las características del producto con su unidad', sinDes.status === 201 && (await artDe('Prueba Sin Descripción'))?.des === `${kNum.knom}: 45 ${kNum.kabr}`,
+        JSON.stringify({ e: sinDes.json?.error, a: await artDe('Prueba Sin Descripción') }));
       await ngDb.query(`DELETE FROM "ProveedorArticuloPrecio" WHERE "PrvArtPrePrvArtId" IN (SELECT "PrvArtId" FROM "ProveedorArticulo" WHERE "PrvArtNom" LIKE 'Prueba %')`);
     }
 

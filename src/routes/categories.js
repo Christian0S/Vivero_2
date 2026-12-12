@@ -15,7 +15,7 @@ const idValido = s => (/^[1-9][0-9]{0,9}$/.test(s) && Number(s) <= 2147483647 ? 
 // Valida una característica; devuelve { error } o { datos } con solo los campos recibidos.
 // EN: Validates a feature; returns { error } or { datos } with only the given fields.
 function validarCaracteristica(b, actual) {
-  const permitidos = ['nombre', 'tipo', 'unidad', 'opciones', 'orden', 'publico', 'activo'];
+  const permitidos = ['nombre', 'tipo', 'unidad_id', 'opciones', 'orden', 'publico', 'activo'];
   const extra = Object.keys(b).filter(k => !permitidos.includes(k));
   if (extra.length) return { error: `Campo no permitido: ${extra.join(', ')}` };
   const d = {};
@@ -23,7 +23,9 @@ function validarCaracteristica(b, actual) {
   const tipo = 'tipo' in b ? b.tipo : actual?.tipo;
   if (!TIPOS.includes(tipo)) return { error: 'Elige un tipo válido: texto, número, lista de opciones o sí/no' };
   if ('tipo' in b) d.tipo = tipo;
-  if ('unidad' in b) { const u = V.opcional(b.unidad, 12); if (u === null) return { error: 'La unidad admite hasta 12 caracteres (ej. cm, kg)' }; d.unidad = u || null; }
+  // La unidad es una de la tabla Unidades de medida (por id) o ninguna; que exista lo revisa unidadExiste.
+  // EN: The unit is one from the Units of measure table (by id) or none; unidadExiste checks it exists.
+  if ('unidad_id' in b) { if (b.unidad_id !== null && !(Number.isInteger(b.unidad_id) && b.unidad_id > 0 && b.unidad_id <= 2147483647)) return { error: 'Elige una unidad de la lista' }; d.unidad_id = b.unidad_id; }
   if (tipo === 'opciones') {
     if ('opciones' in b || !actual?.opciones) {
       if (!Array.isArray(b.opciones)) return { error: 'Escribe las opciones de la lista' };
@@ -47,9 +49,9 @@ module.exports = ({ negocio }) => {
         (SELECT count(*)::int FROM "Producto" p WHERE p."ProCatId" = c."CatId" AND p."ProAct") AS productos,
         (SELECT count(*)::int FROM "ProveedorCategoria" pc JOIN "Proveedor" v ON v."PrvId" = pc."PrvCatPrvId" WHERE pc."PrvCatCatId" = c."CatId" AND v."PrvAct") AS proveedores
       FROM "Categoria" c ${todas ? '' : 'WHERE c."CatAct"'} ORDER BY c."CatNom"`);
-    const cars = await negocio.all(`SELECT "CarId", "CarCatId", "CarNom", "CarTip", "CarUni", "CarOpc", "CarOrd", "CarPub", "CarAct",
+    const cars = await negocio.all(`SELECT k."CarId", k."CarCatId", k."CarNom", k."CarTip", k."CarUniMedId", m."UniMedAbr" AS unidad, k."CarOpc", k."CarOrd", k."CarPub", k."CarAct",
         (SELECT count(*)::int FROM "ProductoCaracteristica" pc WHERE pc."ProCarCarId" = k."CarId") AS usos
-      FROM "Caracteristica" k ${todas ? '' : 'WHERE k."CarAct"'} ORDER BY "CarOrd", "CarNom"`);
+      FROM "Caracteristica" k LEFT JOIN "UnidadMedida" m ON m."UniMedId" = k."CarUniMedId" ${todas ? '' : 'WHERE k."CarAct"'} ORDER BY k."CarOrd", k."CarNom"`);
     // imagen_url = la que se ve (subida → instalación → genérica; «v» cambia al subir otra); imagen_base = sin la
     // subida; imagen_propia: si tiene una subida (se puede quitar).
     return cats.map(({ imagen_archivo, ...c }) => ({ ...c, imagen_url: `${logos.urlCategoria(c.id)}?v=${logos.version(imagen_archivo)}`,
@@ -127,17 +129,24 @@ module.exports = ({ negocio }) => {
   r.put('/:id/imagen', editar, logos.cuerpo, imagen(false));
   r.delete('/:id/imagen', editar, imagen(true));
 
+  // Unidades para el formulario de características (sin pedir el permiso de la pantalla Unidades).
+  // EN: Units for the feature form (without the Units screen permission).
+  r.get('/unidades', exigirPermiso('categorias.crear', 'categorias.editar'), async (req, res) =>
+    res.json(await negocio.all('SELECT "UniMedId", "UniMedNom", "UniMedAbr" FROM "UnidadMedida" ORDER BY "UniMedNom"')));
+  const unidadExiste = async datos => datos.unidad_id == null || !!(await negocio.get('SELECT 1 FROM "UnidadMedida" WHERE "UniMedId" = $1', [datos.unidad_id]));
+
   r.post('/:id/caracteristicas', editar, async (req, res) => {
     const id = idValido(req.params.id);
     if (!id || !(await negocio.get('SELECT 1 FROM "Categoria" WHERE "CatId" = $1', [id]))) return res.status(404).json({ error: 'La categoría no existe' });
     const { error, datos } = validarCaracteristica(req.body || {}, null);
     if (error) return res.status(400).json({ error });
+    if (!(await unidadExiste(datos))) return res.status(400).json({ error: 'Elige una unidad de la lista' });
     if (await negocio.get('SELECT 1 FROM "Caracteristica" WHERE "CarCatId" = $1 AND lower("CarNom") = lower($2)', [id, datos.nombre]))
       return res.status(409).json({ error: 'Esta categoría ya tiene una característica con ese nombre' });
     await negocio.tx(async t => {
       const orden = datos.orden ?? (await t.get('SELECT coalesce(max("CarOrd"), 0) + 1 AS o FROM "Caracteristica" WHERE "CarCatId" = $1', [id])).o;
-      const k = await t.get(`INSERT INTO "Caracteristica"("CarCatId", "CarNom", "CarTip", "CarUni", "CarOpc", "CarOrd", "CarPub") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "CarId"`,
-        [id, datos.nombre, datos.tipo, datos.unidad ?? null, datos.opciones ?? null, orden, datos.publico ?? true]);
+      const k = await t.get(`INSERT INTO "Caracteristica"("CarCatId", "CarNom", "CarTip", "CarUniMedId", "CarOpc", "CarOrd", "CarPub") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "CarId"`,
+        [id, datos.nombre, datos.tipo, datos.unidad_id ?? null, datos.opciones ?? null, orden, datos.publico ?? true]);
       await auditar(t, req, 'caracteristica_creada', id, { caracteristica: k.id, ...datos });
     });
     res.status(201).json((await listar(true)).find(c => c.id === id));
@@ -149,6 +158,7 @@ module.exports = ({ negocio }) => {
     if (!antes) return res.status(404).json({ error: 'La característica no existe' });
     const { error, datos } = validarCaracteristica(req.body || {}, antes);
     if (error) return res.status(400).json({ error });
+    if (!(await unidadExiste(datos))) return res.status(400).json({ error: 'Elige una unidad de la lista' });
     const usos = (await negocio.get('SELECT count(*)::int n FROM "ProductoCaracteristica" WHERE "ProCarCarId" = $1', [cid])).n;
     if (datos.tipo && datos.tipo !== antes.tipo && usos) return res.status(409).json({ error: `No se puede cambiar el tipo: ${usos} producto(s) ya tienen un valor. Crea otra característica.` });
     // No se puede quitar una opción que algún producto usa. | EN: An option in use by a product cannot be removed.

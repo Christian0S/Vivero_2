@@ -100,7 +100,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
         <div class="provs" role="group" aria-labelledby="f-provs-tit">
           <ul class="provs-lista" id="f-provs-lista"></ul>
           <div class="field provs-agregar"><label for="f-prov">Agregar un proveedor</label><select class="input" id="f-prov"></select>
-            <span class="hint" id="f-prov-nota">Las unidades son unas solas, vengan de quien vengan. Enlaza el artículo de su catálogo para comparar su precio por unidad.</span></div>
+            <span class="hint" id="f-prov-nota">Las unidades son unas solas, vengan de quien vengan. Si el proveedor no tiene el producto en su catálogo, al guardar se le crea un artículo con él (con el costo unitario como precio).</span></div>
           <input type="hidden" id="f-provs">
         </div>
         <p class="form-section">Costo y precio</p>
@@ -194,9 +194,9 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
       if (g !== null) ponerNumero($('#f-gan'), g, 2);
       notas();
     };
-    // Proveedores que suministran el producto (ninguno, uno o varios). Cada uno puede enlazar el artículo de su
-    // catálogo: así se ve su precio por unidad al lado del de los demás. Si un proveedor no tiene la categoría del
-    // producto, se le agrega al guardar.
+    // Proveedores que suministran el producto (ninguno, uno o varios). Cada uno enlaza un artículo de su catálogo
+    // (así se ve su precio por unidad al lado del de los demás) o, si no lo tiene, se le crea uno con el producto al
+    // guardar (6C.1). Si un proveedor no tiene la categoría del producto, se le agrega al guardar.
     // [{ proveedor_id, nombre, activo, articulo_id, articulo, precio, unidad, articulo_activo }]
     // EN: one entry per supplier with its linked catalog item.
     const provs = (v.proveedores || []).map(x => ({ ...x }));
@@ -215,7 +215,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
           <span class="provs-nombre"><strong>${esc(x.nombre)}</strong>${x.activo === false ? ' <span class="badge">Inactivo</span>' : ''}</span>
           <label class="sr-only" for="${sid}">Artículo del catálogo de ${esc(x.nombre)}</label>
           <select class="input" id="${sid}" data-art="${x.proveedor_id}">
-            <option value="">${arts.length ? 'Sin enlazar a su catálogo' : 'Su catálogo no tiene artículos'}</option>
+            <option value="">Crear artículo con este producto</option>
             ${arts.map(a => `<option value="${a.id}" ${a.id === x.articulo_id ? 'selected' : ''}>${esc(etiquetaArt(a))}</option>`).join('')}
           </select>
           ${botonIcono('cerrar', `Quitar ${x.nombre}`, `data-quitar-prov="${x.proveedor_id}"`, `Quitar ${x.nombre} de los proveedores de este producto`)}</li>`;
@@ -236,10 +236,11 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
       const x = op.proveedores.find(y => y.id === Number($('#f-prov').value));
       if (!x) return;
       const arts = articulosDe(x.id), cat = Number($('#f-cat').value) || null;
-      // Si su catálogo tiene un solo artículo de la categoría del producto, se propone enlazarlo.
-      // EN: If its catalog has a single item in the product's category, suggest linking it.
-      const propuesto = arts.filter(a => a.categoria_id === cat);
-      const a = propuesto.length === 1 ? propuesto[0] : null;
+      // Si su catálogo ya tiene un artículo con el mismo nombre del producto, se propone enlazarlo; si no, se le crea
+      // uno con el producto al guardar.
+      // EN: If its catalog already has an item named like the product, suggest linking it; otherwise one is created.
+      const nombre = $('#f-nom').value.trim().replace(/\s+/g, ' ').toLowerCase();
+      const a = nombre ? arts.find(y => y.nombre.trim().replace(/\s+/g, ' ').toLowerCase() === nombre && (!cat || y.categoria_id === cat)) ?? null : null;
       provs.push({ proveedor_id: x.id, nombre: x.nombre, activo: x.activo !== false, articulo_id: a?.id ?? null, articulo: a?.nombre, precio: a?.precio, unidad: a?.unidad });
       cambioProveedores();
       d.querySelector(`[data-art="${x.id}"]`)?.focus();
@@ -311,8 +312,9 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
           if (principal) await api(`/productos/${p.id}/fotos/${principal.id}`, { method: 'DELETE' });   // queda guardada como evidencia
         } catch (ex) { mostrarAviso(`Los datos se guardaron, pero la foto no se pudo quitar: ${ex.message}`, 'error'); }
       }
-      const agregada = guardado?.categoria_agregada_a || [];
-      d.close(); mostrarAviso((p ? 'Producto actualizado' : 'Producto creado') + (agregada.length ? `. La categoría se agregó a: ${agregada.join(', ')}` : '')); await cargar();
+      const agregada = guardado?.categoria_agregada_a || [], creados = guardado?.articulos_creados || [];
+      d.close(); mostrarAviso((p ? 'Producto actualizado' : 'Producto creado') + (agregada.length ? `. La categoría se agregó a: ${agregada.join(', ')}` : '')
+        + (creados.length ? `. Se agregó al catálogo de: ${creados.map(x => x.proveedor).join(', ')}` : '')); await cargar();
     });
     $('#f-nom').focus();
   }
