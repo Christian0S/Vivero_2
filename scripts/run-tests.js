@@ -20,6 +20,10 @@ fs.mkdirSync(env.ARCHIVOS_PRUEBAS_DIR, { recursive: true });
 // Las pruebas nunca envían correos de verdad, aunque el .env tenga el correo configurado.
 // EN: Tests never send real email, even if .env has mail configured.
 for (const k of ['SMTP_HOST', 'SMTP_USUARIO', 'SMTP_CLAVE', 'SMTP_REMITENTE']) env[k] = '';
+// La llave que cifra la clave del correo: una propia de las pruebas, nueva en cada corrida (nunca la de keys/).
+// EN: The key that encrypts the mail password: a test-only one, new on every run (never the one in keys/).
+env.CORREO_KEY_FILE = path.join(path.dirname(env.ARCHIVOS_PRUEBAS_DIR), 'correo-pruebas.key');
+fs.rmSync(env.CORREO_KEY_FILE, { force: true });
 // Imágenes de empresa, categorías y proveedores: en el proyecto; en pruebas, en una carpeta temporal.
 // EN: Company, category and supplier images: in the project; during tests, in a temp folder.
 env.IMAGENES_SUBIDAS_DIR = path.join(path.dirname(env.ARCHIVOS_PRUEBAS_DIR), 'img');

@@ -21,9 +21,9 @@ module.exports = ({ negocio }) => {
   const uno = async sec => (await listar()).find(x => x.secuencia === sec);
   const secDe = s => (/^[1-9][0-9]{0,8}$/.test(s) ? Number(s) : null);
 
-  // Lectura: también la ve quien administra Parámetros (allí se muestra un resumen).
-  // EN: Read: Settings admins see it too (a summary is shown there).
-  r.get('/', exigirPermiso('repositorios.ver', 'parametros.admin'), async (req, res) =>
+  // Lectura: el estado de cada repositorio se ve aquí (antes también en Parámetros → Archivos).
+  // EN: Read: each repository's status is shown here (it used to be in Settings → Files too).
+  r.get('/', exigirPermiso('repositorios.ver'), async (req, res) =>
     res.json({ servidor: repos.SERVIDOR, formatos: Object.keys(repos.FORMATOS), repositorios: await listar() }));
 
   // Nuevo repositorio (para otra tarea o para separar archivos en otra ubicación); el código queda fijo.

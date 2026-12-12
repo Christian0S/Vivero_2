@@ -1,7 +1,7 @@
-// Envío de correos por SMTP, sin librerías externas (solo net/tls de Node). Sirve para Gmail u otro servidor:
-//   SMTP_HOST=smtp.gmail.com  SMTP_PUERTO=465 (TLS directo) o 587 (STARTTLS)
-//   SMTP_USUARIO=cuenta  SMTP_CLAVE=clave de aplicación
-//   SMTP_REMITENTE="Mi Empresa <cuenta@gmail.com>"
+// Envío de correos por SMTP, sin librerías externas (solo net/tls de Node). Sirve para Gmail u otro servidor.
+// La configuración llega como objeto (cfg), desde la base de identidad (ver identity/lib/mail-settings.js):
+//   { servidor: 'smtp.gmail.com', puerto: 465 (TLS directo) o 587 (STARTTLS), usuario, clave, remitente }
+//   remitente: «Mi Empresa <cuenta@gmail.com>»; vacío = la cuenta.
 // Si no está configurado, no falla: devuelve { estado: 'no_configurado' } y el sistema sigue (el administrador ve la
 // clave).
 const net = require('net'), tls = require('tls'), crypto = require('crypto');
@@ -12,21 +12,59 @@ const encabezado = s => `=?UTF-8?B?${b64(s)}?=`;   // Asuntos con tildes y ñ. |
 
 // Gmail muestra la clave de aplicación en grupos, pero no lleva espacios: se quitan.
 // EN: Gmail shows the app password in groups, but it has no spaces: strip them.
-const claveSmtp = () => { const c = process.env.SMTP_CLAVE || ''; return /gmail\.com$/i.test(process.env.SMTP_HOST || '') ? c.replace(/\s+/g, '') : c; };
+const claveSmtp = cfg => { const c = cfg.clave || ''; return /gmail\.com$/i.test(cfg.servidor || '') ? c.replace(/\s+/g, '') : c; };
 
 // Remitente: acepta «Nombre <correo>», «Nombre correo» o «correo»; sale como «Nombre <correo>».
 // EN: Sender: accepts «Name <mail>», «Name mail» or «mail»; always sent as «Name <mail>».
-function armarRemitente() {
-  const crudo = (process.env.SMTP_REMITENTE || process.env.SMTP_USUARIO || '').trim();
+function armarRemitente(cfg) {
+  const crudo = String(cfg.remitente || cfg.usuario || '').trim();
   const deCorreo = (/<([^<>\s]+@[^<>\s]+)>/.exec(crudo) || /([^<>\s"]+@[^<>\s"]+)/.exec(crudo) || [])[1] || '';
   if (!EMAIL.test(deCorreo)) return { remitente: '', deCorreo: '' };
   const nombre = crudo.replace(/<[^>]*>/, '').replace(deCorreo, '').replace(/["<>]/g, '').trim();
   return { remitente: nombre ? `${encabezado(nombre)} <${deCorreo}>` : deCorreo, deCorreo, nombre };
 }
 
-function configurado() {
-  const { SMTP_HOST: host, SMTP_USUARIO: usuario, SMTP_CLAVE: clave } = process.env;
-  return !!(host && usuario && clave);
+const configurado = (cfg = {}) => !!(cfg.servidor && cfg.usuario && cfg.clave);
+
+// Abre la conexión, saluda, pasa a TLS si hace falta y entra con la cuenta. Devuelve { socket, sm }.
+// EN: Opens the connection, greets, upgrades to TLS if needed and logs in. Returns { socket, sm }.
+async function conectar(cfg) {
+  const host = cfg.servidor, puerto = Number(cfg.puerto || 465);
+  let socket = await new Promise((ok, mal) => {
+    const s = puerto === 465 ? tls.connect({ host, port: puerto, servername: host }, () => ok(s)) : net.connect({ host, port: puerto }, () => ok(s));
+    s.setTimeout(15000, () => s.destroy(new Error('tiempo de espera agotado')));
+    s.once('error', mal);
+  });
+  try {
+    let sm = sesion(socket);
+    await sm.enviar(null, [220]);
+    await sm.enviar(`EHLO ${host}`, [250]);
+    // 587: pasa a TLS antes de enviar la clave. | EN: 587: upgrade to TLS before sending the password.
+    if (puerto !== 465) {
+      await sm.enviar('STARTTLS', [220]);
+      socket = await new Promise((ok, mal) => { const s = tls.connect({ socket, servername: host }, () => ok(s)); s.once('error', mal); });
+      sm = sesion(socket);
+      await sm.enviar(`EHLO ${host}`, [250]);
+    }
+    await sm.enviar('AUTH LOGIN', [334]);
+    await sm.enviar(b64(cfg.usuario), [334]);
+    await sm.enviar(b64(claveSmtp(cfg)), [235]);
+    return { socket, sm };
+  } catch (e) { socket.destroy(); throw e; }
+}
+
+// Prueba la conexión y la clave sin enviar ningún correo (se usa antes de guardar una configuración nueva).
+// EN: Tests the connection and password without sending any email (used before saving new settings).
+async function probarConexion(cfg) {
+  if (!configurado(cfg)) return { estado: 'no_configurado' };
+  if (!armarRemitente(cfg).deCorreo) return { estado: 'fallo', detalle: 'remitente no válido' };
+  let socket;
+  try {
+    const c = await conectar(cfg); socket = c.socket;
+    await c.sm.enviar('QUIT', [221]).catch(() => {});
+    return { estado: 'conectado' };
+  } catch (e) { return { estado: 'fallo', detalle: e.message }; }
+  finally { socket?.destroy(); }
 }
 
 // Conversación SMTP mínima; «250-…» sigue y «250 …» termina la respuesta.
@@ -71,34 +109,16 @@ function armarMensaje({ remitente, deCorreo, para, asunto, texto, html, enLinea 
     'Auto-Submitted: auto-generated', 'X-Auto-Response-Suppress: All', cuerpo].join('\r\n');
 }
 
-async function enviarCorreo({ para, asunto, texto, html, enLinea }) {
-  if (!configurado()) return { estado: 'no_configurado' };
+async function enviarCorreo(cfg, { para, asunto, texto, html, enLinea }) {
+  if (!configurado(cfg)) return { estado: 'no_configurado' };
   if (!EMAIL.test(para || '')) return { estado: 'fallo', detalle: 'correo de destino no válido' };
-  const host = process.env.SMTP_HOST, puerto = Number(process.env.SMTP_PUERTO || 465);
-  const usuario = process.env.SMTP_USUARIO, clave = claveSmtp();
-  const { remitente, deCorreo } = armarRemitente();
+  const { remitente, deCorreo } = armarRemitente(cfg);
   if (!deCorreo) return { estado: 'fallo', detalle: 'remitente no válido' };
   if (/[\r\n]/.test(asunto + remitente)) return { estado: 'fallo', detalle: 'encabezado no válido' };
   let socket;
   try {
-    socket = await new Promise((ok, mal) => {
-      const s = puerto === 465 ? tls.connect({ host, port: puerto, servername: host }, () => ok(s)) : net.connect({ host, port: puerto }, () => ok(s));
-      s.setTimeout(15000, () => s.destroy(new Error('tiempo de espera agotado')));
-      s.once('error', mal);
-    });
-    let sm = sesion(socket);
-    await sm.enviar(null, [220]);
-    await sm.enviar(`EHLO ${host}`, [250]);
-    // 587: pasa a TLS antes de enviar la clave. | EN: 587: upgrade to TLS before sending the password.
-    if (puerto !== 465) {
-      await sm.enviar('STARTTLS', [220]);
-      socket = await new Promise((ok, mal) => { const s = tls.connect({ socket, servername: host }, () => ok(s)); s.once('error', mal); });
-      sm = sesion(socket);
-      await sm.enviar(`EHLO ${host}`, [250]);
-    }
-    await sm.enviar('AUTH LOGIN', [334]);
-    await sm.enviar(b64(usuario), [334]);
-    await sm.enviar(b64(clave), [235]);
+    const c = await conectar(cfg); socket = c.socket;
+    const { sm } = c;
     await sm.enviar(`MAIL FROM:<${deCorreo}>`, [250]);
     await sm.enviar(`RCPT TO:<${para}>`, [250, 251]);
     await sm.enviar('DATA', [354]);
@@ -114,23 +134,24 @@ async function enviarCorreo({ para, asunto, texto, html, enLinea }) {
 
 // Lo que ve el administrador de la configuración (nunca la clave).
 // EN: What the administrator sees of the settings (never the password).
-const resumen = () => ({
-  configurado: configurado(), servidor: process.env.SMTP_HOST || '', puerto: Number(process.env.SMTP_PUERTO || 465),
-  usuario: process.env.SMTP_USUARIO || '', remitente: (({ nombre, deCorreo }) => (nombre ? `${nombre} <${deCorreo}>` : deCorreo))(armarRemitente()),
+const resumen = (cfg = {}) => ({
+  configurado: configurado(cfg), servidor: cfg.servidor || '', puerto: Number(cfg.puerto || 465), usuario: cfg.usuario || '',
+  remitente: (({ nombre, deCorreo }) => (nombre ? `${nombre} <${deCorreo}>` : deCorreo))(armarRemitente(cfg)), claveGuardada: !!cfg.clave,
 });
 
-// Traduce el error técnico del envío a algo que el administrador pueda corregir.
-// EN: Turns the technical send error into something the administrator can fix.
+// Traduce el error técnico a algo que el administrador pueda corregir en la pantalla Correo.
+// EN: Turns the technical error into something the administrator can fix on the Mail screen.
 function explicar({ estado, detalle = '' }) {
   if (estado === 'enviado') return 'Correo enviado. Revisa la bandeja de entrada (y la de spam).';
-  if (estado === 'no_configurado') return 'El correo no está configurado: faltan SMTP_HOST, SMTP_USUARIO o SMTP_CLAVE en el archivo .env del servidor.';
-  if (/\b53[45]\b|Username and Password|BadCredentials|authentication/i.test(detalle)) return 'El servidor de correo rechazó el usuario o la clave. En Gmail, SMTP_CLAVE debe ser una contraseña de aplicación (16 letras, sin espacios), no la clave de la cuenta.';
-  if (/ENOTFOUND|EAI_AGAIN/.test(detalle)) return 'No se encontró el servidor de correo: revisa SMTP_HOST (en Gmail, smtp.gmail.com) y la conexión a internet.';
-  if (/ECONNREFUSED|ECONNRESET|ETIMEDOUT|tiempo de espera/i.test(detalle)) return 'El servidor de correo no respondió: revisa SMTP_HOST, SMTP_PUERTO (465 o 587) y que el servidor tenga salida a internet.';
-  if (/certificate|SSL|TLS|wrong version/i.test(detalle)) return 'Falló la conexión segura con el servidor de correo: revisa SMTP_PUERTO (465 o 587).';
-  if (/remitente/.test(detalle)) return 'SMTP_REMITENTE no es válido: usa el formato Mi Empresa <cuenta@gmail.com>.';
+  if (estado === 'conectado') return 'El servidor de correo aceptó la conexión y la clave.';
+  if (estado === 'no_configurado') return 'El correo no está configurado: escribe el servidor, la cuenta y la clave en la pantalla Correo.';
+  if (/\b53[45]\b|Username and Password|BadCredentials|authentication/i.test(detalle)) return 'El servidor de correo rechazó la cuenta o la clave. En Gmail, la clave debe ser una contraseña de aplicación (16 letras), no la clave de la cuenta.';
+  if (/ENOTFOUND|EAI_AGAIN/.test(detalle)) return 'No se encontró el servidor de correo: revisa el servidor (en Gmail, smtp.gmail.com) y la conexión a internet.';
+  if (/ECONNREFUSED|ECONNRESET|ETIMEDOUT|tiempo de espera/i.test(detalle)) return 'El servidor de correo no respondió: revisa el servidor, el puerto (465 o 587) y que el equipo tenga salida a internet.';
+  if (/certificate|SSL|TLS|wrong version/i.test(detalle)) return 'Falló la conexión segura con el servidor de correo: revisa el puerto (465 o 587).';
+  if (/remitente/.test(detalle)) return 'El remitente no es válido: usa el formato Mi Empresa <cuenta@gmail.com>.';
   if (/destino/.test(detalle)) return 'El correo de destino no es válido.';
-  return `No se pudo enviar el correo (${detalle || 'error desconocido'}).`;
+  return `No se pudo conectar con el servidor de correo (${detalle || 'error desconocido'}).`;
 }
 
-module.exports = { enviarCorreo, configurado, resumen, explicar, armarMensaje };
+module.exports = { enviarCorreo, probarConexion, configurado, resumen, explicar, armarMensaje, armarRemitente };

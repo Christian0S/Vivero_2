@@ -189,8 +189,20 @@ module.exports = ({ negocio }) => {
 
   // Correo de avisos: lo envía identidad (la única con la clave); aquí solo se consulta y se prueba.
   // EN: Notice email: sent by identity (the only one with the password); here we only read and test.
-  r.get('/correo', exigirPermiso('parametros.admin'), async (req, res) => res.json(await identidad(req, 'GET', '/correo')));
-  r.post('/correo/prueba', exigirPermiso('parametros.admin'), async (req, res) =>
+  // 6C: pantalla Correo. Quién lo cambió por última vez se muestra con su nombre (del perfil).
+  // EN: 6C: Mail screen. The last editor is shown by name (from the profile).
+  const conNombre = async c => ({ ...c, actualizadoPorNombre: c.actualizado_por ? (await nombres([c.actualizado_por])).get(c.actualizado_por) || null : null });
+  r.get('/correo', exigirPermiso('correo.ver'), async (req, res) => res.json(await conNombre(await identidad(req, 'GET', '/correo'))));
+  // Guardar prueba la conexión antes (hasta 15 s); la clave viaja solo hacia identidad y nunca vuelve.
+  // EN: Saving tests the connection first (up to 15 s); the password only travels to identity and never comes back.
+  r.put('/correo', exigirPermiso('correo.editar'), async (req, res) => {
+    const b = req.body && typeof req.body === 'object' ? req.body : {};
+    const cuerpo = Object.fromEntries(['servidor', 'puerto', 'usuario', 'remitente', 'clave', 'contrasena'].filter(k => k in b).map(k => [k, b[k]]));
+    const salida = await identidad(req, 'PUT', '/correo', cuerpo, 40000);
+    await auditar(req, 'correo_configurado', `servidor ${salida.servidor}:${salida.puerto}, cuenta ${salida.usuario}${String(b.clave || '').trim() ? ', clave cambiada' : ''}`);
+    res.json(await conNombre(salida));
+  });
+  r.post('/correo/prueba', exigirPermiso('correo.probar'), async (req, res) =>
     // El envío puede tardar hasta 15 s. | EN: Sending may take up to 15 s.
     res.json(await identidad(req, 'POST', '/correo/prueba', { para: req.body?.para }, 40000)));
 

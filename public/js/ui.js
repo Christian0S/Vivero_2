@@ -94,6 +94,8 @@ const P = {
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   userPlus: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M19 8v6M16 11h6"/>',  folder: '<path d="M3 6a1 1 0 011-1h5l2 2h9a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1z"/>',
+  building: '<path d="M4 21V5l8-3v19M12 9l8 3v9M3 21h18"/><path d="M7 8h2M7 12h2M7 16h2M15 14h2M15 18h2"/>',
+  ruler: '<path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>',
   tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>',
   cerrar: '<path d="M6 6l12 12M18 6L6 18"/>',
   arriba: '<path d="M12 19V5M6 11l6-6 6 6"/>',

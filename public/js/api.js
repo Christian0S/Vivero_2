@@ -1,7 +1,8 @@
 // Cliente único de la API: si el token de acceso vence, renueva la sesión (una vez) y reintenta.
 // EN: Single API client: if the access token expires, refreshes the session (once) and retries.
+// datos: la respuesta completa del servidor (p. ej. «campo», el dato que falló). | EN: datos: the full server reply.
 export class ErrorApi extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, datos = null) { super(message); this.status = status; this.datos = datos; }
 }
 const dormir = ms => new Promise(r => setTimeout(r, ms));
 
@@ -41,7 +42,7 @@ async function pedir(ruta, { method = 'GET', body, blob, headers } = {}) {
   }
   if (!respuesta.ok) {
     if (respuesta.status === 401 && !ruta.startsWith('/auth/') && location.pathname.endsWith('app.html')) location.replace('/login.html');
-    throw new ErrorApi(respuesta.status, datos?.error || 'Ocurrió un error inesperado');
+    throw new ErrorApi(respuesta.status, datos?.error || 'Ocurrió un error inesperado', datos);
   }
   return datos;
 }

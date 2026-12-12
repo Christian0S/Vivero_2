@@ -47,6 +47,9 @@ const { verificarOrigen } = require('../shared/auth');
   app.use('/api/documentos', require('./routes/documents')(db));
   app.use('/api/repositorios', require('./routes/repositories')(db));
   app.use('/api/parametros', require('./routes/settings')(db));
+  // Pantallas que salieron de Parámetros (6C). | EN: Screens split out of Settings (6C).
+  app.use('/api/empresa', require('./routes/company')(db));
+  app.use('/api/unidades', require('./routes/units')(db));
   app.use('/api/notificaciones', require('./routes/notifications')(db));
   app.use('/api/admin', require('./routes/admin')(db));
   app.use('/api/catalogo', require('./routes/catalog')(db));   // Público. | EN: Public.
@@ -84,7 +87,7 @@ const { verificarOrigen } = require('../shared/auth');
   app.use((err, req, res, next) => {
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Solicitud inválida' });
     if (err.type === 'entity.too.large') return res.status(413).json({ error: 'El archivo es demasiado grande' });
-    if (err.servicio) return res.status(err.status).json({ error: err.message });
+    if (err.servicio) return res.status(err.status).json({ error: err.message, ...(err.campo ? { campo: err.campo } : {}) });
     // La sesión es de una cuenta que ya no existe en esta base (p. ej. tras recrear las bases de prueba con el
     // navegador abierto): el token sigue bien firmado, pero no hay perfil al que atribuirle el cambio. Se pide entrar
     // de nuevo.

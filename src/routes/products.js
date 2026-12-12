@@ -149,7 +149,7 @@ module.exports = ({ negocio }) => {
   // EN: Editors see each supplier with its linked item and unit price (cheapest first).
   const SELECT_EDITOR = `${SELECT_BASE}, p."ProCatId", p."ProPreBas", p."ProCosTra", p."ProPctGan", p."ProPctIva", p."ProAct",
     (SELECT coalesce(json_agg(json_build_object('proveedor_id', v."PrvId", 'nombre', v."PrvNom", 'activo', v."PrvAct", 'whatsapp', v."PrvWha", 'articulo_id', x."PrvArtId", 'articulo', x."PrvArtNom",
-        'precio', x."PrvArtPreUni", 'unidad', x."PrvArtUni", 'articulo_activo', x."PrvArtAct") ORDER BY x."PrvArtPreUni" NULLS LAST, v."PrvNom"), '[]')
+        'precio', x."PrvArtPreUni", 'unidad', (SELECT m."UniMedNom" FROM "UnidadMedida" m WHERE m."UniMedId" = x."PrvArtUniMedId"), 'articulo_activo', x."PrvArtAct") ORDER BY x."PrvArtPreUni" NULLS LAST, v."PrvNom"), '[]')
       FROM "Abastecimiento" a JOIN "Proveedor" v ON v."PrvId" = a."AbaPrvId" LEFT JOIN "ProveedorArticulo" x ON x."PrvArtId" = a."AbaPrvArtId"
       WHERE a."AbaProId" = p."ProId" AND a."AbaAct") AS proveedores`;
   const FROM = `FROM "Producto" p LEFT JOIN "Categoria" c ON c."CatId" = p."ProCatId"`;
@@ -229,7 +229,8 @@ module.exports = ({ negocio }) => {
         FROM "Proveedor" p LEFT JOIN "Categoria" c ON c."CatId" = p."PrvCatId" ORDER BY p."PrvAct" DESC, p."PrvNom"`),
       // Artículos activos del catálogo de cada proveedor, para enlazarlos y comparar precios.
       // EN: Active catalog items per supplier, to link them and compare prices.
-      negocio.all(`SELECT "PrvArtId", "PrvArtPrvId", "PrvArtCatId", "PrvArtNom", "PrvArtUni", "PrvArtPreUni" FROM "ProveedorArticulo" WHERE "PrvArtAct" ORDER BY "PrvArtNom"`),
+      negocio.all(`SELECT a."PrvArtId", a."PrvArtPrvId", a."PrvArtCatId", a."PrvArtNom", m."UniMedNom" AS unidad, a."PrvArtPreUni" FROM "ProveedorArticulo" a
+        JOIN "UnidadMedida" m ON m."UniMedId" = a."PrvArtUniMedId" WHERE a."PrvArtAct" ORDER BY a."PrvArtNom"`),
       negocio.all(`SELECT "ParCla", "ParVal" FROM "Parametro" WHERE "ParCla" IN ('inventario.iva_por_defecto', 'inventario.stock_minimo_por_defecto')`),
     ]);
     const v = Object.fromEntries(params.map(p => [p.clave, Number(p.valor)]));

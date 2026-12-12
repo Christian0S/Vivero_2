@@ -33,13 +33,13 @@ module.exports = ({ negocio }) => {
       if (n > 0) avisos.push({ id: 'stock_bajo', tipo: 'stock_bajo', titulo: `${n} producto${n === 1 ? '' : 's'} con pocas unidades`,
         detalle: `Más urgente: ${u.nombre} (${und(u.stock)} de ${und(u.stock_minimo)} mínimas)`, enlace: '#/inventario?bajo=1' });
     }
-    // Datos de contacto del catálogo público: si falta alguno, quien maneja Parámetros sabe qué llenar.
-    // EN: Public catalog contact data: if any is missing, the Settings admin knows what to fill.
-    if (req.usuario.permisos.includes('parametros.admin')) {
+    // Datos de contacto del catálogo público: si falta alguno, quien edita la Empresa sabe qué llenar.
+    // EN: Public catalog contact data: if any is missing, whoever edits the Company knows what to fill.
+    if (req.usuario.permisos.includes('empresa.editar')) {
       const vacios = new Set((await negocio.all(`SELECT "ParCla" FROM "Parametro" WHERE "ParCla" = ANY($1) AND "ParPub" AND btrim("ParVal") = ''`, [CONTACTO_CATALOGO])).map(f => f.clave));
       const faltan = CONTACTO_CATALOGO.filter(c => vacios.has(c)).map(c => NOMBRE_CONTACTO[c]);
       if (faltan.length) avisos.push({ id: 'contacto_catalogo', tipo: 'contacto_catalogo', titulo: 'Faltan datos de contacto en el catálogo',
-        detalle: `Completa en Parámetros: ${faltan.join(', ')}`, enlace: '#/parametros' });
+        detalle: `Completa en Empresa: ${faltan.join(', ')}`, enlace: '#/empresa' });
     }
     if (req.usuario.permisos.includes('repositorios.ver')) {
       const malos = (await negocio.all('SELECT "RepCod", "RepNom", "RepUbi" FROM "Repositorio" WHERE "RepEliEn" IS NULL ORDER BY "RepSec"')).filter(x => repos.estadoUbicacion(x) !== 'ok');

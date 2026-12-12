@@ -25,6 +25,45 @@ const IMGP = process.env.IMAGENES_SUBIDAS_DIR;
 const ID_PORT = 3098, NG_PORT = 3099, NG = `http://localhost:${NG_PORT}`, CLAVE = 'Vivero2026!';
 const envId = envPara('identidad', { PORT: ID_PORT, APP_PORT: NG_PORT });
 const envNg = envPara('negocio', { PORT: NG_PORT, IDENTIDAD_URL: `http://127.0.0.1:${ID_PORT}` });
+// Servidor de correo falso (solo pruebas, 6C): habla SMTP con STARTTLS y el certificado de test/fixtures, acepta una
+// sola clave y guarda lo que recibe. El servicio de identidad confía en ese certificado (NODE_EXTRA_CA_CERTS).
+// EN: Fake mail server (tests only, 6C): speaks SMTP with STARTTLS and the test/fixtures certificate.
+const CERT_SMTP = path.join(RAIZ, 'test', 'fixtures', 'smtp-test-cert.pem');
+envId.NODE_EXTRA_CA_CERTS = CERT_SMTP;
+const servidorSmtpFalso = ({ clave }) => new Promise(listo => {
+  const net = require('net'), tls = require('tls');
+  const cred = { key: fs.readFileSync(path.join(RAIZ, 'test', 'fixtures', 'smtp-test-key.pem')), cert: fs.readFileSync(CERT_SMTP) };
+  const recibidos = [];
+  const atender = (s, seguro) => {
+    let buf = '', datos = null, paso = null, msg = {};
+    const di = t => s.write(`${t}\r\n`);
+    const alLeer = d => {
+      buf += d.toString('utf8');
+      let i;
+      while ((i = buf.indexOf('\r\n')) >= 0) {
+        const l = buf.slice(0, i); buf = buf.slice(i + 2);
+        if (datos !== null) { if (l === '.') { recibidos.push({ ...msg, datos }); datos = null; di('250 recibido'); } else datos += `${l}\n`; continue; }
+        if (paso === 'usuario') { msg.usuario = Buffer.from(l, 'base64').toString(); paso = 'clave'; di('334 UGFzc3dvcmQ6'); continue; }
+        if (paso === 'clave') { paso = null; di(Buffer.from(l, 'base64').toString() === clave ? '235 bienvenido' : '535 5.7.8 Username and Password not accepted'); continue; }
+        const cmd = l.split(' ')[0].toUpperCase();
+        if (cmd === 'EHLO') di(seguro ? '250-falso\r\n250 AUTH LOGIN' : '250-falso\r\n250 STARTTLS');
+        else if (cmd === 'STARTTLS' && !seguro) {
+          // Desde aquí la conversación sigue cifrada. | EN: From here on the conversation is encrypted.
+          di('220 listo'); s.off('data', alLeer);
+          atender(new tls.TLSSocket(s, { isServer: true, ...cred }), true); return;
+        } else if (cmd === 'AUTH' && seguro) { paso = 'usuario'; di('334 VXNlcm5hbWU6'); }
+        else if (cmd === 'MAIL') { msg = { usuario: msg.usuario, de: l }; di('250 ok'); }
+        else if (cmd === 'RCPT') { msg.para = l; di('250 ok'); }
+        else if (cmd === 'DATA') { datos = ''; di('354 sigue'); }
+        else if (cmd === 'QUIT') { di('221 adios'); s.end(); }
+        else di('530 primero STARTTLS');
+      }
+    };
+    s.on('data', alLeer); s.on('error', () => {});
+  };
+  const srv = net.createServer(s => { s.write('220 falso\r\n'); atender(s, false); });
+  srv.listen(0, 'localhost', () => listo({ puerto: srv.address().port, recibidos, cerrar: () => new Promise(r => srv.close(() => r())) }));
+});
 const hijos = [
   spawn(process.execPath, [path.join(RAIZ, 'identity', 'server.js')], { cwd: RAIZ, env: envId, stdio: 'inherit' }),
   spawn(process.execPath, [path.join(RAIZ, 'src', 'server.js')], { cwd: RAIZ, env: envNg, stdio: 'inherit' }),
@@ -80,7 +119,7 @@ async function comoApp(c, db, sql) {
   const inicio = new Date(Date.now() - 2000);
   const sufijo = Date.now();
   const emailPrueba = `test-${sufijo}@vivero.test`, emailBloqueo = `test-bloq-${sufijo}@vivero.test`;
-  let idDb, ngDb;
+  let idDb, ngDb, UNI = {};
   try {
     for (let t = 0; ; t++) {   // Esperar a que ambos servicios respondan. | EN: Wait until both services respond.
       if (hijos.some(h => h.exitCode !== null)) throw new Error('Un servicio se cerró al arrancar (revisa el mensaje de arriba)');
@@ -88,6 +127,8 @@ async function comoApp(c, db, sql) {
       catch { if (t > 100) throw new Error('Los servicios no respondieron en 30 segundos'); await pausa(300); }
     }
     idDb = await admin(cfg.identidad.database); ngDb = await admin(cfg.negocio.database);
+    // Unidades de medida por nombre (6C). | EN: Units of measure by name (6C).
+    UNI = Object.fromEntries((await ngDb.query('SELECT "UniMedId" AS id, "UniMedNom" AS n FROM "UnidadMedida"')).rows.map(x => [x.n, x.id]));
     const jose = await import('jose');
 
     console.log('\n── Autenticación y cookies ──');
@@ -663,22 +704,65 @@ async function comoApp(c, db, sql) {
         (await pedir(A.frasco, '/api/admin/usuarios/no-es-id/desbloquear', { method: 'POST' })).status === 400
         && (await pedir(A.frasco, '/api/admin/usuarios/00000000-0000-4000-8000-000000000000/desbloquear', { method: 'POST' })).status === 404);
     }
-    // Correo de avisos desde Parámetros (en pruebas nunca está configurado: no se envía nada real).
-    // EN: Notice email from Settings (never configured in tests: nothing real is sent).
+    // Correo de avisos (6C): se configura desde la pantalla Correo con la contraseña propia; antes de guardar se prueba
+    // la conexión (aquí, contra un servidor falso local). La clave queda cifrada en la base y nunca vuelve.
+    // EN: Notice email (6C): set up from the Mail screen with the user's own password; the connection is tested
+    // first (here, against a fake local server). The password is stored encrypted and never comes back.
     {
-      const c = await pedir(A.frasco, '/api/admin/correo');
-      afirmar('el administrador ve el estado del correo, nunca la clave', c.status === 200 && c.json.configurado === false && !('clave' in c.json) && !JSON.stringify(c.json).includes('SMTP_CLAVE'), JSON.stringify(c.json));
-      afirmar('el gerente NO ve ni prueba el correo (403)', (await pedir(G2.frasco, '/api/admin/correo')).status === 403 && (await pedir(G2.frasco, '/api/admin/correo/prueba', { method: 'POST', body: {} })).status === 403);
-      afirmar('prueba con destino inválido -> 400', (await pedir(A.frasco, '/api/admin/correo/prueba', { method: 'POST', body: { para: 'no-es-correo' } })).status === 400);
-      const p = await pedir(A.frasco, '/api/admin/correo/prueba', { method: 'POST', body: {} });
-      afirmar('prueba sin configurar: explica qué falta en el .env', p.status === 200 && p.json.estado === 'no_configurado' && /SMTP_HOST/.test(p.json.mensaje) && p.json.para === 'admin@vivero.com', JSON.stringify(p.json));
-      afirmar('una segunda prueba enseguida -> 429 (evita envíos repetidos)', (await pedir(A.frasco, '/api/admin/correo/prueba', { method: 'POST', body: {} })).status === 429);
-      afirmar('la prueba queda en la bitácora de seguridad', (await idDb.query(`SELECT 1 FROM "BitacoraSeguridad" WHERE "BitSegTip" = 'correo_prueba' AND "BitSegDet" = 'no_configurado'`)).rowCount >= 1);
+      const ruta = '/api/admin/correo', put = body => pedir(A.frasco, ruta, { method: 'PUT', body });
+      const c = await pedir(A.frasco, ruta);
+      afirmar('6C: el administrador ve el estado del correo (sin configurar, sin clave)', c.status === 200 && c.json.configurado === false && c.json.claveGuardada === false && !('clave' in c.json), JSON.stringify(c.json));
+      afirmar('6C: el gerente NO ve, ni cambia, ni prueba el correo (403)',
+        [await pedir(G2.frasco, ruta), await pedir(G2.frasco, ruta, { method: 'PUT', body: {} }), await pedir(G2.frasco, `${ruta}/prueba`, { method: 'POST', body: {} })].every(x => x.status === 403));
+      afirmar('prueba con destino inválido -> 400', (await pedir(A.frasco, `${ruta}/prueba`, { method: 'POST', body: { para: 'no-es-correo' } })).status === 400);
+      afirmar('6C: sin configurar, el mensaje lleva a la pantalla Correo (ya no al .env)', /pantalla Correo/.test(require('../shared/mail').explicar({ estado: 'no_configurado' })));
+      const srv = await servidorSmtpFalso({ clave: 'clave-app-buena' });
+      try {
+        const datos = { servidor: 'localhost', puerto: srv.puerto, usuario: 'avisos@vivero.test', remitente: 'Vivero Pruebas <avisos@vivero.test>' };
+        afirmar('6C: datos mal escritos -> 400 con el campo que falló (sin pedir la contraseña todavía)',
+          (await put({ ...datos, servidor: 'no válido', clave: 'x', contrasena: CLAVE })).json?.campo === 'servidor'
+          && (await put({ ...datos, puerto: 70000, clave: 'x', contrasena: CLAVE })).json?.campo === 'puerto'
+          && (await put({ ...datos, usuario: '', clave: 'x', contrasena: CLAVE })).json?.campo === 'usuario'
+          && (await put({ ...datos, remitente: 'sin correo', clave: 'x', contrasena: CLAVE })).json?.campo === 'remitente'
+          && (await put({ ...datos, contrasena: CLAVE })).json?.campo === 'clave');
+        const mala = await put({ ...datos, clave: 'clave-app-buena', contrasena: 'no-es-mi-clave' });
+        afirmar('6C: con una contraseña equivocada no se guarda (400) y queda en la bitácora', mala.status === 400 && mala.json.campo === 'contrasena'
+          && (await idDb.query(`SELECT 1 FROM "BitacoraSeguridad" WHERE "BitSegTip" = 'correo_config_rechazada' AND "BitSegDet" = 'contraseña incorrecta'`)).rowCount === 1, JSON.stringify(mala.json));
+        afirmar('6C: enseguida otro intento -> 429 (evita adivinar la contraseña)', (await put({ ...datos, clave: 'clave-app-buena', contrasena: CLAVE })).status === 429);
+        await pausa(5100);
+        const rechazada = await put({ ...datos, clave: 'clave-app-mala', contrasena: CLAVE });
+        afirmar('6C: si el servidor rechaza la clave, no se guarda nada y se explica', rechazada.status === 400 && rechazada.json.campo === 'prueba'
+          && /No se guardó/.test(rechazada.json.error) && /rechazó/.test(rechazada.json.error) && !(await idDb.query('SELECT 1 FROM "ServidorCorreo"')).rowCount, JSON.stringify(rechazada.json));
+        await pausa(5100);
+        const ok = await put({ ...datos, clave: 'clave-app-buena', contrasena: CLAVE });
+        afirmar('6C: con la contraseña y una conexión que funciona, se guarda (la clave no vuelve)', ok.status === 200 && ok.json.configurado && ok.json.claveGuardada
+          && ok.json.servidor === 'localhost' && !('clave' in ok.json) && !JSON.stringify(ok.json).includes('clave-app-buena') && !!ok.json.actualizadoPorNombre, JSON.stringify(ok.json));
+        const fila = (await idDb.query('SELECT "SerCorCla" AS c FROM "ServidorCorreo"')).rows[0];
+        afirmar('6C: la clave queda cifrada en la base (sin la llave de keys/ no se lee)', /^v1:/.test(fila?.c || '') && !fila.c.includes('clave-app-buena'));
+        afirmar('6C: la llave de cifrado es un archivo aparte de 32 bytes', Buffer.from(fs.readFileSync(process.env.CORREO_KEY_FILE, 'utf8').trim(), 'base64').length === 32);
+        const bit = (await idDb.query(`SELECT "BitSegDet" AS d FROM "BitacoraSeguridad" WHERE "BitSegTip" = 'correo_configurado' ORDER BY "BitSegId" DESC LIMIT 1`)).rows[0]?.d || '';
+        afirmar('6C: el cambio queda en la bitácora (sin la clave) y en la auditoría', /servidor/.test(bit) && /clave cambiada/.test(bit) && !bit.includes('clave-app')
+          && (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'correo_configurado'`)).rowCount === 1, bit);
+        const p = await pedir(A.frasco, `${ruta}/prueba`, { method: 'POST', body: { para: 'destino@vivero.test' } });
+        afirmar('6C: la prueba de envío sale por el servidor guardado, con la cuenta guardada', p.json?.estado === 'enviado'
+          && srv.recibidos.some(m => /destino@vivero\.test/.test(m.para) && m.usuario === 'avisos@vivero.test' && /avisos@vivero\.test/.test(m.de)), JSON.stringify(p.json));
+        afirmar('una segunda prueba enseguida -> 429 (evita envíos repetidos)', (await pedir(A.frasco, `${ruta}/prueba`, { method: 'POST', body: {} })).status === 429);
+        afirmar('la prueba queda en la bitácora de seguridad', (await idDb.query(`SELECT 1 FROM "BitacoraSeguridad" WHERE "BitSegTip" = 'correo_prueba' AND "BitSegDet" = 'enviado'`)).rowCount >= 1);
+        await pausa(5100);
+        const sinClave = await put({ ...datos, remitente: 'Otra Firma <avisos@vivero.test>', clave: '', contrasena: CLAVE });
+        afirmar('6C: con la clave vacía se conserva la guardada (la conexión vuelve a funcionar)', sinClave.status === 200 && sinClave.json.remitente === 'Otra Firma <avisos@vivero.test>', JSON.stringify(sinClave.json));
+      } finally {
+        // El resto de las pruebas corre sin correo configurado. | EN: The remaining tests run without mail settings.
+        await idDb.query('DELETE FROM "ServidorCorreo"'); await srv.cerrar();
+      }
+      const S = require('../identity/lib/secret'), x = S.cifrar('clave secreta');
+      afirmar('6C: el cifrado de la clave: cada vez distinto, se lee con la llave y un dato alterado no se lee',
+        x !== S.cifrar('clave secreta') && S.descifrar(x) === 'clave secreta' && S.descifrar(x.slice(0, -4) + (x.endsWith('AAAA') ? 'BBBB' : 'AAAA')) === null && S.descifrar('texto plano') === null);
       // Diseño de los correos (HTML con logo + texto plano), sin enviar nada.
       // EN: Email layout (HTML with logo + plain text), without sending anything.
       {
         const modCorreo = require('../shared/mail'), original = modCorreo.enviarCorreo, origConf = modCorreo.configurado, enviados = [];
-        modCorreo.enviarCorreo = async m => { enviados.push(m); return { estado: 'enviado' }; };
+        modCorreo.enviarCorreo = async (cfg, m) => { enviados.push(m); return { estado: 'enviado' }; };
         modCorreo.configurado = () => true;
         // El nombre y el logo se piden al negocio de las pruebas.
         // EN: Name and logo are fetched from the test business service.
@@ -1080,17 +1164,22 @@ async function comoApp(c, db, sql) {
     fs.rmSync(ubiNueva, { recursive: true, force: true });
     console.log('\n── Parámetros del sistema ──');
     afirmar('gerente NO ve parámetros (403)', (await pedir(G2.frasco, '/api/parametros')).status === 403);
-    const par = await pedir(A.frasco, '/api/parametros');
-    afirmar('el administrador ve los parámetros por grupo', par.status === 200 && par.json.length === 20 && par.json.some(p => p.clave === 'empresa.nombre'));
+    const par = await pedir(A.frasco, '/api/parametros'), emp = await pedir(A.frasco, '/api/empresa');
+    afirmar('6C: Parámetros solo trae valores sueltos (sin los de la empresa ni las unidades)', par.status === 200 && par.json.length === 7
+      && !par.json.some(p => /^(empresa|imagen|redes|proveedores)\./.test(p.clave)), par.json?.map(p => p.clave).join(','));
+    afirmar('6C: la pantalla Empresa trae sus datos e imágenes', emp.status === 200 && emp.json.length === 12 && emp.json.every(p => /^(empresa|imagen)\./.test(p.clave)), emp.json?.map(p => p.clave).join(','));
+    afirmar('6C: el gerente no ve la Empresa ni las unidades (403)', (await pedir(G2.frasco, '/api/empresa')).status === 403 && (await pedir(G2.frasco, '/api/unidades')).status === 403);
     // La pantalla arma las pestañas con el orden y las ayudas que da la base.
     // EN: The screen builds tabs with the order and help text from the DB.
     {
-      const ords = par.json.map(p => p.orden), grupos = [...new Set(par.json.map(p => p.grupo))];
+      const todos = [...emp.json, ...par.json], ords = par.json.map(p => p.orden), grupos = [...new Set(par.json.map(p => p.grupo))], gruposE = [...new Set(emp.json.map(p => p.grupo))];
       afirmar('los parámetros llegan ordenados por su orden', ords.every((o, i) => i === 0 || ords[i - 1] <= o), ords.join(','));
-      afirmar('los grupos quedan en el orden previsto', grupos.join('|') === 'Datos de la empresa|Imagen de la empresa|Contacto|Catálogo|Inventario|Pedidos|Alertas|Seguridad', grupos.join('|'));
-      afirmar('cada parámetro trae su ayuda (o null) y una etiqueta corta', par.json.every(p => 'ayuda' in p && p.descripcion.length <= 45), par.json.filter(p => p.descripcion.length > 45).map(p => p.clave).join(','));
-      afirmar('los grupos de un parámetro quedan juntos (sin saltos)', grupos.length === par.json.filter((p, i, a) => i === 0 || a[i - 1].grupo !== p.grupo).length);
+      afirmar('los grupos quedan en el orden previsto', grupos.join('|') === 'Inventario|Pedidos|Alertas|Seguridad', grupos.join('|'));
+      afirmar('6C: las pestañas de la Empresa son «Datos» e «Imagen» (y Redes, aparte)', gruposE.join('|') === 'Datos|Imagen', gruposE.join('|'));
+      afirmar('cada parámetro trae su ayuda (o null) y una etiqueta corta', todos.every(p => 'ayuda' in p && p.descripcion.length <= 45), todos.filter(p => p.descripcion.length > 45).map(p => p.clave).join(','));
+      afirmar('los grupos de un parámetro quedan juntos (sin saltos)', [par.json, emp.json].every(l => new Set(l.map(p => p.grupo)).size === l.filter((p, i, a) => i === 0 || a[i - 1].grupo !== p.grupo).length));
     }
+    const todos = () => [...emp.json, ...par.json];
     const ponerParametro = (clave, valor, frasco = A.frasco) => pedir(frasco, `/api/parametros/${clave}`, { method: 'PUT', body: { valor } });
     afirmar('cambiar un parámetro válido -> 200', (await ponerParametro('alertas.meses_proveedor_inactivo', '4')).status === 200);
     afirmar('valor no numérico -> 400', (await ponerParametro('alertas.meses_proveedor_inactivo', 'abc')).status === 400);
@@ -1098,20 +1187,24 @@ async function comoApp(c, db, sql) {
     afirmar('por encima del máximo (61) -> 400', (await ponerParametro('alertas.meses_proveedor_inactivo', '61')).status === 400);
     afirmar('parámetro inexistente -> 404', (await ponerParametro('no.existe', '1')).status === 404);
     afirmar('gerente NO cambia parámetros (403)', (await ponerParametro('alertas.meses_proveedor_inactivo', '5', G2.frasco)).status === 403);
-    afirmar('WhatsApp sin indicativo -> 400', (await ponerParametro('empresa.whatsapp', '3001234567')).status === 400);
-    const wa = await ponerParametro('empresa.whatsapp', '+57 300 123 4567');
+    const ponerEmpresa = (clave, valor, frasco = A.frasco) => pedir(frasco, `/api/empresa/${clave}`, { method: 'PUT', body: { valor } });
+    afirmar('6C: un dato de la empresa no se cambia desde Parámetros, ni uno de Parámetros desde Empresa (404)',
+      (await ponerParametro('empresa.ciudad', 'X')).status === 404 && (await ponerEmpresa('alertas.meses_proveedor_inactivo', '4')).status === 404);
+    afirmar('6C: el gerente no cambia los datos de la empresa (403)', (await ponerEmpresa('empresa.ciudad', 'X', G2.frasco)).status === 403);
+    afirmar('WhatsApp sin indicativo -> 400', (await ponerEmpresa('empresa.whatsapp', '3001234567')).status === 400);
+    const wa = await ponerEmpresa('empresa.whatsapp', '+57 300 123 4567');
     afirmar('WhatsApp con indicativo se guarda compacto', wa.status === 200 && wa.json.valor === '+573001234567');
     // Redes sociales sin lista fija (tabla propia; se guarda la lista completa).
     // EN: Social networks without a fixed list (own table; the full list is saved).
-    const redesAntes = await pedir(A.frasco, '/api/parametros/redes');
+    const redesAntes = await pedir(A.frasco, '/api/empresa/redes');
     afirmar('5B.3: las redes de la semilla: Instagram, Facebook y TikTok, visibles y sin enlace propio', redesAntes.status === 200
       && redesAntes.json.redes.map(x => `${x.red}:${x.visible}:${x.url}`).join(',') === 'instagram:true:null,facebook:true:null,tiktok:true:null'
       && redesAntes.json.maximo === 3 && redesAntes.json.catalogo.length >= 8, JSON.stringify(redesAntes.json?.redes));
-    afirmar('5B.3: ya no son parámetros (redes.*)', !par.json.some(p => p.clave.startsWith('redes.')));
+    afirmar('5B.3: ya no son parámetros (redes.*)', !todos().some(p => p.clave.startsWith('redes.')));
     const infoBase = await pedir(null, '/api/catalogo/info');
     afirmar('5B.3: sin enlace propio, el catálogo lleva a la página principal de cada red', infoBase.json?.redes?.map(x => x.url).join(',') === 'https://www.instagram.com/,https://www.facebook.com/,https://www.tiktok.com/'
       && infoBase.json.redes[0].nombre === 'Instagram' && !('instagram' in infoBase.json), JSON.stringify(infoBase.json?.redes));
-    const putRedes = (redes, frasco = A.frasco) => pedir(frasco, '/api/parametros/redes', { method: 'PUT', body: { redes } });
+    const putRedes = (redes, frasco = A.frasco) => pedir(frasco, '/api/empresa/redes', { method: 'PUT', body: { redes } });
     const cuatro = [{ red: 'youtube', url: 'youtube.com/@vivero', visible: true }, { red: 'instagram', url: '', visible: true },
       { red: 'x', url: 'https://twitter.com/vivero', visible: true }, { red: 'linkedin', url: null, visible: false }];
     const rgR = await putRedes(cuatro);
@@ -1127,7 +1220,7 @@ async function comoApp(c, db, sql) {
       && (await putRedes([{ red: 'facebook', url: 'https://usuario:clave@facebook.com/x', visible: true }])).status === 400);
     afirmar('5B.3: una red que el sistema no conoce o repetida -> 400', (await putRedes([{ red: 'myspace', url: '', visible: true }])).status === 400
       && (await putRedes([{ red: 'tiktok', visible: true }, { red: 'tiktok', visible: false }])).status === 400 && (await putRedes('nada')).status === 400);
-    afirmar('5B.3: el gerente no cambia las redes (403)', (await putRedes([], G2.frasco)).status === 403 && (await pedir(G2.frasco, '/api/parametros/redes')).status === 403);
+    afirmar('5B.3: el gerente no cambia las redes (403)', (await putRedes([], G2.frasco)).status === 403 && (await pedir(G2.frasco, '/api/empresa/redes')).status === 403);
     const audR = await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'redes_sociales' ORDER BY "AudId" DESC LIMIT 1`);
     afirmar('5B.3: el cambio de redes queda en la auditoría', /youtube \(en el catálogo\) https:\/\/youtube\.com\/@vivero/.test(audR.rows[0]?.detalle || ''), audR.rows[0]?.detalle);
     afirmar('5B.3: sin redes, el catálogo no muestra ninguna', (await putRedes([])).status === 200 && (await pedir(null, '/api/catalogo/info')).json.redes.length === 0);
@@ -1138,20 +1231,20 @@ async function comoApp(c, db, sql) {
     // Ninguna categoría escrita en el código; la presentación del catálogo es un parámetro.
     // EN: No category is hardcoded; the catalog layout is a setting.
     afirmar('la presentación del catálogo es un parámetro público (5A.5)', /^Empresa familiar/.test(info.json.presentacion || ''), info.json.presentacion);
-    afirmar('presentación: más de 300 caracteres o con < > -> 400', (await ponerParametro('empresa.presentacion', 'x'.repeat(301))).status === 400 && (await ponerParametro('empresa.presentacion', 'Hola <b>vivero</b>')).status === 400);
-    const pres = await ponerParametro('empresa.presentacion', 'Vivero familiar. Consulta lo que tenemos disponible hoy.');
+    afirmar('presentación: más de 300 caracteres o con < > -> 400', (await ponerEmpresa('empresa.presentacion', 'x'.repeat(301))).status === 400 && (await ponerEmpresa('empresa.presentacion', 'Hola <b>vivero</b>')).status === 400);
+    const pres = await ponerEmpresa('empresa.presentacion', 'Vivero familiar. Consulta lo que tenemos disponible hoy.');
     afirmar('presentación válida -> 200 y el catálogo la muestra', pres.status === 200 && (await pedir(null, '/api/catalogo/info')).json.presentacion === 'Vivero familiar. Consulta lo que tenemos disponible hoy.');
     const htmlCat = fs.readFileSync(path.join(RAIZ, 'public', 'index.html'), 'utf8') + fs.readFileSync(path.join(RAIZ, 'public', 'js', 'catalog.js'), 'utf8');
     const nombresCat = (await ngDb.query('SELECT "CatNom" FROM "Categoria"')).rows.map(x => x.nombre ?? x.CatNom);
     afirmar('el catálogo público no tiene categorías escritas en el código', nombresCat.length > 0 && !nombresCat.some(n => new RegExp(n.split('-')[0], 'i').test(htmlCat)), nombresCat.join(', '));
     const avisoContacto = async () => (await pedir(A.frasco, '/api/notificaciones')).json.items.find(i => i.tipo === 'contacto_catalogo');
     const av1 = await avisoContacto();
-    afirmar('con datos de contacto vacíos, el administrador recibe el aviso con lo que falta', !!av1 && /teléfono/.test(av1.detalle) && /horario/.test(av1.detalle) && /correo/.test(av1.detalle) && !/WhatsApp/.test(av1.detalle) && av1.enlace === '#/parametros', av1?.detalle);
-    for (const [k, v] of [['empresa.telefono', '607 123 4567'], ['empresa.direccion', 'Km 2 vía principal'], ['empresa.ciudad', 'Bucaramanga'], ['empresa.horario', 'Lunes a sábado, 7 a. m. a 5 p. m.'], ['empresa.correo', 'contacto@vivero.test']]) await ponerParametro(k, v);
+    afirmar('con datos de contacto vacíos, el administrador recibe el aviso con lo que falta', !!av1 && /teléfono/.test(av1.detalle) && /horario/.test(av1.detalle) && /correo/.test(av1.detalle) && !/WhatsApp/.test(av1.detalle) && av1.enlace === '#/empresa', av1?.detalle);
+    for (const [k, v] of [['empresa.telefono', '607 123 4567'], ['empresa.direccion', 'Km 2 vía principal'], ['empresa.ciudad', 'Bucaramanga'], ['empresa.horario', 'Lunes a sábado, 7 a. m. a 5 p. m.'], ['empresa.correo', 'contacto@vivero.test']]) await ponerEmpresa(k, v);
     afirmar('con todo el contacto lleno, el aviso desaparece', !(await avisoContacto()));
-    afirmar('el gerente (sin permiso de parámetros) no recibe ese aviso', !(await pedir(G2.frasco, '/api/notificaciones')).json.items.some(i => i.tipo === 'contacto_catalogo'));
-    for (const k of ['empresa.telefono', 'empresa.direccion', 'empresa.ciudad', 'empresa.horario', 'empresa.correo']) await ponerParametro(k, '');
-    await ponerParametro('alertas.meses_proveedor_inactivo', '3'); await ponerParametro('empresa.whatsapp', '');
+    afirmar('el gerente (sin permiso de editar la empresa) no recibe ese aviso', !(await pedir(G2.frasco, '/api/notificaciones')).json.items.some(i => i.tipo === 'contacto_catalogo'));
+    for (const k of ['empresa.telefono', 'empresa.direccion', 'empresa.ciudad', 'empresa.horario', 'empresa.correo']) await ponerEmpresa(k, '');
+    await ponerParametro('alertas.meses_proveedor_inactivo', '3'); await ponerEmpresa('empresa.whatsapp', '');
 
     console.log('\n── Notificaciones ──');
     const nG = await pedir(G2.frasco, '/api/notificaciones');
@@ -1173,6 +1266,9 @@ async function comoApp(c, db, sql) {
       await matriz('editar la empresa propia (Mi empresa)', 'GET', '/api/mi-proveedor', undefined, { admin: true, gerente: false, empleado: false, proveedor: true });
       await matriz('administrar usuarios', 'GET', '/api/admin/usuarios', undefined, { admin: true, gerente: false, empleado: false, proveedor: false });
       await matriz('cambiar parámetros del sistema', 'GET', '/api/parametros', undefined, { admin: true, gerente: false, empleado: false, proveedor: false });
+      await matriz('6C: ver la empresa', 'GET', '/api/empresa', undefined, { admin: true, gerente: false, empleado: false, proveedor: false });
+      await matriz('6C: ver las unidades de medida', 'GET', '/api/unidades', undefined, { admin: true, gerente: false, empleado: false, proveedor: false });
+      await matriz('6C: ver el correo', 'GET', '/api/admin/correo', undefined, { admin: true, gerente: false, empleado: false, proveedor: false });
       const propios = {}; for (const [rol, frasco] of Object.entries(roles)) propios[rol] = (await H(frasco, 'PATCH', '/api/me', { telefono: '3151112233' })).status;
       afirmar('todos los roles actualizan su propio perfil', Object.values(propios).every(s => s === 200), JSON.stringify(propios));
       for (const frasco of Object.values(roles)) await H(frasco, 'PATCH', '/api/me', { telefono: '' });
@@ -1483,25 +1579,25 @@ async function comoApp(c, db, sql) {
       const base = await pedir(null, '/api/catalogo/logo');
       afirmar('sin logo propio, el logo de instalación se sirve sin sesión', base.status === 200 && base.res.headers.get('content-type') === 'image/png');
       afirmar('el gerente NO cambia el logo de la empresa (403); el valor tampoco se escribe a mano (400)',
-        (await pedir(G2.frasco, '/api/parametros/logo', { method: 'PUT', raw: PNG, tipo: 'image/png' })).status === 403
-        && (await pedir(A.frasco, '/api/parametros/empresa.logo', { method: 'PUT', body: { valor: 'x' } })).status === 400);
-      afirmar('logo que no es imagen -> 400; tipo no permitido -> 415', (await pedir(A.frasco, '/api/parametros/logo', { method: 'PUT', raw: Buffer.from('<svg onload=alert(1)>'), tipo: 'image/png' })).status === 400
-        && (await pedir(A.frasco, '/api/parametros/logo', { method: 'PUT', raw: Buffer.from('%PDF-1.4'), tipo: 'application/pdf' })).status === 415);
-      const up = await pedir(A.frasco, '/api/parametros/logo', { method: 'PUT', raw: PNG, tipo: 'image/png' });
+        (await pedir(G2.frasco, '/api/empresa/logo', { method: 'PUT', raw: PNG, tipo: 'image/png' })).status === 403
+        && (await pedir(A.frasco, '/api/empresa/empresa.logo', { method: 'PUT', body: { valor: 'x' } })).status === 400);
+      afirmar('logo que no es imagen -> 400; tipo no permitido -> 415', (await pedir(A.frasco, '/api/empresa/logo', { method: 'PUT', raw: Buffer.from('<svg onload=alert(1)>'), tipo: 'image/png' })).status === 400
+        && (await pedir(A.frasco, '/api/empresa/logo', { method: 'PUT', raw: Buffer.from('%PDF-1.4'), tipo: 'application/pdf' })).status === 415);
+      const up = await pedir(A.frasco, '/api/empresa/logo', { method: 'PUT', raw: PNG, tipo: 'image/png' });
       afirmar('5B.6: el administrador sube el logo de la empresa (carpeta del proyecto: identidad/subidas)', up.status === 200 && /^identidad\/subidas\/logo-[0-9a-f]{8}\.png$/.test(up.json.valor), JSON.stringify(up.json));
       const servido = await pedir(null, '/api/catalogo/logo');
       afirmar('...el catálogo, el ingreso y los correos ya lo usan (público, aislado)', servido.status === 200 && servido.res.headers.get('etag') !== base.res.headers.get('etag')
         && /sandbox/.test(servido.res.headers.get('content-security-policy')) && (await pedir(null, '/api/catalogo/info')).json.logo.endsWith(`?v=${up.json.valor.split('-').pop().slice(0, 8)}`));
       afirmar('5B.6: ...el archivo queda en la carpeta de imágenes (en pruebas, una temporal: el proyecto no se toca) y no en un repositorio', fs.existsSync(path.join(IMGP, up.json.valor))
         && !fs.existsSync(path.join(RAIZ, 'public', 'img', up.json.valor)) && (await ngDb.query(`SELECT 1 FROM "Archivo" WHERE "ArcCreEn" >= $1 AND "ArcTip" LIKE 'logo%'`, [inicio])).rowCount === 0);
-      const up2 = await pedir(A.frasco, '/api/parametros/logo', { method: 'PUT', raw: PNG, tipo: 'image/png' });
+      const up2 = await pedir(A.frasco, '/api/empresa/logo', { method: 'PUT', raw: PNG, tipo: 'image/png' });
       await pausa(200);
       afirmar('al reemplazarlo, el anterior se borra del disco (no quedan copias)', up2.status === 200 && !fs.existsSync(path.join(IMGP, up.json.valor)) && fs.existsSync(path.join(IMGP, up2.json.valor)));
-      afirmar('quitar el logo -> vuelve el de instalación', (await pedir(A.frasco, '/api/parametros/logo', { method: 'DELETE' })).json?.valor === ''
+      afirmar('quitar el logo -> vuelve el de instalación', (await pedir(A.frasco, '/api/empresa/logo', { method: 'DELETE' })).json?.valor === ''
         && (await pedir(null, '/api/catalogo/logo')).res.headers.get('etag') === base.res.headers.get('etag'));
       afirmar('el cambio de logo queda en la auditoría', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'parametro_modificado' AND "AudDet" LIKE 'empresa.logo = %'`)).rowCount >= 3);
-      const params = (await pedir(A.frasco, '/api/parametros')).json;
-      afirmar('Parámetros: «Nombre de la empresa» y «Logo» (en «Imagen de la empresa» desde la 5B.2; ya no «del vivero»)', params.some(p => p.clave === 'empresa.logo' && p.tipo === 'imagen' && p.grupo === 'Imagen de la empresa')
+      const params = (await pedir(A.frasco, '/api/empresa')).json;
+      afirmar('Empresa: «Nombre de la empresa» y «Logo» (en la pestaña «Imagen» desde la 6C; ya no «del vivero»)', params.some(p => p.clave === 'empresa.logo' && p.tipo === 'imagen' && p.grupo === 'Imagen')
         && params.find(p => p.clave === 'empresa.nombre').descripcion === 'Nombre de la empresa' && !params.some(p => /vivero/i.test(`${p.grupo} ${p.descripcion} ${p.ayuda || ''}`)));
 
       // Logo de cada empresa proveedora: lo sube ella desde «Mi empresa» o el administrador desde Proveedores.
@@ -1541,22 +1637,22 @@ async function comoApp(c, db, sql) {
       afirmar('sin imagen propia se sirven las de instalación (public/img/identidad), sin sesión', ban0.status === 200 && ban0.res.headers.get('content-type') === 'image/webp' && log0.status === 200 && log0.res.headers.get('content-type') === 'image/webp');
       afirmar('...se revalidan (ETag → 304) y van aisladas', /no-cache/.test(ban0.res.headers.get('cache-control')) && /sandbox/.test(ban0.res.headers.get('content-security-policy'))
         && (await pedir(null, '/api/catalogo/imagen/banner', { headers: { 'if-none-match': ban0.res.headers.get('etag') } })).status === 304);
-      afirmar('una imagen de empresa que no existe -> 404', (await pedir(null, '/api/catalogo/imagen/otra')).status === 404 && (await pedir(A.frasco, '/api/parametros/imagen/otra', { method: 'PUT', raw: WEBP, tipo: 'image/webp' })).status === 404);
-      afirmar('el gerente no cambia las imágenes de la empresa (403)', (await pedir(G2.frasco, '/api/parametros/imagen/banner', { method: 'PUT', raw: WEBP, tipo: 'image/webp' })).status === 403);
-      const upB = await pedir(A.frasco, '/api/parametros/imagen/banner', { method: 'PUT', raw: WEBP, tipo: 'image/webp' });
+      afirmar('una imagen de empresa que no existe -> 404', (await pedir(null, '/api/catalogo/imagen/otra')).status === 404 && (await pedir(A.frasco, '/api/empresa/imagen/otra', { method: 'PUT', raw: WEBP, tipo: 'image/webp' })).status === 404);
+      afirmar('el gerente no cambia las imágenes de la empresa (403)', (await pedir(G2.frasco, '/api/empresa/imagen/banner', { method: 'PUT', raw: WEBP, tipo: 'image/webp' })).status === 403);
+      const upB = await pedir(A.frasco, '/api/empresa/imagen/banner', { method: 'PUT', raw: WEBP, tipo: 'image/webp' });
       afirmar('5B.6: el administrador sube el banner (carpeta del proyecto: identidad/subidas)', upB.status === 200 && /^identidad\/subidas\/banner-[0-9a-f]{8}\.webp$/.test(upB.json.valor)
         && fs.existsSync(path.join(IMGP, upB.json.valor)), JSON.stringify(upB.json));
       const ban1 = await pedir(null, '/api/catalogo/imagen/banner');
       afirmar('...el catálogo y el Inicio ya lo usan; con «base=1» se sigue viendo la de instalación', ban1.res.headers.get('etag') !== ban0.res.headers.get('etag')
         && (await pedir(null, '/api/catalogo/info')).json.banner === `/api/catalogo/imagen/banner?v=${upB.json.valor.split('-').pop().slice(0, 8)}`
         && (await pedir(null, '/api/catalogo/imagen/banner?base=1')).res.headers.get('etag') === ban0.res.headers.get('etag'));
-      const quitaB = await pedir(A.frasco, '/api/parametros/imagen/banner', { method: 'DELETE' });
+      const quitaB = await pedir(A.frasco, '/api/empresa/imagen/banner', { method: 'DELETE' });
       afirmar('quitarlo vuelve a la de instalación, borra el archivo del disco y queda en la auditoría', quitaB.status === 200 && quitaB.json.valor === ''
         && (await pedir(null, '/api/catalogo/imagen/banner')).res.headers.get('etag') === ban0.res.headers.get('etag') && (await pausa(200), !fs.existsSync(path.join(IMGP, upB.json.valor)))
         && (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudDet" LIKE 'imagen.banner = %'`)).rowCount === 2);
-      const upL = await pedir(A.frasco, '/api/parametros/imagen/login', { method: 'PUT', raw: PNG, tipo: 'image/png' });
+      const upL = await pedir(A.frasco, '/api/empresa/imagen/login', { method: 'PUT', raw: PNG, tipo: 'image/png' });
       afirmar('el fondo del ingreso también se sube (PNG)', upL.status === 200 && (await pedir(null, '/api/catalogo/imagen/login')).res.headers.get('content-type') === 'image/png');
-      await pedir(A.frasco, '/api/parametros/imagen/login', { method: 'DELETE' });
+      await pedir(A.frasco, '/api/empresa/imagen/login', { method: 'DELETE' });
 
       const cat1 = (await pedir(A.frasco, '/api/categorias?todas=1')).json.find(c => c.nombre === 'Plantas');
       afirmar('cada categoría trae su imagen (dirección fija), la de instalación y si tiene una propia', cat1?.imagen_url === `/api/catalogo/categorias/${cat1?.id}/imagen?v=base`
@@ -1612,18 +1708,18 @@ async function comoApp(c, db, sql) {
       const PC = await entrar('proveedor@vivero.com');
       const MC = (metodo, ruta = '', body) => pedir(PC.frasco, `/api/mi-catalogo${ruta}`, { method: metodo, body });
       const cat0 = (await MC('GET')).json;
-      afirmar('5B.14: el proveedor abre «Mis artículos»: su empresa, unidades de Parámetros, categorías del vivero y las suyas', cat0.empresa?.id > 0 && cat0.unidades.includes('Bulto')
+      afirmar('5B.14: el proveedor abre «Mis artículos»: su empresa, unidades de medida, categorías del vivero y las suyas', cat0.empresa?.id > 0 && cat0.unidades.some(u => u.nombre === 'Bulto' && u.id === UNI.Bulto && u.abreviatura === 'bto')
         && cat0.categorias.length >= 6 && Array.isArray(cat0.mis_categorias) && Array.isArray(cat0.articulos), JSON.stringify(cat0).slice(0, 200));
       afirmar('5B.14: el empleado y el gerente no tienen «Mis artículos» (403)', (await pedir(E.frasco, '/api/mi-catalogo')).status === 403 && (await pedir(G2.frasco, '/api/mi-catalogo')).status === 403);
       const ajena = cat0.categorias.find(c => !cat0.mis_categorias.includes(c.id));
       const productosAntes = (await ngDb.query('SELECT count(*)::int n FROM "Producto"')).rows[0].n;
-      const nuevo = await MC('POST', '', { nombre: '  Bulto de  compost ', categoria_id: ajena.id, unidad: 'Bulto', precio: 25000, descripcion: 'Bulto de 40 kg' });
+      const nuevo = await MC('POST', '', { nombre: '  Bulto de  compost ', categoria_id: ajena.id, unidad_id: UNI.Bulto, precio: 25000, descripcion: 'Bulto de 40 kg' });
       afirmar('5B.14: el proveedor crea un artículo de una categoría que NO tenía: se le agrega a su empresa', nuevo.status === 201 && nuevo.json.nombre === 'Bulto de compost' && nuevo.json.precio === 25000
         && nuevo.json.categoria_nueva === true && (await MC('GET')).json.mis_categorias.includes(ajena.id), JSON.stringify(nuevo.json));
       afirmar('5B.14: el precio queda tal cual (sin IVA ni ganancia) y el Inventario del vivero no cambia', (await ngDb.query('SELECT count(*)::int n FROM "Producto"')).rows[0].n === productosAntes);
-      const mal = async (body, etiqueta, st = 400) => afirmar(`5B.14: validación: ${etiqueta} -> ${st}`, (await MC('POST', '', { nombre: 'Prueba Mal', categoria_id: ajena.id, unidad: 'Bulto', precio: 1000, ...body })).status === st);
+      const mal = async (body, etiqueta, st = 400) => afirmar(`5B.14: validación: ${etiqueta} -> ${st}`, (await MC('POST', '', { nombre: 'Prueba Mal', categoria_id: ajena.id, unidad_id: UNI.Bulto, precio: 1000, ...body })).status === st);
       await mal({ precio: 0 }, 'precio cero'); await mal({ precio: -5 }, 'precio negativo'); await mal({ precio: '1000' }, 'precio como texto'); await mal({ precio: 10.555 }, 'precio con 3 decimales');
-      await mal({ unidad: 'Tonelada' }, 'unidad que no está en Parámetros'); await mal({ categoria_id: 999999 }, 'categoría inexistente'); await mal({ nombre: 'A' }, 'nombre de 1 letra');
+      await mal({ unidad_id: 999999 }, 'unidad que no existe'); await mal({ unidad_id: 'Bulto' }, 'unidad escrita como texto'); await mal({ categoria_id: 999999 }, 'categoría inexistente'); await mal({ nombre: 'A' }, 'nombre de 1 letra');
       await mal({ stock: 5 }, 'campo que no existe (stock)'); await mal({ nombre: 'bulto de COMPOST' }, 'nombre repetido en su catálogo', 409);
       afirmar('5B.14: el proveedor NO crea categorías (no hay ruta para eso: 403)', (await pedir(PC.frasco, '/api/categorias', { method: 'POST', body: { nombre: 'Prueba Del Proveedor' } })).status === 403);
       const art = nuevo.json.id;
@@ -1631,20 +1727,49 @@ async function comoApp(c, db, sql) {
       const hist = (await MC('GET', `/${art}/precios`)).json;
       afirmar('5B.14: cambiar el precio deja el historial (antes, después, quién)', cambio.status === 200 && cambio.json.precio === 27500 && hist.length === 2
         && hist[0].antes === 25000 && hist[0].despues === 27500 && hist[1].antes === null && hist[1].despues === 25000 && hist[0].quien.length > 0, JSON.stringify(hist));
+      afirmar('6C: el artículo apunta a su unidad (por id) y muestra su nombre', cambio.json.unidad_id === UNI.Bulto && cambio.json.unidad === 'Bulto');
       afirmar('5B.14: guardar el mismo precio no agrega historial', (await MC('PUT', `/${art}`, { precio: 27500 })).status === 200 && (await MC('GET', `/${art}/precios`)).json.length === 2);
       const desactivado = await MC('PUT', `/${art}`, { activo: false });
       afirmar('5B.14: desactivar un artículo no lo borra: sigue en su lista como inactivo', desactivado.status === 200 && desactivado.json.activo === false && (await MC('GET')).json.articulos.some(a => a.id === art && !a.activo));
       afirmar('5B.14: la app no puede borrar artículos ni cambiar el historial de precios (permisos de la base)', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "ProveedorArticulo"')).ok
         && !(await comoApp(cfg.negocio, cfg.negocio.database, 'UPDATE "ProveedorArticuloPrecio" SET "PrvArtPreNue" = 1')).ok && !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "ProveedorArticuloPrecio"')).ok);
       await MC('PUT', `/${art}`, { activo: true });
+      // Unidades de medida (6C): tabla paramétrica; se crean y se editan, no se desactivan ni se borran.
+      // EN: Units of measure (6C): parametric table; created and edited, never deactivated or deleted.
+      {
+        const U = (metodo, ruta = '', body, frasco = A.frasco) => pedir(frasco, `/api/unidades${ruta}`, { method: metodo, body });
+        const lista = (await U('GET')).json;
+        afirmar('6C: la lista de Parámetros pasó a la tabla, en su orden y con su abreviatura', lista.map(u => `${u.nombre}:${u.abreviatura}`).join(',') === 'Unidad:und,Docena:doc,Bulto:bto,Kilo:kg,Litro:L,Metro:m'
+          && lista.find(u => u.nombre === 'Bulto').articulos >= 1, JSON.stringify(lista));
+        afirmar('6C: el parámetro viejo ya no existe y el artículo ya no guarda la unidad como texto',
+          !(await ngDb.query(`SELECT 1 FROM "Parametro" WHERE "ParCla" = 'proveedores.unidades'`)).rowCount
+          && !(await ngDb.query(`SELECT 1 FROM information_schema.columns WHERE table_name = 'ProveedorArticulo' AND column_name = 'PrvArtUni'`)).rowCount);
+        const t = await U('POST', '', { nombre: '  Tonelada ', abreviatura: 't' });
+        afirmar('6C: el administrador crea una unidad', t.status === 201 && t.json.nombre === 'Tonelada' && t.json.abreviatura === 't' && t.json.articulos === 0, JSON.stringify(t.json));
+        afirmar('6C: nombre o abreviatura repetidos (sin importar mayúsculas) -> 409 con el campo',
+          (await U('POST', '', { nombre: 'TONELADA', abreviatura: 'ton' })).json?.campo === 'nombre' && (await U('POST', '', { nombre: 'Tonel', abreviatura: 'T' })).json?.campo === 'abreviatura');
+        afirmar('6C: datos no válidos -> 400 (nombre corto, abreviatura con espacios o larga, campos de más)',
+          (await U('POST', '', { nombre: 'T', abreviatura: 'x' })).status === 400 && (await U('POST', '', { nombre: 'Caja grande', abreviatura: 'c g' })).status === 400
+          && (await U('POST', '', { nombre: 'Caja grande', abreviatura: 'demasiado' })).status === 400 && (await U('POST', '', { nombre: 'Caja grande', abreviatura: 'cg', activo: false })).status === 400);
+        afirmar('6C: el gerente no crea ni edita unidades (403)', (await U('POST', '', { nombre: 'Saco', abreviatura: 'sco' }, G2.frasco)).status === 403
+          && (await U('PUT', `/${UNI.Bulto}`, { nombre: 'Saco' }, G2.frasco)).status === 403);
+        const ren = await U('PUT', `/${UNI.Bulto}`, { nombre: 'Bulto 40 kg' });
+        afirmar('6C: al editar una unidad, sus artículos la muestran corregida', ren.status === 200 && ren.json.nombre === 'Bulto 40 kg'
+          && (await MC('GET')).json.articulos.find(a => a.id === art)?.unidad === 'Bulto 40 kg', JSON.stringify(ren.json));
+        await U('PUT', `/${UNI.Bulto}`, { nombre: 'Bulto' });
+        afirmar('6C: una unidad no se desactiva ni se borra (no hay ruta; la base tampoco lo permite)', (await U('DELETE', `/${t.json.id}`)).status === 404
+          && (await U('PUT', `/${t.json.id}`, { activo: false })).status === 400 && !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "UnidadMedida"')).ok);
+        afirmar('6C: crear y editar unidades queda en la auditoría', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudEnt" = 'unidad_medida' AND "AudAcc" IN ('unidad_creada', 'unidad_modificada')`)).rowCount === 3);
+        afirmar('6C: una unidad inexistente -> 404', (await U('PUT', '/999999', { nombre: 'Otra' })).status === 404 && (await U('PUT', '/abc', { nombre: 'Otra' })).status === 404);
+      }
       // Otro proveedor: la empresa le registra un artículo; el proveedor de la prueba no lo ve ni lo toca.
       // EN: Another supplier: the company adds an item for it; the test supplier cannot see or touch it.
       const otroPrv = (await pedir(A.frasco, '/api/proveedores')).json.find(p => p.id !== cat0.empresa.id);
-      const deOtro = await pedir(G2.frasco, `/api/proveedores/${otroPrv.id}/articulos`, { method: 'POST', body: { nombre: 'Prueba Matera', categoria_id: otroPrv.categoria_id, unidad: 'Unidad', precio: 8000 } });
+      const deOtro = await pedir(G2.frasco, `/api/proveedores/${otroPrv.id}/articulos`, { method: 'POST', body: { nombre: 'Prueba Matera', categoria_id: otroPrv.categoria_id, unidad_id: UNI.Unidad, precio: 8000 } });
       afirmar('5B.14: quien edita proveedores (gerente) registra un artículo en el catálogo de otro proveedor', deOtro.status === 201, deOtro.json?.error);
       afirmar('5B.14: el proveedor no ve ni edita artículos de otro proveedor (404)', !(await MC('GET')).json.articulos.some(a => a.id === deOtro.json.id)
         && (await MC('PUT', `/${deOtro.json.id}`, { precio: 1 })).status === 404 && (await MC('GET', `/${deOtro.json.id}/precios`)).status === 404);
-      afirmar('5B.14: el proveedor no usa las rutas del vivero para tocar catálogos (403)', (await pedir(PC.frasco, `/api/proveedores/${otroPrv.id}/articulos`, { method: 'POST', body: { nombre: 'Prueba X', categoria_id: 1, unidad: 'Unidad', precio: 1 } })).status === 403);
+      afirmar('5B.14: el proveedor no usa las rutas del vivero para tocar catálogos (403)', (await pedir(PC.frasco, `/api/proveedores/${otroPrv.id}/articulos`, { method: 'POST', body: { nombre: 'Prueba X', categoria_id: 1, unidad_id: UNI.Unidad, precio: 1 } })).status === 403);
       const vistos = await pedir(E.frasco, `/api/proveedores/${cat0.empresa.id}/articulos`);
       afirmar('5B.14: quien solo ve proveedores (empleado) ve su catálogo, pero no lo edita (403)', vistos.status === 200 && vistos.json.some(a => a.id === art)
         && (await pedir(E.frasco, `/api/proveedores/${cat0.empresa.id}/articulos/${art}`, { method: 'PUT', body: { precio: 1 } })).status === 403);
@@ -1675,8 +1800,8 @@ async function comoApp(c, db, sql) {
       // Two suppliers with an item in their catalog.
       // Z no tiene la categoría: la recibe al guardar. | EN: Z lacks the category: it gets it on save.
       const X = op.proveedores[0], Z = op.proveedores.find(y => !(y.categorias || []).includes(X.categoria_id));
-      const artX = await pedir(G2.frasco, `/api/proveedores/${X.id}/articulos`, { method: 'POST', body: { nombre: 'Prueba Planta A maceta 14', categoria_id: X.categoria_id, unidad: 'Unidad', precio: 9000 } });
-      const artZ = await pedir(G2.frasco, `/api/proveedores/${Z.id}/articulos`, { method: 'POST', body: { nombre: 'Prueba Planta A', categoria_id: Z.categoria_id, unidad: 'Unidad', precio: 7500.5 } });
+      const artX = await pedir(G2.frasco, `/api/proveedores/${X.id}/articulos`, { method: 'POST', body: { nombre: 'Prueba Planta A maceta 14', categoria_id: X.categoria_id, unidad_id: UNI.Unidad, precio: 9000 } });
+      const artZ = await pedir(G2.frasco, `/api/proveedores/${Z.id}/articulos`, { method: 'POST', body: { nombre: 'Prueba Planta A', categoria_id: Z.categoria_id, unidad_id: UNI.Unidad, precio: 7500.5 } });
       const base = { nombre: 'Prueba Planta A', categoria_id: X.categoria_id, precio_base: 8000, pct_ganancia: 30, pct_iva: 19, stock: 5, stock_minimo: 2 };
       const sinProv = await PB('POST', '', base);
       afirmar('5B.15: un producto se puede crear sin proveedores', sinProv.status === 201 && sinProv.json.proveedores.length === 0 && sinProv.json.proveedor === null, sinProv.json?.error);
@@ -1883,6 +2008,8 @@ async function comoApp(c, db, sql) {
         const ids = (await idDb.query(`SELECT "CueId" FROM "Cuenta" WHERE "CueEma" LIKE 'test-%@vivero.test'`)).rows.map(r => r.id);
         await idDb.query(`DELETE FROM "BitacoraSeguridad" WHERE "BitSegCreEn" >= $1 AND ("BitSegTip" IN ('login_fallido','bloqueo') OR "BitSegEmaInt" LIKE 'test-%@vivero.test')`, [inicio]);
         await idDb.query('DELETE FROM "Sesion" WHERE "SesCueId" = ANY($1)', [ids]);
+        // Solicitudes de permisos (6B) de las cuentas de prueba. | EN: Permission requests (6B) of test accounts.
+        await idDb.query('DELETE FROM "SolicitudPermiso" WHERE "SolPrmCrePor" = ANY($1) OR "SolPrmResPor" = ANY($1)', [ids]);
         await idDb.query('DELETE FROM "Cuenta" WHERE "CueId" = ANY($1)', [ids]);
         // Cuentas de empresa de prueba. | EN: Test company accounts.
         await ngDb.query('UPDATE "Proveedor" SET "PrvCueId" = NULL WHERE "PrvCueId" = ANY($1)', [ids]);
@@ -1894,7 +2021,10 @@ async function comoApp(c, db, sql) {
         await ngDb.query('DELETE FROM "ProveedorContacto" WHERE "PrvConCueId" = ANY($1)', [ids]);
         // Lo que hizo un Titular de prueba. | EN: What a test Titular did.
         await ngDb.query('DELETE FROM "Auditoria" WHERE "AudCueId" = ANY($1)', [ids]);
-        await ngDb.query('DELETE FROM "Perfil" WHERE "PerCueId" = ANY($1)', [ids]);
+        // Un perfil que dejó su huella en otros datos (p. ej. editó un producto de la semilla) no se puede borrar: se
+        // deja y la limpieza sigue (las bases de prueba se crean de nuevo en cada corrida).
+        // EN: A profile referenced by other data cannot be deleted: keep it and go on (test DBs are rebuilt each run).
+        await ngDb.query('DELETE FROM "Perfil" WHERE "PerCueId" = ANY($1)', [ids]).catch(() => {});
         await ngDb.query(`DELETE FROM "Auditoria" WHERE "AudAcc" = 'prueba'`);
         await ngDb.query(`DELETE FROM "ProductoCaracteristica" WHERE "ProCarProId" IN (SELECT "ProId" FROM "Producto" WHERE "ProNom" LIKE 'Prueba %') OR "ProCarCarId" IN (SELECT "CarId" FROM "Caracteristica" WHERE "CarNom" LIKE 'Prueba %')`);
         await ngDb.query('DELETE FROM "UsuarioDocumento" WHERE "UsuDocCreEn" >= $1', [inicio]);

@@ -15,6 +15,10 @@ const NAV = [
   { g: 'personal', r: 'usuarios', t: 'Usuarios', i: 'users', perm: 'usuarios.ver' },
   { g: 'config', r: 'categorias', t: 'Categorías', i: 'tag', perm: 'categorias.ver' },
   { g: 'config', r: 'plantillas', t: 'Mensajes de WhatsApp', i: 'chat', perm: 'plantillas.ver' },
+  // Lo que salió de Parámetros (6C): cada pantalla con sus permisos. | EN: Split out of Settings (6C).
+  { g: 'config', r: 'empresa', t: 'Empresa', i: 'building', perm: 'empresa.ver' },
+  { g: 'config', r: 'unidades', t: 'Unidades de medida', i: 'ruler', perm: 'unidades.ver' },
+  { g: 'config', r: 'correo', t: 'Correo', i: 'mail', perm: 'correo.ver' },
   { g: 'config', r: 'parametros', t: 'Parámetros', i: 'settings', perm: 'parametros.admin' },
   // Roles y permisos: cada botón se muestra según su permiso (crear, editar, desactivar, asignar permisos).
   // EN: Roles and permissions: each button shows by its permission.
@@ -37,6 +41,9 @@ const NAV = [
   usuarios: () => import('./pages/users.js'),
   roles: () => import('./pages/roles.js'),
   parametros: () => import('./pages/settings.js'),
+  empresa: () => import('./pages/company.js'),
+  unidades: () => import('./pages/units.js'),
+  correo: () => import('./pages/mail.js'),
   repositorios: () => import('./pages/repositories.js'),
   plantillas: () => import('./pages/templates.js'),
   'mi-empresa': () => import('./pages/my-company.js'),
@@ -219,7 +226,7 @@ async function navegar() {
     const mod = await PANTALLAS[pantalla]();
     if (turno !== token) return;
     const titulo = typeof mod.titulo === 'function' ? mod.titulo(usuario) : mod.titulo;
-    // Pestaña: «Pantalla · Empresa» (el nombre sale de Parámetros).
+    // Pestaña: «Pantalla · Empresa» (el nombre sale de la pantalla Empresa).
     // EN: Tab: «Screen · Company» (the name comes from Settings).
     aplicarMarca(titulo);
     await mod.mostrar(contenido, { usuario, parametros: new URLSearchParams(qs || ''), vivo: () => turno === token });
@@ -245,8 +252,8 @@ async function navegar() {
   // Screens announce profile changes (photo, name) so the header repaints.
   /* Se reintenta en la siguiente acción. | EN: Retried on the next action. */
   window.addEventListener('perfil:cambio', async () => { try { usuario = await api('/me'); cabecera(); } catch { } });
-  // Parámetros avisa cuando cambian el nombre o el logo de la empresa.
-  // EN: Settings announces changes to the company name or logo.
+  // La pantalla Empresa avisa cuando cambian el nombre o el logo.
+  // EN: The Company screen announces changes to the company name or logo.
   window.addEventListener('marca:cambio', () => aplicarMarca(undefined, true));
   // Un 401 ya redirige al ingreso. | EN: A 401 already redirects to login.
   try { usuario = await api('/me'); } catch { return; }

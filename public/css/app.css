@@ -477,6 +477,19 @@ tr.fila-eliminada td { color: var(--muted); background: var(--surface-2); }
 #form-prueba { max-width: 640px; align-items: flex-start; margin-top: .5rem; } #form-prueba > .btn { margin-top: 1.55rem; white-space: nowrap; }
 #form-prueba .btn svg { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 2; }
 #prueba-res { margin-top: 1rem; max-width: 640px; }
+/* Pantalla Correo (6C) | EN: Mail screen (6C) */
+.correo-card { padding: 1.4rem 1.5rem 1.25rem; margin-bottom: 1.25rem; }
+.correo-card h2 { font-size: 1.05rem; margin: 0 0 .9rem; }
+.correo-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: .9rem; }
+.correo-head h2 { margin: 0; }
+.correo-campos { display: grid; gap: 1.1rem 1.25rem; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); align-items: start; }
+.correo-campos .field { align-content: start; } .correo-campos .field.ancho { grid-column: 1 / -1; }
+.correo-ayuda { font-size: .9rem; } .correo-ayuda summary { cursor: pointer; color: var(--info); font-weight: 600; }
+.correo-ayuda ol { margin: .5rem 0 0 1.2rem; display: grid; gap: .3rem; }
+#form-correo .btn svg { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 2; }
+.correo-ultima { margin: .9rem 0 0; font-size: .85rem; }
+/* Imagen de la empresa en solo lectura | EN: Company image, read-only */
+.param-imagen-ver { display: block; max-width: min(100%, 420px); max-height: 220px; border-radius: var(--radius, 10px); border: 1px solid var(--border); object-fit: contain; background: var(--surface-2, transparent); }
 
 /* ── Formulario de producto ── | EN: ── Product form ── */
 .dlg.wide { width: min(640px, calc(100vw - 2rem)); }

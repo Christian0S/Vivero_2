@@ -3,6 +3,8 @@
 // completa: el administrador ve la clave en pantalla.
 // El nombre y el logo de la empresa salen de Parámetros (ver brand.js): nada de la empresa está escrito aquí.
 const { enviarCorreo, configurado } = require('../../shared/mail');
+// El servidor de correo sale de la base (pantalla Correo). | EN: The mail server comes from the DB (Mail screen).
+const ajustes = require('./mail-settings');
 const { B, pagina, pieTexto } = require('./mail-template');
 const { marca, adjuntoLogo } = require('./brand');
 
@@ -13,10 +15,11 @@ const ahora = () => new Date().toLocaleString('es-CO', { timeZone: 'America/Bogo
 // EN: armar(empresa) returns { titulo, resumen, bloques, texto } with the company name filled in.
 const enviar = async (para, asunto, armar) => {
   // Sin correo configurado no se consulta nada. | EN: Without mail settings nothing is queried.
-  if (!configurado()) return { estado: 'no_configurado' };
+  const cfg = await ajustes.leer();
+  if (!configurado(cfg)) return { estado: 'no_configurado' };
   const { nombre: empresa, logo } = await marca();
   const { titulo, resumen, bloques, texto } = armar(empresa);
-  return enviarCorreo({
+  return enviarCorreo(cfg, {
     para, asunto: `${empresa}: ${asunto}`,
     texto: texto + pieTexto(empresa),
     html: pagina({ empresa, conLogo: !!logo, titulo, resumen, bloques, enlace: enlace() }),

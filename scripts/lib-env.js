@@ -19,9 +19,11 @@ const SISTEMA = ['PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'HOME', 'USERPRO
 const COMUN = ['PG_HOST', 'PG_PORT', 'NODE_ENV', 'ACCESS_TTL_SECONDS'];
 const POR_SERVICIO = {
   identidad: [...COMUN, 'IDENTIDAD_DB', 'IDENTIDAD_USER', 'IDENTIDAD_PASSWORD', 'JWT_PRIVATE_KEY_FILE', 'JWT_PUBLIC_KEY_FILE', 'APP_ORIGENES', 'APP_PORT',
-    // Solo identidad envía correos (nombre y logo: de Parámetros).
-    // EN: Only identity sends email (name and logo come from Settings).
-    'SMTP_HOST', 'SMTP_PUERTO', 'SMTP_USUARIO', 'SMTP_CLAVE', 'SMTP_REMITENTE'],
+    // Solo identidad envía correos. Desde la 6C el servidor se guarda en la base (clave cifrada con CORREO_KEY_FILE);
+    // las SMTP_* del .env solo se copian a la base la primera vez.
+    // EN: Only identity sends email. Since 6C the server lives in the DB (password encrypted with CORREO_KEY_FILE);
+    // the .env SMTP_* values are only copied to the DB the first time.
+    'CORREO_KEY_FILE', 'SMTP_HOST', 'SMTP_PUERTO', 'SMTP_USUARIO', 'SMTP_CLAVE', 'SMTP_REMITENTE'],
   negocio: [...COMUN, 'NEGOCIO_DB', 'NEGOCIO_USER', 'NEGOCIO_PASSWORD', 'JWT_PUBLIC_KEY_FILE', 'IDENTIDAD_URL', 'IMAGENES_SUBIDAS_DIR'],
 };
 // «extra» permite a las pruebas sobrescribir valores (puertos, etc.).

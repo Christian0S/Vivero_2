@@ -8,23 +8,20 @@
 //   - nada se borra: un artículo se desactiva («ya no lo ofrezco») y se puede volver a activar.
 const logos = require('./logos');
 
-const SELECT = `a."PrvArtId", a."PrvArtPrvId", a."PrvArtCatId", c."CatNom" AS categoria, a."PrvArtNom", a."PrvArtDes", a."PrvArtUni", a."PrvArtPreUni",
+const SELECT = `a."PrvArtId", a."PrvArtPrvId", a."PrvArtCatId", c."CatNom" AS categoria, a."PrvArtNom", a."PrvArtDes", a."PrvArtUniMedId", m."UniMedNom" AS unidad, a."PrvArtPreUni",
   a."PrvArtAct", a."PrvArtCreEn", a."PrvArtActEn", CASE WHEN a."PrvArtImaArc" IS NOT NULL THEN '/img/' || a."PrvArtImaArc" END AS imagen_url,
   (SELECT count(*)::int FROM "ProveedorArticuloPrecio" h WHERE h."PrvArtPrePrvArtId" = a."PrvArtId") - 1 AS cambios_precio`;
-const FROM = 'FROM "ProveedorArticulo" a JOIN "Categoria" c ON c."CatId" = a."PrvArtCatId"';
-const CAMPOS = ['nombre', 'categoria_id', 'descripcion', 'unidad', 'precio', 'activo'];
-const COL = { nombre: 'PrvArtNom', categoria_id: 'PrvArtCatId', descripcion: 'PrvArtDes', unidad: 'PrvArtUni', precio: 'PrvArtPreUni', activo: 'PrvArtAct' };
+const FROM = 'FROM "ProveedorArticulo" a JOIN "Categoria" c ON c."CatId" = a."PrvArtCatId" JOIN "UnidadMedida" m ON m."UniMedId" = a."PrvArtUniMedId"';
+const CAMPOS = ['nombre', 'categoria_id', 'descripcion', 'unidad_id', 'precio', 'activo'];
+const COL = { nombre: 'PrvArtNom', categoria_id: 'PrvArtCatId', descripcion: 'PrvArtDes', unidad_id: 'PrvArtUniMedId', precio: 'PrvArtPreUni', activo: 'PrvArtAct' };
 const PRECIO_MAX = 9999999999.99;
 
 const listar = (negocio, proveedorId) => negocio.all(`SELECT ${SELECT} ${FROM} WHERE a."PrvArtPrvId" = $1 ORDER BY a."PrvArtAct" DESC, lower(a."PrvArtNom")`, [proveedorId]);
 const uno = (q, proveedorId, id) => q.get(`SELECT ${SELECT} ${FROM} WHERE a."PrvArtPrvId" = $1 AND a."PrvArtId" = $2`, [proveedorId, id]);
 
-// Unidades de venta (Parámetros → Inventario): «Unidad, Docena, Bulto…».
-// EN: Sales units (Settings → Inventory): «Unidad, Docena, Bulto…».
-async function unidades(negocio) {
-  const v = (await negocio.get(`SELECT "ParVal" FROM "Parametro" WHERE "ParCla" = 'proveedores.unidades'`))?.valor || 'Unidad';
-  return [...new Set(v.split(',').map(x => x.trim()).filter(Boolean))];
-}
+// Unidades de venta (pantalla Unidades de medida): [{ id, nombre, abreviatura }], en el orden en que se crearon.
+// EN: Sales units (Units of measure screen): [{ id, nombre, abreviatura }], in creation order.
+const unidades = negocio => negocio.all('SELECT "UniMedId", "UniMedNom", "UniMedAbr" FROM "UnidadMedida" ORDER BY "UniMedId"');
 
 // Devuelve { error, status } o { datos } con SOLO los campos recibidos; actual: el artículo editado o null.
 // EN: Returns { error, status } or { datos } with ONLY the given fields; actual: edited item or null.
@@ -32,7 +29,7 @@ async function validar(negocio, b, actual) {
   const falla = (error, status = 400) => ({ error, status });
   const extra = Object.keys(b).filter(k => !CAMPOS.includes(k));
   if (extra.length) return falla(`No puedes cambiar: ${extra.join(', ')}`);
-  if (!actual) for (const k of ['nombre', 'categoria_id', 'unidad', 'precio']) if (!(k in b)) return falla('Indica el nombre, la categoría, la unidad y el precio');
+  if (!actual) for (const k of ['nombre', 'categoria_id', 'unidad_id', 'precio']) if (!(k in b)) return falla('Indica el nombre, la categoría, la unidad y el precio');
   const d = {};
   if ('nombre' in b) {
     const n = typeof b.nombre === 'string' ? b.nombre.trim().replace(/\s+/g, ' ') : '';
@@ -51,10 +48,11 @@ async function validar(negocio, b, actual) {
     if (!c.activo && actual?.categoria_id !== c.id) return falla(`La categoría ${c.nombre} está inactiva`);
     d.categoria_id = c.id;
   }
-  if ('unidad' in b) {
-    const u = typeof b.unidad === 'string' ? b.unidad.trim() : '';
-    if (!(await unidades(negocio)).includes(u) && u !== actual?.unidad) return falla('Elige una unidad de la lista');
-    d.unidad = u;
+  if ('unidad_id' in b) {
+    const id = b.unidad_id;
+    const u = Number.isInteger(id) && id > 0 && await negocio.get('SELECT "UniMedId" FROM "UnidadMedida" WHERE "UniMedId" = $1', [id]);
+    if (!u) return falla('Elige una unidad de la lista');
+    d.unidad_id = u.id;
   }
   if ('precio' in b) {
     const p = typeof b.precio === 'number' ? b.precio : NaN;
@@ -81,8 +79,8 @@ const repetido = e => e.code === '23505' ? { status: 409, error: 'Ya hay un art�
 async function crear(negocio, req, empresa, datos, por) {
   try {
     return await negocio.tx(async t => {
-      const n = await t.get(`INSERT INTO "ProveedorArticulo"("PrvArtPrvId", "PrvArtCatId", "PrvArtNom", "PrvArtDes", "PrvArtUni", "PrvArtPreUni", "PrvArtCrePor", "PrvArtActPor")
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING "PrvArtId"`, [empresa.id, datos.categoria_id, datos.nombre, datos.descripcion ?? null, datos.unidad, datos.precio, req.usuario.id]);
+      const n = await t.get(`INSERT INTO "ProveedorArticulo"("PrvArtPrvId", "PrvArtCatId", "PrvArtNom", "PrvArtDes", "PrvArtUniMedId", "PrvArtPreUni", "PrvArtCrePor", "PrvArtActPor")
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING "PrvArtId"`, [empresa.id, datos.categoria_id, datos.nombre, datos.descripcion ?? null, datos.unidad_id, datos.precio, req.usuario.id]);
       await t.run('INSERT INTO "ProveedorArticuloPrecio"("PrvArtPrePrvArtId", "PrvArtPreAnt", "PrvArtPreNue", "PrvArtPreCueId") VALUES ($1, NULL, $2, $3)', [n.id, datos.precio, req.usuario.id]);
       const categoriaNueva = await agregarCategoria(t, empresa.id, datos.categoria_id);
       const fila = await uno(t, empresa.id, n.id);
@@ -107,6 +105,7 @@ async function actualizar(negocio, req, empresa, id, datos, por) {
       const fila = await uno(t, empresa.id, id);
       const detalle = Object.fromEntries(cols.map(k => [k, [antes[k], fila[k]]]));
       if (detalle.categoria_id) detalle.categoria = [antes.categoria, fila.categoria];
+      if (detalle.unidad_id) detalle.unidad = [antes.unidad, fila.unidad];
       await auditar(t, req, empresa.id, 'articulo_modificado', { articulo: id, nombre: fila.nombre, empresa: empresa.nombre, cambios: detalle, categoriaNueva, por });
       return { fila: { ...fila, categoria_nueva: categoriaNueva } };
     });

@@ -13,6 +13,9 @@ const { verificarOrigen } = require('../shared/auth');
   await iniciarVerificador(); await iniciarFirmador();
   try { await db.get('SELECT 1'); }
   catch (e) { console.error(`Identidad: no se pudo conectar a PostgreSQL: ${e.message}\n¿Docker está abierto? Enciéndelo con npm run db:up (en una instalación nueva, prepara la base con npm run db:inicio -- tu@correo.com).`); process.exit(1); }
+  // El correo del .env pasa a la base una sola vez (6C); si la base aún no tiene la tabla, se avisa y se sigue.
+  // EN: The .env mail settings move to the DB once (6C); if the table is missing yet, warn and continue.
+  await require('./lib/mail-settings').importarDelEnv().catch(e => console.warn(`Identidad: no se pudo revisar el correo del .env (${e.message}). ¿Falta npm run db:migrate?`));
 
   const appPort = process.env.APP_PORT || 3000;
   const origenes = (process.env.APP_ORIGENES || `http://localhost:${appPort},http://127.0.0.1:${appPort}`).split(',');

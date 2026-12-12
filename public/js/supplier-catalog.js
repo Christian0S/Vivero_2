@@ -2,7 +2,7 @@
 // Lo usan «Mis artículos» (el proveedor, base '/mi-catalogo') y la ficha del proveedor (el personal interno,
 // base '/proveedores/ID/articulos').
 //   listaArticulos(caja, opciones): buscador, filtro de estado, tabla y acciones
-//   formularioArticulo(...): crear o editar un artículo (categoría de la lista del sistema, unidad de Parámetros,
+//   formularioArticulo(...): crear o editar un artículo (categoría de la lista del sistema, unidad de medida,
 //     precio por unidad tal cual)
 //   historialPrecios(...): cada cambio de precio (antes, después, quién y cuándo)
 import { api } from './api.js';
@@ -16,8 +16,8 @@ import { editorLogo } from './logo-editor.js';
 export const pesos = n => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(n || 0);
 const porUnidad = a => `${pesos(a.precio)} <small class="muted">/ ${esc(String(a.unidad).toLowerCase())}</small>`;
 
-// opciones: { categorias, unidades, misCategorias }; propio: lo usa el proveedor (textos en «tú»).
-// EN: opciones: { categorias, unidades, misCategorias }; propio: used by the supplier («tú» wording).
+// opciones: { categorias, unidades: [{ id, nombre }], misCategorias }; propio: lo usa el proveedor (textos en «tú»).
+// EN: opciones: { categorias, unidades: [{ id, nombre }], misCategorias }; propio: used by the supplier («tú» wording).
 export function formularioArticulo({ a = null, base, opciones, propio, alGuardar }) {
   const nuevo = !a, v = k => esc(a?.[k] ?? '');
   const d = dialogo(`<h2>${nuevo ? 'Nuevo artículo' : `Editar ${esc(a.nombre)}`}</h2>
@@ -27,8 +27,8 @@ export function formularioArticulo({ a = null, base, opciones, propio, alGuardar
       <div class="field"><label for="a-nom">Nombre</label><input class="input" id="a-nom" maxlength="120" value="${v('nombre')}" placeholder="Ej.: Bulto de compost x 40 kg" required></div>
       <div class="field" id="a-cat-caja"></div>
       <div class="form-2">
-        <div class="field"><label for="a-uni">Unidad</label><select class="input" id="a-uni">${(opciones.unidades.includes(a?.unidad) || !a ? opciones.unidades : [...opciones.unidades, a.unidad])
-          .map(u => `<option ${u === a?.unidad ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
+        <div class="field"><label for="a-uni">Unidad</label><select class="input" id="a-uni">${opciones.unidades
+          .map(u => `<option value="${u.id}" ${u.id === a?.unidad_id ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}</select>
           <span class="hint">Cómo lo vende${propio ? 's' : ''}: por unidad, docena, bulto…</span></div>
         <div class="field"><label for="a-pre">Precio por unidad</label><input class="input" id="a-pre" type="number" inputmode="decimal" min="0.01" step="0.01" value="${v('precio')}" placeholder="25000">
           <span class="hint">${propio ? 'El precio al que lo vendes, tal cual.' : 'El precio del proveedor, tal cual.'} Sin IVA ni ganancias agregadas.</span></div>
@@ -65,7 +65,7 @@ export function formularioArticulo({ a = null, base, opciones, propio, alGuardar
     if ($('#a-nom').value.trim().length < 2) return falla('Escribe el nombre del artículo.', $('#a-nom'));
     if (!categoria) { falla('Elige la categoría del artículo.'); return cats.foco(); }
     if (!(precio > 0)) return falla('Escribe el precio por unidad (mayor que cero).', $('#a-pre'));
-    const cuerpo = { nombre: $('#a-nom').value, categoria_id: categoria, unidad: $('#a-uni').value, precio, descripcion: $('#a-des').value };
+    const cuerpo = { nombre: $('#a-nom').value, categoria_id: categoria, unidad_id: Number($('#a-uni').value), precio, descripcion: $('#a-des').value };
     if (!nuevo) cuerpo.activo = $('#a-act').checked;
     const boton = e.submitter; boton.disabled = true;
     try {

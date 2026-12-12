@@ -50,7 +50,7 @@ module.exports = ({ negocio }) => {
     const costos = tiene(req.usuario, 'inventario.costos');
     res.json(await negocio.all(`SELECT p."ProId", p."ProNom", p."ProSto", p."ProStoMin", p."ProPreVen", p."ProAct", p."ProImaUrl", c."CatNom" AS categoria,
         (SELECT '/api/archivos/' || f."ProFotMinId" FROM "ProductoFoto" f WHERE f."ProFotProId" = p."ProId" AND f."ProFotPri") AS foto_mini_url
-        ${costos ? ', p."ProPreBas", x."PrvArtNom" AS articulo, x."PrvArtPreUni" AS precio_proveedor, x."PrvArtUni" AS unidad' : ''}
+        ${costos ? ', p."ProPreBas", x."PrvArtNom" AS articulo, x."PrvArtPreUni" AS precio_proveedor, (SELECT m."UniMedNom" FROM "UnidadMedida" m WHERE m."UniMedId" = x."PrvArtUniMedId") AS unidad' : ''}
       FROM "Abastecimiento" a JOIN "Producto" p ON p."ProId" = a."AbaProId" LEFT JOIN "Categoria" c ON c."CatId" = p."ProCatId"
         LEFT JOIN "ProveedorArticulo" x ON x."PrvArtId" = a."AbaPrvArtId"
       WHERE a."AbaPrvId" = $1 AND a."AbaAct" ORDER BY p."ProAct" DESC, p."ProNom"`, [id]));

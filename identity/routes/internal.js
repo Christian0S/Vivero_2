@@ -2,7 +2,8 @@
 // Aquí se vuelve a verificar el token y el permiso (defensa en profundidad).
 const express = require('express');
 const db = require('../db');
-const { hash, claveTemporal } = require('../lib/password');
+const { hash, claveTemporal, verificar: verificarClave } = require('../lib/password');
+const ajustesCorreo = require('../lib/mail-settings');
 const S = require('../lib/sessions');
 const { evento } = require('../lib/events');
 const avisos = require('../lib/notices');
@@ -82,13 +83,44 @@ r.post('/cuentas/:id/desbloquear', exigirPermiso('usuarios.seguridad'), async (r
   res.json({ id: u.id, email: u.email, desbloqueada: true });
 });
 
-// Correo de avisos: el administrador ve la configuración (nunca la clave) y envía una prueba.
-// EN: Notice email: the admin sees the settings (never the password) and can send a test.
-r.get('/correo', exigirPermiso('parametros.admin'), (req, res) => res.json(correo.resumen()));
+// Correo de avisos (6C): se ve (nunca la clave), se cambia desde la pantalla Correo y se prueba.
+// EN: Notice email (6C): viewed (never the password), changed from the Mail screen and tested.
+const resumenCorreo = async () => {
+  const cfg = await ajustesCorreo.leer();
+  return { ...correo.resumen(cfg), claveIlegible: !!cfg.claveIlegible, actualizado_en: cfg.actualizado_en || null, actualizado_por: cfg.actualizado_por || null };
+};
+r.get('/correo', exigirPermiso('correo.ver'), async (req, res) => res.json(await resumenCorreo()));
+// Guardar pide la contraseña de quien lo hace y prueba la conexión con los datos nuevos: si falla, no se guarda.
+// Tras una contraseña equivocada o una prueba de conexión, hay que esperar 5 s (evita adivinar y abrir conexiones
+// seguidas); los datos mal escritos se corrigen sin esperar.
+// EN: Saving asks for the user's own password and tests the new settings first: if the test fails, nothing is saved.
+// After a wrong password or a connection test there is a 5 s wait; typing errors are fixed without waiting.
+const ultimoCambioCorreo = new Map();
+r.put('/correo', exigirPermiso('correo.editar'), async (req, res) => {
+  const espera = 5000 - (Date.now() - (ultimoCambioCorreo.get(req.usuario.id) || 0));
+  if (espera > 0) return res.status(429).json({ error: `Espera ${Math.ceil(espera / 1000)} s antes de intentarlo otra vez` });
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  const rechazar = (status, error, campo, detalle) => evento(db, req, { cuentaId: req.usuario.id, tipo: 'correo_config_rechazada', actorId: req.usuario.id, detalle })
+    .then(() => res.status(status).json({ error, campo }));
+  const actual = await ajustesCorreo.leer();
+  const v = ajustesCorreo.validar(b, actual);
+  if (v.error) return res.status(400).json({ error: v.error, campo: v.campo });
+  const u = await db.get('SELECT "CuePas", "CueAct" FROM "Cuenta" WHERE "CueId" = $1', [req.usuario.id]);
+  if (!u?.activo || typeof b.contrasena !== 'string' || !(await verificarClave(b.contrasena, u.password_hash))) {
+    ultimoCambioCorreo.set(req.usuario.id, Date.now());
+    return rechazar(400, 'Tu contraseña no es correcta', 'contrasena', 'contraseña incorrecta');
+  }
+  ultimoCambioCorreo.set(req.usuario.id, Date.now());
+  const prueba = await correo.probarConexion(v.datos);
+  if (prueba.estado !== 'conectado') return rechazar(400, `No se guardó: ${correo.explicar(prueba)}`, 'prueba', `la prueba de conexión falló (${prueba.detalle || prueba.estado})`.slice(0, 300));
+  await ajustesCorreo.guardar(v.datos, req.usuario.id);
+  await evento(db, req, { cuentaId: req.usuario.id, tipo: 'correo_configurado', actorId: req.usuario.id, detalle: ajustesCorreo.cambios(actual, v.datos, v.claveNueva) });
+  res.json(await resumenCorreo());
+});
 // Una prueba cada 20 s por persona: evita envíos repetidos.
 // EN: One test every 20 s per person: avoids repeated sends.
 const ultimaPrueba = new Map();
-r.post('/correo/prueba', exigirPermiso('parametros.admin'), async (req, res) => {
+r.post('/correo/prueba', exigirPermiso('correo.probar'), async (req, res) => {
   const espera = 20000 - (Date.now() - (ultimaPrueba.get(req.usuario.id) || 0));
   if (espera > 0) return res.status(429).json({ error: `Espera ${Math.ceil(espera / 1000)} s antes de enviar otra prueba` });
   const propio = (await db.get('SELECT "CueEma" FROM "Cuenta" WHERE "CueId" = $1', [req.usuario.id]))?.email;

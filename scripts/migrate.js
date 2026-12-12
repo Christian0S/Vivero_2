@@ -11,7 +11,9 @@ const BASES = [
     // EN: Roles: created, edited and deactivated; a removed grant stays inactive. Nothing is deleted.
     soloColumnas: { Rol: ['RolEti', 'RolDes', 'RolPadNom', 'RolExt', 'RolAct', 'RolActEn', 'RolActPor'], RolPermiso: ['RolPrmAct', 'RolPrmActEn', 'RolPrmActPor'],
       // Solicitudes de permisos (6B): solo se responden o se retiran. | EN: Permission requests: only answered or withdrawn.
-      SolicitudPermiso: ['SolPrmEst', 'SolPrmResPor', 'SolPrmResEn', 'SolPrmMot'] } },
+      SolicitudPermiso: ['SolPrmEst', 'SolPrmResPor', 'SolPrmResEn', 'SolPrmMot'],
+      // Servidor de correo (6C): se edita, nunca se borra. | EN: Mail server (6C): edited, never deleted.
+      ServidorCorreo: ['SerCorHos', 'SerCorPue', 'SerCorUsu', 'SerCorCla', 'SerCorRem', 'SerCorActEn', 'SerCorActPor'] } },
   // Archivo: la app puede insertar y leer, y solo marcar como eliminado (nunca borrar ni cambiar la huella)
   // ProductoFoto: igual, y además puede cambiar cuál es la foto principal
   { nombre: 'negocio', c: cfg.negocio, dir: 'migrations/business', soloInsercion: ['Auditoria', 'NotificacionQuitada', 'ProveedorArticuloPrecio'],
@@ -27,7 +29,10 @@ const BASES = [
       // Historial de contacto: no se borra ni se cambia; solo se anula (con motivo).
       ContactoProveedor: ['ConPrvAnuEn', 'ConPrvAnuPor', 'ConPrvAnuMot'],
       PlantillaMensaje: ['PlaMenNom', 'PlaMenUso', 'PlaMenTex', 'PlaMenAct', 'PlaMenActEn', 'PlaMenActPor'],
-      ProveedorArticulo: ['PrvArtCatId', 'PrvArtNom', 'PrvArtDes', 'PrvArtUni', 'PrvArtPreUni', 'PrvArtImaArc', 'PrvArtAct', 'PrvArtActEn', 'PrvArtActPor'],
+      // Unidades de medida (6C): se crean y se editan; no se desactivan ni se borran.
+      // EN: Units of measure (6C): created and edited; never deactivated or deleted.
+      UnidadMedida: ['UniMedNom', 'UniMedAbr', 'UniMedActEn', 'UniMedActPor'],
+      ProveedorArticulo: ['PrvArtCatId', 'PrvArtNom', 'PrvArtDes', 'PrvArtUniMedId', 'PrvArtPreUni', 'PrvArtImaArc', 'PrvArtAct', 'PrvArtActEn', 'PrvArtActPor'],
       ProveedorContacto: ['PrvConHas', 'PrvConFinPor', 'PrvConNom', 'PrvConApe', 'PrvConTel', 'PrvConEma', 'PrvConTipDoc', 'PrvConNumDoc', 'PrvConCar', 'PrvConCiu', 'PrvConDir'] },
     avisos: [{ titulo: 'Productos con un proveedor que no es de su categoría (edítalos desde Inventario)',
       sql: 'SELECT p."ProNom", v."PrvNom" FROM "Abastecimiento" a JOIN "Producto" p ON p."ProId" = a."AbaProId" JOIN "Proveedor" v ON v."PrvId" = a."AbaPrvId" WHERE a."AbaAct" AND NOT EXISTS (SELECT 1 FROM "ProveedorCategoria" x WHERE x."PrvCatPrvId" = v."PrvId" AND x."PrvCatCatId" = p."ProCatId") ORDER BY p."ProNom"' },
