@@ -210,9 +210,9 @@ module.exports = ({ negocio }) => {
     const filas = await t.all(`SELECT a."AbaId", a."AbaPrvId", a."AbaPrvArtId", a."AbaAct", v."PrvNom", x."PrvArtNom" FROM "Abastecimiento" a
       JOIN "Proveedor" v ON v."PrvId" = a."AbaPrvId" LEFT JOIN "ProveedorArticulo" x ON x."PrvArtId" = a."AbaPrvArtId" WHERE a."AbaProId" = $1`, [id]);
     const porProv = new Map(filas.map(f => [f.proveedor_id, f]));
-    const texto = async () => (await t.all(`SELECT v."PrvNom", x."PrvArtNom" FROM "Abastecimiento" a JOIN "Proveedor" v ON v."PrvId" = a."AbaPrvId"
+    const texto = async () => (await t.all(`SELECT v."PrvNom" AS proveedor, x."PrvArtNom" AS articulo FROM "Abastecimiento" a JOIN "Proveedor" v ON v."PrvId" = a."AbaPrvId"
         LEFT JOIN "ProveedorArticulo" x ON x."PrvArtId" = a."AbaPrvArtId" WHERE a."AbaProId" = $1 AND a."AbaAct" ORDER BY v."PrvNom"`, [id]))
-      .map(x => x.articulo ? `${x.nombre} («${x.articulo}»)` : x.nombre).join(', ') || null;
+      .map(x => x.articulo ? `${x.proveedor} («${x.articulo}»)` : x.proveedor).join(', ') || null;
     const antes = await texto();
     if (lista) {
       for (const x of lista) {

@@ -20,6 +20,8 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const r = express.Router();
 r.use(exigirSesion({ bearer: true }));
 r.use(Roles.router);
+// Auditoría (6D): bitácora de seguridad y cuentas. | EN: Audit (6D): security log and accounts.
+r.use(require('./audit'));
 // Un rol que no se puede asignar: devuelve el mensaje de error, o null si sirve.
 // EN: A role that cannot be assigned: returns the error message, or null if it is fine.
 async function rolNoAsignable(nombre) {

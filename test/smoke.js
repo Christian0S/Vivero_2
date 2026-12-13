@@ -1279,6 +1279,86 @@ async function comoApp(c, db, sql) {
       await matriz('6C: ver la empresa', 'GET', '/api/empresa', undefined, { admin: true, gerente: false, empleado: false, proveedor: false });
       await matriz('6C: ver las unidades de medida', 'GET', '/api/unidades', undefined, { admin: true, gerente: false, empleado: false, proveedor: false });
       await matriz('6C: ver el correo', 'GET', '/api/admin/correo', undefined, { admin: true, gerente: false, empleado: false, proveedor: false });
+      await matriz('6D: ver la auditoría de cambios', 'GET', '/api/auditoria/cambios?limite=1', undefined, { admin: true, gerente: true, empleado: false, proveedor: false });
+      await matriz('6D: ver la bitácora de seguridad', 'GET', '/api/auditoria/seguridad?limite=1', undefined, { admin: true, gerente: true, empleado: false, proveedor: false });
+      await matriz('6D: exportar la auditoría', 'POST', '/api/auditoria/exportar', { pestana: 'cambios', formato: 'nada' }, { admin: true, gerente: true, empleado: false, proveedor: false });
+
+      // ── 6D: pantalla de auditoría ── | EN: ── 6D: audit screen ──
+      {
+        const AU = (frasco, ruta) => H(frasco, 'GET', `/api/auditoria${ruta}`);
+        const op = (await AU(G2.frasco, '/opciones')).json;
+        const yoG = op?.personas.find(p => p.email === 'gerente@vivero.com');
+        afirmar('6D: las opciones dicen qué puede hacer el gerente y traen personas, módulos y acciones en palabras', op?.puede.cambios && op.puede.seguridad && op.puede.exportar && !!yoG
+          && op.modulos.some(m => m.valor === 'producto' && m.texto === 'Inventario') && op.acciones.some(a => a.valor === 'producto_modificado' && a.texto === 'Modificó el producto')
+          && op.eventos.some(e => e.valor === 'login_ok' && e.texto === 'Ingresó'), JSON.stringify(op?.puede));
+        const mod = (await ngDb.query(`SELECT "AudEntId" AS ent FROM "Auditoria" WHERE "AudAcc" = 'producto_modificado' AND "AudDet" LIKE '%"precio_base":[%' ORDER BY "AudId" DESC LIMIT 1`)).rows[0];
+        const hist = (await AU(G2.frasco, `/cambios?modulo=producto&registro=${mod.ent}`)).json;
+        const nomProd = (await ngDb.query('SELECT "ProNom" FROM "Producto" WHERE "ProId" = $1', [mod.ent])).rows[0].nombre;
+        afirmar('6D: el historial de un producto trae solo ese producto, con su nombre y el detalle en palabras («Costo unitario: 10.000 → 20.000»)',
+          hist.filas.length > 0 && hist.filas.every(f => f.entidad === 'producto' && f.entidad_id === mod.ent) && hist.filas.some(f => f.registro === nomProd && f.modulo === 'Inventario'
+            && f.detalle.some(l => /^Costo unitario: [\d.]+ → [\d.]+$/.test(l))), JSON.stringify(hist.filas.slice(0, 2)));
+        const p1 = (await AU(G2.frasco, '/cambios?limite=2')).json, p2 = (await AU(G2.frasco, `/cambios?limite=2&antes=${p1.filas.at(-1).id}`)).json;
+        afirmar('6D: la lista va por partes, de la más nueva a la más vieja, sin repetir', p1.filas.length === 2 && p1.mas === true && p2.filas.length > 0
+          && p1.filas[0].id > p1.filas[1].id && p2.filas[0].id < p1.filas[1].id);
+        const deG = (await AU(G2.frasco, `/cambios?persona=${yoG.id}&limite=20`)).json;
+        afirmar('6D: filtrar por persona trae solo lo que ella hizo (con su nombre y rol)', deG.filas.length > 0 && deG.filas.every(f => f.persona_id === yoG.id && f.rol === 'Gerente'), JSON.stringify(deG.filas[0]));
+        const viejo = (await ngDb.query(`INSERT INTO "Auditoria"("AudAcc", "AudDet") VALUES ('Prueba Acción Manual', 'Texto libre de prueba 6D') RETURNING "AudId"`)).rows[0].id;
+        const libre = (await AU(G2.frasco, '/cambios?q=' + encodeURIComponent('Texto libre de prueba 6D'))).json.filas;
+        afirmar('6D: un registro viejo escrito a mano se muestra tal cual (sin módulo, «Sistema»)', libre.length === 1 && libre[0].accion_texto === 'Prueba Acción Manual'
+          && libre[0].detalle[0] === 'Texto libre de prueba 6D' && libre[0].modulo === 'Sin módulo (datos anteriores)' && libre[0].persona === 'Sistema', JSON.stringify(libre));
+        await ngDb.query('DELETE FROM "Auditoria" WHERE "AudId" = $1', [viejo]);
+        afirmar('6D: filtros inválidos -> 400 (fecha, persona, registro sin módulo, desde después de hasta)', (await AU(G2.frasco, '/cambios?desde=2026-13-45')).status === 400
+          && (await AU(G2.frasco, '/cambios?persona=abc')).status === 400 && (await AU(G2.frasco, '/cambios?registro=5')).status === 400
+          && (await AU(G2.frasco, '/cambios?desde=2026-12-10&hasta=2026-12-01')).status === 400 && (await AU(G2.frasco, '/seguridad?desde=ayer')).status === 400);
+        const hoy = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Bogota' }).format(new Date());
+        const deHoy = (await AU(G2.frasco, `/cambios?desde=${hoy}&hasta=${hoy}&limite=5`)).json;
+        afirmar('6D: filtrar por fechas (días de Colombia)', deHoy.filas.length > 0 && (await AU(G2.frasco, '/cambios?hasta=2000-01-01')).json.filas.length === 0);
+        await pedir(null, '/api/auth/login', { method: 'POST', body: { email: 'nadie-6d@vivero.test', password: 'clave-que-no' } });
+        const fallo = (await AU(G2.frasco, '/seguridad?accion=login_fallido&q=nadie-6d')).json.filas;
+        afirmar('6D: la pestaña Seguridad muestra el intento fallido con el correo que se escribió, en palabras', fallo.length >= 1 && fallo[0].persona === 'nadie-6d@vivero.test'
+          && fallo[0].accion_texto === 'Intento de ingreso fallido' && 'ip' in fallo[0] && 'equipo' in fallo[0], JSON.stringify(fallo[0]));
+        const ingresos = (await AU(G2.frasco, `/seguridad?persona=${yoG.id}&accion=login_ok&limite=3`)).json.filas;
+        afirmar('6D: Seguridad filtra por persona y evento («Ingresó», con su equipo)', ingresos.length > 0 && ingresos.every(f => f.persona_id === yoG.id && f.accion_texto === 'Ingresó'));
+
+        // Exportar y verificar. | EN: Export and verify.
+        const bajar = async (frasco, body) => {
+          const r = await fetch(NG + '/api/auditoria/exportar', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: frasco.header }, body: JSON.stringify(body) });
+          const archivo = Buffer.from(await r.arrayBuffer());
+          return { status: r.status, archivo, huella: r.headers.get('x-huella'), nombre: r.headers.get('x-archivo'), tipo: r.headers.get('content-type') };
+        };
+        const sha = b => require('crypto').createHash('sha256').update(b).digest('hex');
+        const xl = await bajar(G2.frasco, { pestana: 'cambios', formato: 'excel', filtros: { modulo: 'producto', registro: String(mod.ent) } });
+        const regXl = (await ngDb.query(`SELECT "AudCueId", "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'auditoria_exportada' ORDER BY "AudId" DESC LIMIT 1`)).rows[0];
+        const detXl = JSON.parse(regXl?.detalle || '{}');
+        afirmar('6D: exportar a Excel: un .xlsx real cuya huella SHA-256 es la del archivo', xl.status === 200 && /spreadsheetml/.test(xl.tipo) && xl.archivo.subarray(0, 2).toString() === 'PK'
+          && xl.huella === sha(xl.archivo) && /^auditoria-cambios-\d{8}-\d{6}\.xlsx$/.test(xl.nombre), JSON.stringify({ s: xl.status, n: xl.nombre }));
+        afirmar('6D: la exportación queda en la auditoría con quién, filtros en palabras, filas y huella', regXl?.usuario_id === yoG.id && detXl.huella === xl.huella && detXl.formato === 'excel'
+          && detXl.filas === hist.filas.length && /módulo: Inventario/.test(detXl.filtros) && detXl.filtros.includes(`registro n.º ${mod.ent}`), regXl?.detalle);
+        const pdf = await bajar(G2.frasco, { pestana: 'seguridad', formato: 'pdf', filtros: { accion: 'login_fallido' } });
+        afirmar('6D: exportar Seguridad a PDF: un PDF real con su huella', pdf.status === 200 && pdf.tipo === 'application/pdf' && pdf.archivo.subarray(0, 5).toString() === '%PDF-' && pdf.huella === sha(pdf.archivo));
+        const verificar = (frasco, b) => pedir(frasco, '/api/auditoria/verificar', { method: 'POST', raw: b, tipo: 'application/octet-stream' });
+        const ok = (await verificar(G2.frasco, xl.archivo)).json;
+        afirmar('6D: verificar el archivo tal cual: coincide y dice quién lo exportó, cuándo y con qué filtros', ok?.coincide === true && ok.huella === xl.huella && ok.exportacion.formato === 'excel'
+          && /gerente@vivero\.com/.test(ok.exportacion.persona) && ok.exportacion.filtros === detXl.filtros, JSON.stringify(ok));
+        const cambiado = Buffer.from(pdf.archivo); cambiado[cambiado.length - 10] ^= 1;
+        const no = (await verificar(G2.frasco, cambiado)).json;
+        afirmar('6D: un byte cambiado ya no coincide', no?.coincide === false && no.huella !== pdf.huella && (await verificar(G2.frasco, pdf.archivo)).json.coincide === true);
+        afirmar('6D: verificar sin archivo -> 400; el empleado no verifica (403)', (await verificar(G2.frasco, Buffer.alloc(0))).status === 400 && (await verificar(E.frasco, xl.archivo)).status === 403);
+        afirmar('6D: exportar con formato o pestaña inválidos -> 400; el empleado no exporta (403)', (await bajar(G2.frasco, { pestana: 'cambios', formato: 'csv' })).status === 400
+          && (await bajar(G2.frasco, { pestana: 'otra', formato: 'pdf' })).status === 400 && (await bajar(E.frasco, { pestana: 'cambios', formato: 'pdf' })).status === 403);
+        afirmar('6D: la exportación aparece en la propia auditoría («Exportó la auditoría», módulo Auditoría)',
+          (await AU(G2.frasco, '/cambios?modulo=auditoria&limite=5')).json.filas.some(f => f.accion_texto === 'Exportó la auditoría' && f.detalle.some(l => l === `Huella SHA-256: ${xl.huella}`)));
+        // Que todo deje rastro: la foto de un artículo (antes no quedaba). | EN: Everything leaves a trace: item photos.
+        const art = (await ngDb.query(`SELECT "PrvArtId" AS aid, "PrvArtPrvId" AS prv FROM "ProveedorArticulo" WHERE "PrvArtAct" ORDER BY "PrvArtId" LIMIT 1`)).rows[0];
+        const fotoArt = metodo => pedir(G2.frasco, `/api/proveedores/${art.prv}/articulos/${art.aid}/foto`, { method: metodo, ...(metodo === 'PUT' ? { raw: PNG, tipo: 'image/png' } : {}) });
+        const subida = await fotoArt('PUT'), quitada = await fotoArt('DELETE'), otraVez = await fotoArt('DELETE');
+        const rastro = (await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'articulo_foto' AND "AudEntId" = $1 ORDER BY "AudId"`, [art.prv])).rows.map(x => JSON.parse(x.detalle));
+        afirmar('6D: subir y quitar la foto de un artículo queda en la auditoría (quitar sin foto no deja un registro vacío)', subida.status === 200 && quitada.status === 200 && otraVez.status === 200
+          && rastro.length === 2 && rastro[0].foto === 'nueva' && rastro[1].foto === 'quitada' && rastro[0].articulo === art.aid && rastro[0].por === 'vivero', JSON.stringify({ s: subida.status, e: subida.json?.error, rastro }));
+        afirmar('6D: la app no puede cambiar ni borrar la auditoría ni la bitácora (permisos de la base)', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "Auditoria"')).ok
+          && !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE "Auditoria" SET "AudAcc" = 'x'`)).ok && !(await comoApp(cfg.identidad, cfg.identidad.database, 'DELETE FROM "BitacoraSeguridad"')).ok
+          && !(await comoApp(cfg.identidad, cfg.identidad.database, `UPDATE "BitacoraSeguridad" SET "BitSegTip" = 'logout'`)).ok);
+      }
       const propios = {}; for (const [rol, frasco] of Object.entries(roles)) propios[rol] = (await H(frasco, 'PATCH', '/api/me', { telefono: '3151112233' })).status;
       afirmar('todos los roles actualizan su propio perfil', Object.values(propios).every(s => s === 200), JSON.stringify(propios));
       for (const frasco of Object.values(roles)) await H(frasco, 'PATCH', '/api/me', { telefono: '' });
@@ -1841,7 +1921,8 @@ async function comoApp(c, db, sql) {
         && vuelve.json.proveedores.find(x => x.proveedor_id === Z.id).articulo_id === artZ.json.id);
       afirmar('6C.1: al volver sin indicar artículo, conserva el que tenía enlazado (no crea otro)', (await ngDb.query('SELECT count(*)::int n FROM "ProveedorArticulo" WHERE "PrvArtPrvId" = $1', [Z.id])).rows[0].n === 1);
       const aud = (await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'producto_modificado' AND "AudEntId" = $1 ORDER BY "AudId" DESC LIMIT 1`, [String(pa.json.id)])).rows[0];
-      afirmar('5B.15: el cambio de proveedores queda en la auditoría (antes y después)', !!aud && JSON.parse(aud.detalle).proveedores?.length === 2, aud?.detalle);
+      afirmar('5B.15: el cambio de proveedores queda en la auditoría (antes y después, con el nombre de cada proveedor y su artículo)', !!aud && JSON.parse(aud.detalle).proveedores?.length === 2
+        && JSON.parse(aud.detalle).proveedores[1].includes(`${Z.nombre} («`) && JSON.parse(aud.detalle).proveedores[1].includes(`${X.nombre} («`), aud?.detalle);
       const nada = await PB('PUT', `/${pa.json.id}`, { ...base });
       afirmar('5B.15: sin enviar «proveedores» al editar, se conservan', nada.status === 200 && nada.json.proveedores.length === 2);
       // Un artículo inactivo que no estaba enlazado no se puede enlazar. | EN: An inactive item not already linked cannot be linked.

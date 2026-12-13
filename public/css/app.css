@@ -49,7 +49,7 @@ input[type=file]:focus-visible::file-selector-button { outline: 2px solid var(--
 .field { display: grid; gap: .35rem; }
 /* Un campo con hidden se oculta (si no, display: grid le gana). | EN: A hidden field stays hidden (display: grid would win). */
 .field[hidden] { display: none; }
-.field label { font-weight: 600; font-size: .875rem; }
+.field label, .field .field-lbl { font-weight: 600; font-size: .875rem; }
 .input { width: 100%; min-height: 44px; padding: 0 .9rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); }
 .input:focus { border-color: var(--brand-500); outline: 3px solid color-mix(in srgb, var(--brand-500) 25%, transparent); }
 .badge { display: inline-flex; align-items: center; gap: .3rem; padding: .15rem .6rem; border-radius: 99px; font-size: .78rem; font-weight: 600; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
@@ -789,3 +789,46 @@ label.radio input { width: 1.1rem; height: 1.1rem; accent-color: var(--brand-600
   .roles-layout { grid-template-columns: 1fr; }
   .roles-arbol { order: -1; position: static; padding-left: 0; padding-bottom: 1rem; border-left: 0; border-bottom: 1px solid var(--border); }
 }
+
+/* Auditoría (6D). | EN: Audit (6D). */
+.notice.danger { background: var(--danger-bg); color: var(--danger); }
+.acts-head { display: flex; flex-wrap: wrap; gap: .5rem; }
+/* El botón va en la misma fila que los campos, al ras de ellos. | EN: The button sits in the fields' row, aligned with them. */
+.aud-filtros { display: flex; flex-wrap: wrap; gap: .75rem 1rem; padding: 1rem; margin: 1rem 0; align-items: flex-end; }
+.aud-filtros > .field { flex: 1 1 110px; min-width: 0; }
+.aud-filtros > .field:has(input[type=date]) { flex: 1 0 145px; }
+.aud-filtros .input { min-width: 0; }
+.aud-filtros-acts { display: flex; flex: 0 0 auto; }
+.aud-filtros-acts .btn { width: 100%; min-height: 44px; white-space: nowrap; }
+/* Un botón con hidden se oculta (display de .btn le ganaba). | EN: A hidden button is hidden (.btn display won). */
+.btn[hidden] { display: none; }
+.aud-registro { flex-basis: 100%; order: -1; }
+.aud-registro .badge { display: inline-flex; align-items: center; gap: .35rem; }
+.chip-x { border: 0; background: none; color: inherit; font-size: 1rem; line-height: 1; cursor: pointer; padding: 0 .15rem; min-width: 24px; min-height: 24px; }
+.aud-cuenta { margin: .25rem 0 .5rem; font-size: .85rem; }
+.aud-tabla td { vertical-align: top; }
+.aud-fecha { white-space: nowrap; }
+.aud-detalle { margin: 0; padding-left: 1rem; font-size: .85rem; overflow-wrap: anywhere; }
+.aud-detalle li + li { margin-top: .15rem; }
+/* En celular cada fila es una tarjeta con sus etiquetas. | EN: On phones each row is a labeled card. */
+@media (max-width: 720px) {
+  .aud-tabla thead { display: none; }
+  .aud-tabla, .aud-tabla tbody, .aud-tabla tr, .aud-tabla td { display: block; width: 100%; }
+  .aud-tabla tr { padding: .6rem .2rem; border-bottom: 1px solid var(--border); }
+  .aud-tabla td { border: 0; padding: .2rem .6rem; }
+  .aud-tabla td[data-et]::before { content: attr(data-et); display: block; font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .aud-tabla td[colspan]::before { content: none; }
+}
+.aud-alerta td:first-child { box-shadow: inset 3px 0 0 var(--danger); }
+.aud-mas { display: flex; justify-content: center; margin: 1rem 0; min-height: 1px; }
+.aud-huella code { overflow-wrap: anywhere; font-size: .8rem; }
+/* Zona para elegir o soltar el archivo a verificar. | EN: Zone to pick or drop the file to verify. */
+.aud-archivo { display: flex; align-items: center; gap: .8rem; min-height: 56px; padding: .5rem .6rem; border: 1px dashed var(--border); border-radius: var(--radius-sm); background: var(--surface-2); cursor: pointer; }
+.aud-archivo .btn { flex: none; min-height: 38px; }
+.aud-archivo-nombre { color: var(--muted); font-size: .875rem; overflow-wrap: anywhere; }
+.aud-archivo.con-archivo { border-style: solid; }
+.aud-archivo.con-archivo .aud-archivo-nombre { color: var(--text); font-weight: 600; }
+.aud-archivo-nombre small { display: block; color: var(--muted); font-weight: 400; }
+.aud-archivo.encima { border-color: var(--brand-500); background: var(--brand-50); }
+.aud-archivo:focus-within { outline: 3px solid color-mix(in srgb, var(--brand-500) 25%, transparent); border-color: var(--brand-500); }
+.aud-verif .notice { margin-top: 1rem; }

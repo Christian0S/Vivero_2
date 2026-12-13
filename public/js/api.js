@@ -46,3 +46,22 @@ async function pedir(ruta, { method = 'GET', body, blob, headers } = {}) {
   }
   return datos;
 }
+
+// Descarga un archivo que genera el servidor (POST con JSON), p. ej. la exportación de la auditoría.
+// Devuelve { blob, nombre, huella } (nombre y huella vienen en las cabeceras X-Archivo y X-Huella).
+// EN: Downloads a server-generated file (POST with JSON). Returns { blob, nombre, huella }.
+export async function apiArchivo(ruta, body) {
+  guardando++;
+  try {
+    const ir = () => fetch('/api' + ruta, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .catch(() => { throw new ErrorApi(0, 'No hay conexión con el servidor'); });
+    let r = await ir();
+    if (r.status === 401) {
+      const estado = await refrescar();
+      if (estado === 409) await dormir(400);
+      if (estado === 200 || estado === 409) r = await ir();
+    }
+    if (!r.ok) { const d = await r.json().catch(() => null); throw new ErrorApi(r.status, d?.error || 'Ocurrió un error inesperado', d); }
+    return { blob: await r.blob(), nombre: r.headers.get('X-Archivo') || 'archivo', huella: r.headers.get('X-Huella') };
+  } finally { guardando--; terminoEn = Date.now(); }
+}

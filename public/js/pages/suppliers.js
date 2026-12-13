@@ -185,7 +185,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
       </section>
 
       <section class="fic-panel" role="tabpanel" id="fic-contactos" aria-labelledby="fic-tab-contactos" hidden></section>
-      <div class="dlg-actions"><button class="btn primary" type="button" data-cerrar>Cerrar</button></div>`, { clase: 'wide ficha-prv' });
+      <div class="dlg-actions">${usuario.permisos.includes('auditoria.ver') ? `<a class="btn" href="#/auditoria?modulo=proveedor&registro=${p.id}" data-historial>Ver su historial</a>` : ''}<button class="btn primary" type="button" data-cerrar>Cerrar</button></div>`, { clase: 'wide ficha-prv' });
     marcarImagenesCargadas(d);
     // Pestañas (con flechas del teclado, como en Parámetros)
     const pestanas = [...d.querySelectorAll('.fic-tab')];
@@ -208,6 +208,8 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     const panel = panelContactos(d.querySelector('#fic-contactos'), { proveedor: p, personas, datos: hist, anotar: puedeContactar,
       alCambiar: lista => { d.querySelector('#fic-ultimo').innerHTML = ultimo(lista); d.querySelector('#fic-n-contactos').textContent = lista.filter(c => !c.anulado_en).length; } });
     d.querySelector('[data-cerrar]').onclick = () => d.close();
+    // «Ver su historial» lleva a la Auditoría filtrada por este proveedor (6D). | EN: Opens the audit for this supplier.
+    d.querySelector('[data-historial]')?.addEventListener('click', () => d.close());
     d.querySelector('[data-wa-detalle]')?.addEventListener('click', async () => {
       const w = await escribirWhatsapp({ proveedor: p, usuario });
       w?.addEventListener('close', async () => { if (w.registro) { await w.registro; if (d.open) panel.recargar(); } });

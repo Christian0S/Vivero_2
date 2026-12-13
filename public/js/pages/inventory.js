@@ -339,7 +339,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
         </div></article>
       ${costos ? seccionProveedores(p) : ''}
       ${editar ? '<section class="fotos" id="d-fotos" aria-label="Galería del producto"></section>' : ''}
-      <div class="dlg-actions">${editar ? '<button class="btn" type="button" data-editar>Editar</button>' : ''}<button class="btn primary" type="button" data-cerrar>Cerrar</button></div>`, { clase: 'wide', protegido: editor });
+      <div class="dlg-actions">${usuario.permisos.includes('auditoria.ver') ? `<a class="btn" href="#/auditoria?modulo=producto&registro=${p.id}" data-historial>Ver su historial</a>` : ''}${editar ? '<button class="btn" type="button" data-editar>Editar</button>' : ''}<button class="btn primary" type="button" data-cerrar>Cerrar</button></div>`, { clase: 'wide', protegido: editor });
     const pintar = lista => galeria(d.querySelector('.detalle-galeria'), lista, { alt: p.nombre, respaldo: p.imagen_url });
     pintar(fotos.map(f => ({ grande: f.grandeUrl, mini: f.miniUrl })));
     let cambio = false, gal = null;
@@ -351,6 +351,8 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     d.puedeCerrar = salir;
     d.addEventListener('close', () => { if (cambio) cargar(); });
     d.querySelector('[data-cerrar]').onclick = async () => { if (await salir()) d.close(); };
+    // «Ver su historial» lleva a la Auditoría filtrada por este producto (6D). | EN: Opens the audit for this product.
+    d.querySelector('[data-historial]')?.addEventListener('click', async e => { e.preventDefault(); if (await salir()) { d.close(); location.hash = e.currentTarget.getAttribute('href'); } });
     // 5C: escribir a un proveedor sobre este producto (la plantilla de disponibilidad ya trae el producto y su artículo)
     d.querySelector('.provs-detalle')?.addEventListener('click', e => {
       const b = e.target.closest('[data-wa-prv]'); if (!b) return;

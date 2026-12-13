@@ -24,7 +24,7 @@ const NAV = [
   // EN: Roles and permissions: each button shows by its permission.
   { g: 'config', r: 'roles', t: 'Roles y permisos', i: 'shield', perm: ['roles.ver', 'permisos.aprobar'] },
   { g: 'config', r: 'repositorios', t: 'Repositorios', i: 'folder', perm: 'repositorios.ver' },
-  { g: 'control', r: 'auditoria', t: 'Auditoría', i: 'clipboard', soon: 1, perm: 'auditoria.ver' },
+  { g: 'control', r: 'auditoria', t: 'Auditoría', i: 'clipboard', perm: ['auditoria.ver', 'auditoria.seguridad'] },
   { g: 'empresa', r: 'mi-empresa', t: 'Mi empresa', i: 'truck', perm: 'proveedor.editar_propio', externo: true },
   // Catálogo de la empresa. | EN: The company's catalog.
   { g: 'empresa', r: 'mis-articulos', t: 'Mis artículos', i: 'box', perm: 'proveedor.catalogo', externo: true },
@@ -45,6 +45,7 @@ const NAV = [
   unidades: () => import('./pages/units.js'),
   correo: () => import('./pages/mail.js'),
   repositorios: () => import('./pages/repositories.js'),
+  auditoria: () => import('./pages/audit.js'),
   plantillas: () => import('./pages/templates.js'),
   'mi-empresa': () => import('./pages/my-company.js'),
   'mis-articulos': () => import('./pages/my-items.js'),

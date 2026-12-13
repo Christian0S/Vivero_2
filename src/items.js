@@ -135,8 +135,11 @@ async function cambiarFoto(negocio, req, empresa, id, quitar) {
   const a = await uno(negocio, empresa.id, id);
   if (!a) return { status: 404, error: 'El artículo no existe' };
   const destino = logos.articulo(a.id, a.nombre);
-  if (quitar) await logos.quitar(negocio, req, destino);
+  if (quitar) { if (!(await logos.quitar(negocio, req, destino)).quitado) return { fila: a }; }
   else { const salida = await logos.guardar(negocio, req, destino); if (salida.error) return salida; }
+  // Cada cambio de foto queda en la auditoría (6D). | EN: Every photo change is audited (6D).
+  await auditar(negocio, req, empresa.id, 'articulo_foto', { articulo: a.id, nombre: a.nombre, empresa: empresa.nombre, foto: quitar ? 'quitada' : 'nueva',
+    por: req.usuario.externo ? 'proveedor' : 'vivero' });
   return { fila: await uno(negocio, empresa.id, id) };
 }
 
