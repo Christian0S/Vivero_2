@@ -1359,6 +1359,94 @@ async function comoApp(c, db, sql) {
           && !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE "Auditoria" SET "AudAcc" = 'x'`)).ok && !(await comoApp(cfg.identidad, cfg.identidad.database, 'DELETE FROM "BitacoraSeguridad"')).ok
           && !(await comoApp(cfg.identidad, cfg.identidad.database, `UPDATE "BitacoraSeguridad" SET "BitSegTip" = 'logout'`)).ok);
       }
+      // ── 6E: menú configurable ── | EN: ── 6E: configurable menu ──
+      {
+        await matriz('6E: ver la configuración del menú', 'GET', '/api/menu/configuracion', undefined, { admin: true, gerente: false, empleado: false, proveedor: false });
+        await matriz('6E: guardar el menú', 'PUT', '/api/menu', {}, { admin: true, gerente: false, empleado: false, proveedor: false });
+        const MN = (frasco, metodo = 'GET', ruta = '', body) => H(frasco, metodo, `/api/menu${ruta}`, body);
+        const rutas = m => [...m.arriba.map(p => p.ruta), ...m.grupos.flatMap(g => g.pantallas.map(p => p.ruta))];
+        const [mA, mG, mP] = [(await MN(A.frasco)).json, (await MN(G2.frasco)).json, (await MN(P.frasco)).json];
+        afirmar('6E: cada uno recibe su menú ya filtrado: el admin ve «Menú» en Configuración; el gerente no; el proveedor solo «Mi empresa»',
+          mA.grupos.find(g => g.nombre === 'Configuración')?.pantallas.some(p => p.ruta === 'menu' && p.titulo === 'Menú') && !rutas(mG).includes('menu') && rutas(mG).includes('inventario')
+          && mP.grupos.length === 1 && mP.grupos[0].nombre === 'Mi empresa' && ['mi-empresa', 'perfil'].every(r => rutas(mP).includes(r)) && !rutas(mP).includes('inventario')
+          && !rutas(mA).includes('mi-empresa'), JSON.stringify(mP));
+        afirmar('6E: las que vienen después llegan marcadas «Pronto»', mA.grupos.flatMap(g => g.pantallas).find(p => p.ruta === 'ordenes')?.pronto === true);
+        const cfg0 = (await MN(A.frasco, 'GET', '/configuracion')).json;
+        const gid = n => cfg0.grupos.find(g => g.nombre === n).id;
+        afirmar('6E: la configuración trae el menú de hoy (Inicio arriba y 5 grupos), las pantallas con su permiso y los roles con sus permisos efectivos',
+          cfg0.arriba.join() === 'dashboard' && cfg0.grupos.map(g => g.nombre).join() === 'Operación,Personal,Configuración,Control,Mi empresa' && /^[0-9a-f]{16}$/.test(cfg0.version)
+          && cfg0.pantallas.find(p => p.ruta === 'auditoria').permiso.join() === 'auditoria.ver,auditoria.seguridad' && cfg0.roles.find(r => r.nombre === 'proveedor')?.externo === true
+          && cfg0.roles.find(r => r.nombre === 'gerente')?.permisos.includes('auditoria.exportar') && !cfg0.roles.some(r => r.nombre === 'externo'), JSON.stringify(cfg0.roles?.map(r => r.nombre)));
+        const base = () => ({ version: cfg0.version, arriba: [...cfg0.arriba], grupos: cfg0.grupos.map(g => ({ id: g.id, nombre: g.nombre, activo: g.activo, pantallas: [...g.pantallas] })) });
+        const con = cambio => { const b = base(); cambio(b); return b; };
+        const guardar = body => MN(A.frasco, 'PUT', '', body);
+        const malos = [
+          ['otra versión (alguien guardó antes) -> 409', con(b => { b.version = '0000000000000000'; }), 409],
+          ['falta una pantalla', con(b => { b.grupos[0].pantallas.pop(); }), 400],
+          ['una pantalla que no existe', con(b => { b.arriba.push('inventada'); }), 400],
+          ['una pantalla dos veces', con(b => { b.arriba.push('inventario'); }), 400],
+          ['dos grupos con el mismo nombre (sin importar mayúsculas)', con(b => { b.grupos.push({ nombre: 'operación', pantallas: [] }); }), 400],
+          ['desactivar un grupo que tiene pantallas', con(b => { b.grupos[1].activo = false; }), 400],
+          ['falta un grupo (no se borran)', con(b => { b.grupos.splice(3, 1); b.arriba.push('auditoria'); }), 400],
+          ['nombre de una letra', con(b => { b.grupos[0].nombre = 'O'; }), 400],
+          ['un grupo que no existe', con(b => { b.grupos.push({ id: 999999, nombre: 'Fantasma', pantallas: [] }); }), 400],
+        ];
+        const res = []; for (const [, body, st] of malos) res.push((await guardar(body)).status === st);
+        afirmar('6E: validaciones al guardar el menú (versión, pantallas, nombres, grupos)', res.every(Boolean), JSON.stringify(malos.map(([n], i) => `${n}: ${res[i]}`)));
+        const audAntes = (await ngDb.query(`SELECT count(*)::int n FROM "Auditoria" WHERE "AudAcc" = 'menu_modificado'`)).rows[0].n;
+        // Grupo nuevo «Compras» primero con Órdenes y Recepción; Control pasa a llamarse Seguimiento. | EN: New group, rename.
+        const nuevo = con(b => {
+          const op = b.grupos.find(g => g.nombre === 'Operación');
+          op.pantallas = op.pantallas.filter(r => !['ordenes', 'recepcion'].includes(r));
+          b.grupos.find(g => g.nombre === 'Control').nombre = 'Seguimiento';
+          b.grupos.unshift({ nombre: '  Compras  ', pantallas: ['recepcion', 'ordenes'] });
+        });
+        const g1 = await guardar(nuevo);
+        const mA1 = (await MN(A.frasco)).json;
+        afirmar('6E: guardar crea el grupo, renombra, mueve y ordena; el menú de todos cambia al instante', g1.status === 200 && g1.json.version !== cfg0.version
+          && mA1.grupos.map(g => g.nombre).join() === 'Compras,Operación,Personal,Configuración,Seguimiento' && mA1.grupos[0].pantallas.map(p => p.ruta).join() === 'recepcion,ordenes',
+          JSON.stringify({ st: g1.status, e: g1.json?.error, g: mA1.grupos?.map(g => g.nombre) }));
+        const aud = (await ngDb.query(`SELECT "AudDet", "AudEnt" FROM "Auditoria" WHERE "AudAcc" = 'menu_modificado' ORDER BY "AudId" DESC LIMIT 1`)).rows[0];
+        const det = JSON.parse(aud.detalle);
+        // Un grupo nuevo no cambia el orden entre los que ya estaban. | EN: A new group does not reorder the existing ones.
+        afirmar('6E: queda en la auditoría en palabras (grupo nuevo, renombrado, pantallas movidas)', aud.entidad === 'menu' && det.grupos_creados?.join() === 'Compras'
+          && det.grupos_renombrados?.join() === 'Control → Seguimiento' && det.pantallas_movidas?.includes('Órdenes de compra: Operación → Compras') && !det.orden_grupos, aud.detalle);
+        const lineas = (await H(A.frasco, 'GET', '/api/auditoria/cambios?modulo=menu&limite=1')).json.filas[0];
+        afirmar('6E: la pantalla Auditoría lo muestra como «Modificó el menú», módulo Menú', lineas.accion_texto === 'Modificó el menú' && lineas.modulo === 'Menú'
+          && lineas.detalle.includes('Grupos renombrados: Control → Seguimiento'), JSON.stringify(lineas.detalle));
+        const cfg1 = (await MN(A.frasco, 'GET', '/configuracion')).json;
+        const igual = await guardar({ version: cfg1.version, arriba: cfg1.arriba, grupos: cfg1.grupos });
+        afirmar('6E: guardar sin cambios no ensucia la auditoría', igual.status === 200 && igual.json.cambios === null
+          && (await ngDb.query(`SELECT count(*)::int n FROM "Auditoria" WHERE "AudAcc" = 'menu_modificado'`)).rows[0].n === audAntes + 1);
+        // Intercambiar dos nombres y desactivar Compras vacío. | EN: Swap two names and deactivate the empty group.
+        const cambio2 = { version: cfg1.version, arriba: cfg1.arriba, grupos: cfg1.grupos.map(g => ({ ...g, pantallas: [...g.pantallas] })) };
+        const [gc, gop, gper] = ['Compras', 'Operación', 'Personal'].map(n => cambio2.grupos.find(g => g.nombre === n));
+        gop.pantallas.push(...gc.pantallas); gc.pantallas = []; gc.activo = false; gop.nombre = 'Personal'; gper.nombre = 'Operación';
+        const g2 = await guardar(cambio2);
+        const mA2 = (await MN(A.frasco)).json, cfg2 = (await MN(A.frasco, 'GET', '/configuracion')).json;
+        afirmar('6E: dos grupos pueden intercambiar su nombre; un grupo vacío se desactiva (no sale en el menú, sigue en la configuración)', g2.status === 200
+          && mA2.grupos[0].nombre === 'Personal' && mA2.grupos[0].pantallas.some(p => p.ruta === 'inventario') && !mA2.grupos.some(g => g.nombre === 'Compras')
+          && cfg2.grupos.find(g => g.nombre === 'Compras')?.activo === false, JSON.stringify({ st: g2.status, e: g2.json?.error }));
+        // Una pantalla que no está guardada (p. ej. una nueva del código) aparece sola al final de su grupo inicial.
+        // EN: A screen not stored (e.g. a new one in code) shows up at the end of its initial group.
+        await ngDb.query(`DELETE FROM "MenuPantalla" WHERE "MenPanRut" = 'unidades'`);
+        const cfg3 = (await MN(A.frasco, 'GET', '/configuracion')).json;
+        afirmar('6E: una pantalla nueva del código aparece sola, al final de su grupo', cfg3.grupos.find(g => g.nombre === 'Configuración').pantallas.at(-1) === 'unidades');
+        // Volver al menú inicial (Compras queda inactivo: no se borra). | EN: Back to the initial menu (Compras stays inactive).
+        const vuelta = { version: cfg3.version, arriba: cfg0.arriba, grupos: [...cfg0.grupos.map(g => ({ ...g, pantallas: [...g.pantallas] })), { ...cfg3.grupos.find(g => g.nombre === 'Compras'), pantallas: [] }] };
+        const g3 = await guardar(vuelta);
+        afirmar('6E: se puede volver al menú inicial', g3.status === 200 && (await MN(A.frasco)).json.grupos.map(g => g.nombre).join() === 'Operación,Personal,Configuración,Control', JSON.stringify(g3.json?.error));
+        // Mover un grupo: Control primero, y de vuelta. | EN: Move a group: Control first, and back.
+        const cfg4 = (await MN(A.frasco, 'GET', '/configuracion')).json, mover = { version: cfg4.version, arriba: cfg4.arriba, grupos: cfg4.grupos.map(g => ({ ...g })) };
+        const ctl = mover.grupos.findIndex(g => g.nombre === 'Control'); mover.grupos.unshift(...mover.grupos.splice(ctl, 1));
+        const g4 = await guardar(mover);
+        const detV = JSON.parse((await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'menu_modificado' ORDER BY "AudId" DESC LIMIT 1`)).rows[0].detalle);
+        afirmar('6E: mover un grupo queda como «Orden de los grupos» (antes → después)', g4.status === 200 && detV.orden_grupos?.[0] === 'Operación · Personal · Configuración · Control · Mi empresa'
+          && detV.orden_grupos?.[1] === 'Control · Operación · Personal · Configuración · Mi empresa', JSON.stringify(detV));
+        const cfg5 = (await MN(A.frasco, 'GET', '/configuracion')).json;
+        await guardar({ version: cfg5.version, arriba: cfg5.arriba, grupos: [...cfg5.grupos.slice(1, 4), cfg5.grupos[0], ...cfg5.grupos.slice(4)] });
+        afirmar('6E: el nombre de un grupo no se repite tampoco en la base', !(await ngDb.query(`INSERT INTO "MenuGrupo" ("MenGruNom", "MenGruOrd") VALUES ('CONTROL', 9)`).then(() => true, () => false)));
+      }
       const propios = {}; for (const [rol, frasco] of Object.entries(roles)) propios[rol] = (await H(frasco, 'PATCH', '/api/me', { telefono: '3151112233' })).status;
       afirmar('todos los roles actualizan su propio perfil', Object.values(propios).every(s => s === 200), JSON.stringify(propios));
       for (const frasco of Object.values(roles)) await H(frasco, 'PATCH', '/api/me', { telefono: '' });

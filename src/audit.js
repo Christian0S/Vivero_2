@@ -12,7 +12,7 @@ const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 // Módulo de cada entidad. | EN: Module of each entity.
 const MODULOS = {
   producto: 'Inventario', proveedor: 'Proveedores', categoria: 'Categorías', usuario: 'Usuarios', perfil: 'Perfil',
-  parametro: 'Parámetros y empresa', repositorio: 'Repositorios', unidad_medida: 'Unidades de medida', plantilla: 'Mensajes de WhatsApp',
+  parametro: 'Parámetros y empresa', repositorio: 'Repositorios', unidad_medida: 'Unidades de medida', plantilla: 'Mensajes de WhatsApp', menu: 'Menú',
   sistema: 'Sistema', auditoria: 'Auditoría', '': 'Sin módulo (datos anteriores)',
 };
 
@@ -38,7 +38,7 @@ const ACCIONES = {
   unidad_creada: 'Creó la unidad de medida', unidad_modificada: 'Modificó la unidad de medida',
   plantilla_creada: 'Creó la plantilla de WhatsApp', plantilla_modificada: 'Modificó la plantilla de WhatsApp',
   archivos_purgados: 'Limpió archivos sin uso', carpetas_renombradas: 'Renombró carpetas de archivos',
-  auditoria_exportada: 'Exportó la auditoría',
+  auditoria_exportada: 'Exportó la auditoría', menu_modificado: 'Modificó el menú',
 };
 
 // Eventos de la bitácora de seguridad. | EN: Security log events.
@@ -60,6 +60,8 @@ const CAMPOS = {
   categoria_agregada_a: 'Categoría agregada a', articulos_creados: 'Artículos creados en catálogos', empresa: 'Empresa', nit: 'NIT', telefono: 'Teléfono',
   whatsapp: 'WhatsApp', email: 'Correo', correo: 'Correo', ciudad: 'Ciudad', direccion: 'Dirección', contacto: 'Contacto', motivo: 'Motivo',
   motivo_anterior: 'Motivo anterior', activo: 'Activo', unidad: 'Unidad', unidad_id: 'Unidad', abreviatura: 'Abreviatura', plantilla: 'Plantilla',
+  grupos_creados: 'Grupos nuevos', grupos_renombrados: 'Grupos renombrados', grupos_desactivados: 'Grupos desactivados', grupos_activados: 'Grupos activados',
+  orden_grupos: 'Orden de los grupos', pantallas_movidas: 'Pantallas movidas', grupos_reordenados: 'Pantallas reordenadas en',
   producto: 'Producto', articulo: 'Artículo', proveedor: 'Proveedor', texto: 'Texto', rol: 'Rol', permiso: 'Permiso', permisos: 'Permisos', quitar: 'Quitó', agregar: 'Agregó', titulo: 'Título',
   tipo: 'Tipo', codigo: 'Código', ubicacion: 'Ubicación', carpeta: 'Carpeta', antes: 'Antes', despues: 'Después', cuenta: 'Cuenta', usuario: 'Usuario',
   medio: 'Medio', nota: 'Nota', fecha: 'Fecha', persona: 'Persona', por: 'Hecho desde', origen: 'Origen', archivos: 'Archivos', carpetas: 'Carpetas',
@@ -76,6 +78,9 @@ const eventoTexto = t => EVENTOS[t] || humano(t);
 
 // Un valor para leer: números con separador de miles, sí/no, listas, personas por su nombre.
 // EN: A readable value: thousands separators, yes/no, lists, people by name.
+// Listas que no son un cambio [antes, después] aunque tengan dos elementos. | EN: Lists that are not [before, after].
+const LISTAS = new Set(['proveedores', 'categorias', 'permisos', 'quitar', 'agregar', 'carpetas', 'grupos_creados', 'grupos_renombrados', 'grupos_desactivados',
+  'grupos_activados', 'pantallas_movidas', 'grupos_reordenados']);
 // Valores guardados como clave que se muestran en palabras. | EN: Values stored as keys, shown as words.
 const VALORES = { pestana: { cambios: 'Cambios', seguridad: 'Seguridad' }, formato: { excel: 'Excel', pdf: 'PDF' } };
 
@@ -103,7 +108,7 @@ function detalleLineas(det, personas, ids = {}) {
     if (OCULTOS.has(k)) continue;
     if (ids[k]) v = Array.isArray(v) ? v.map(x => nombre(k, x)) : nombre(k, v);
     // Un cambio [antes, después]. | EN: A change [before, after].
-    if (Array.isArray(v) && v.length === 2 && k !== 'proveedores' && k !== 'categorias' && k !== 'permisos' && k !== 'quitar' && k !== 'agregar' && k !== 'carpetas')
+    if (Array.isArray(v) && v.length === 2 && !LISTAS.has(k))
       lineas.push(`${humano(k)}: ${valorTexto(v[0], personas)} → ${valorTexto(v[1], personas)}`);
     else if (k === 'cambios' && v && typeof v === 'object' && !Array.isArray(v)) lineas.push(...detalleLineas(JSON.stringify(v), personas, ids));
     else if (VALORES[k]?.[v]) lineas.push(`${humano(k)}: ${VALORES[k][v]}`);

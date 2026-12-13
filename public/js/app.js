@@ -2,38 +2,10 @@ import { api } from './api.js';
 import { esc, icon, mostrarAviso, dialogo, avatar, BOTON_TEMA, vigilarImagenes, marcarImagenesCargadas, esqIndicadores, esqBloques, esqEncabezado, salirDePagina, salirDePaginaSilencioso, ojosClave } from './ui.js';
 import { aplicarMarca } from './brand.js';
 
-// Un solo menú para todos los roles, agrupado por secciones (g). Cada opción se muestra según su PERMISO; las de «Mi
-// empresa» además solo para roles externos (externo: true). Una sección sin opciones visibles no se muestra.
-// EN: One menu for every role, grouped by section. Each entry shows by PERMISSION; «Mi empresa» ones only for external roles.
-const SECCIONES = { '': '', op: 'Operación', personal: 'Personal', config: 'Configuración', control: 'Control', empresa: 'Mi empresa' };
-const NAV = [
-  { g: '', r: 'dashboard', t: 'Inicio', i: 'home', perm: 'dashboard.ver' },
-  { g: 'op', r: 'inventario', t: 'Inventario', i: 'box', perm: 'inventario.ver' },
-  { g: 'op', r: 'proveedores', t: 'Proveedores', i: 'truck', perm: 'proveedores.ver' },
-  { g: 'op', r: 'ordenes', t: 'Órdenes de compra', i: 'cart', soon: 1, perm: 'ordenes.ver' },
-  { g: 'op', r: 'recepcion', t: 'Recepción de pedidos', i: 'cart', soon: 1, perm: 'recepcion.ver' },
-  { g: 'personal', r: 'usuarios', t: 'Usuarios', i: 'users', perm: 'usuarios.ver' },
-  { g: 'config', r: 'categorias', t: 'Categorías', i: 'tag', perm: 'categorias.ver' },
-  { g: 'config', r: 'plantillas', t: 'Mensajes de WhatsApp', i: 'chat', perm: 'plantillas.ver' },
-  // Lo que salió de Parámetros (6C): cada pantalla con sus permisos. | EN: Split out of Settings (6C).
-  { g: 'config', r: 'empresa', t: 'Empresa', i: 'building', perm: 'empresa.ver' },
-  { g: 'config', r: 'unidades', t: 'Unidades de medida', i: 'ruler', perm: 'unidades.ver' },
-  { g: 'config', r: 'correo', t: 'Correo', i: 'mail', perm: 'correo.ver' },
-  { g: 'config', r: 'parametros', t: 'Parámetros', i: 'settings', perm: 'parametros.admin' },
-  // Roles y permisos: cada botón se muestra según su permiso (crear, editar, desactivar, asignar permisos).
-  // EN: Roles and permissions: each button shows by its permission.
-  { g: 'config', r: 'roles', t: 'Roles y permisos', i: 'shield', perm: ['roles.ver', 'permisos.aprobar'] },
-  { g: 'config', r: 'repositorios', t: 'Repositorios', i: 'folder', perm: 'repositorios.ver' },
-  { g: 'control', r: 'auditoria', t: 'Auditoría', i: 'clipboard', perm: ['auditoria.ver', 'auditoria.seguridad'] },
-  { g: 'empresa', r: 'mi-empresa', t: 'Mi empresa', i: 'truck', perm: 'proveedor.editar_propio', externo: true },
-  // Catálogo de la empresa. | EN: The company's catalog.
-  { g: 'empresa', r: 'mis-articulos', t: 'Mis artículos', i: 'box', perm: 'proveedor.catalogo', externo: true },
-  // La cuenta es de la empresa; el perfil es de quien la usa («Personal»).
-  // EN: The account belongs to the company; the profile to whoever uses it («Personal»).
-  { g: 'empresa', r: 'perfil', t: 'Personal', i: 'users', externo: true },
-  { g: 'empresa', r: 'pedidos', t: 'Mis pedidos', i: 'cart', soon: 1, externo: true },
-  { g: 'empresa', r: 'cotizaciones', t: 'Cotizaciones', i: 'file', soon: 1, externo: true },
-];const PANTALLAS = {
+// El menú lo organiza el administrador (6E, pantalla Menú) y llega del servidor ya filtrado por los permisos y el tipo
+// de cuenta de cada persona: { arriba: [pantalla], grupos: [{ id, nombre, pantallas }] }. Aquí solo se carga cada pantalla.
+// EN: The menu is organized by the admin (6E) and arrives already filtered by permissions and account type.
+const PANTALLAS = {
   dashboard: () => import('./pages/dashboard.js'),
   inventario: () => import('./pages/inventory.js'),
   proveedores: () => import('./pages/suppliers.js'),
@@ -46,6 +18,7 @@ const NAV = [
   correo: () => import('./pages/mail.js'),
   repositorios: () => import('./pages/repositories.js'),
   auditoria: () => import('./pages/audit.js'),
+  menu: () => import('./pages/menu.js'),
   plantillas: () => import('./pages/templates.js'),
   'mi-empresa': () => import('./pages/my-company.js'),
   'mis-articulos': () => import('./pages/my-items.js'),
@@ -55,19 +28,17 @@ const NAV = [
 const PRONTO = {
   ordenes: ['Órdenes de compra', 'Un solo flujo reemplaza los cuatro listados del prototipo: solicitar, cotizar con varios proveedores, comparar, aceptar, recibir y validar, y calificar. Cada orden cambia de estado en vez de copiarse a otra lista.'],
   recepcion: ['Recepción de pedidos', 'Registra lo que llega de cada orden: cantidades recibidas, novedades y fotos, y confirma la entrega al proveedor.'],
-  auditoria: ['Auditoría', 'Quién cambió qué y cuándo, con un catálogo corto de acciones (crear, editar, cotizar, aceptar, validar, calificar).'],
   pedidos: ['Mis pedidos', 'Las órdenes de compra que recibes, con su estado, fecha de entrega y la confirmación de despacho.'],
   cotizaciones: ['Cotizaciones', 'Responde las solicitudes de cotización con precios y plazos, y consulta cuáles fueron aceptadas o rechazadas y por qué.'],
 };
 
 const $ = s => document.querySelector(s);
 const contenido = $('#main');
-let token = 0, usuario, visibles = [];
+let token = 0, usuario, menuActual = { arriba: [], grupos: [] }, visibles = [];
 
-// Una entrada se muestra si cumple su permiso y, si lo declara, el tipo de rol (externo o interno).
-// EN: An entry shows if it meets its permission and, when declared, the role type (external or internal).
-const tienePerm = p => !p || [].concat(p).some(x => usuario.permisos.includes(x));
-const calcularVisibles = () => NAV.filter(n => tienePerm(n.perm) && (n.externo === undefined || n.externo === !!usuario.externo));
+// Las pantallas del menú de esta persona, en una lista. | EN: This person's menu screens, as one list.
+const calcularVisibles = () => [...menuActual.arriba, ...menuActual.grupos.flatMap(g => g.pantallas)];
+async function cargarMenu() { menuActual = await api('/menu'); visibles = calcularVisibles(); }
 
 async function salir() { try { await api('/auth/logout', { method: 'POST' }); } finally { location.replace('/login.html'); } }
 
@@ -88,17 +59,15 @@ const esTitular = () => usuario?.empresa?.tipo === 'titular';
 
 function shell() {
   const cerradas = leerCerradas();
-  const enlace = n => `<a href="#/${n.r}" data-r="${n.r}">${icon(n.i)}<span>${esc(n.r === 'perfil' && esTitular() ? 'Titular' : n.t)}</span>${n.soon ? '<span class="soon">Pronto</span>' : ''}</a>`;
+  const enlace = n => `<a href="#/${n.ruta}" data-r="${n.ruta}">${icon(n.icono)}<span>${esc(n.ruta === 'perfil' && esTitular() ? 'Titular' : n.titulo)}</span>${n.pronto ? '<span class="soon">Pronto</span>' : ''}</a>`;
   $('#sidebar').innerHTML = `
     <div class="brand"><img src="/api/catalogo/logo" alt="" data-marca-logo><span><span data-marca-nombre></span><small>Gestión de proveedores</small></span></div>
-    <nav class="nav" aria-label="Principal">${Object.keys(SECCIONES).map(g => {
-      const entradas = visibles.filter(n => n.g === g);
-      if (!entradas.length) return '';
-      if (!SECCIONES[g]) return entradas.map(enlace).join('');   // Inicio: siempre visible, sin sección
-      const abierta = !cerradas.has(g);
-      return `<div class="nav-grupo" data-g="${g}"><button class="nav-seccion" type="button" aria-expanded="${abierta}" aria-controls="nav-${g}">
-          <span>${esc(SECCIONES[g])}</span>${icon('chevron')}</button>
-        <div class="nav-items" id="nav-${g}" ${abierta ? '' : 'hidden'}>${entradas.map(enlace).join('')}</div></div>`;
+    <nav class="nav" aria-label="Principal">${menuActual.arriba.map(enlace).join('')}${menuActual.grupos.map(g => {
+      // Inicio y lo que no tiene grupo van arriba, sin sección. | EN: Ungrouped screens go on top.
+      const abierta = !cerradas.has(`g${g.id}`);
+      return `<div class="nav-grupo" data-g="g${g.id}"><button class="nav-seccion" type="button" aria-expanded="${abierta}" aria-controls="nav-g${g.id}">
+          <span>${esc(g.nombre)}</span>${icon('chevron')}</button>
+        <div class="nav-items" id="nav-g${g.id}" ${abierta ? '' : 'hidden'}>${g.pantallas.map(enlace).join('')}</div></div>`;
     }).join('')}</nav>`;
   $('#sidebar').querySelectorAll('.nav-seccion').forEach(b => b.addEventListener('click', () => {
     const grupo = b.closest('.nav-grupo'), abrir = b.getAttribute('aria-expanded') !== 'true', s = leerCerradas();
@@ -207,7 +176,7 @@ async function navegar() {
   document.body.classList.remove('nav-open');
   let [raw, qs] = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('?');
   if (raw === 'permisos') raw = 'roles';   // Dirección anterior. | EN: Old address.
-  const permitidas = [...visibles.map(n => n.r), 'perfil'];
+  const permitidas = [...visibles.map(n => n.ruta), 'perfil'];
   const pantalla = permitidas.includes(raw) ? raw : (permitidas.includes('dashboard') ? 'dashboard' : permitidas[0]);
   document.querySelectorAll('.nav a').forEach(a => (a.dataset.r === pantalla ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   // Si se llega a una pantalla de una sección cerrada (p. ej. desde un aviso), la sección se abre.
@@ -256,9 +225,14 @@ async function navegar() {
   // La pantalla Empresa avisa cuando cambian el nombre o el logo.
   // EN: The Company screen announces changes to the company name or logo.
   window.addEventListener('marca:cambio', () => aplicarMarca(undefined, true));
+  // La pantalla Menú avisa al guardar: el menú se vuelve a pintar sin recargar. | EN: The Menu screen announces saves.
+  window.addEventListener('menu:cambio', async () => {
+    try { await cargarMenu(); shell(); aplicarMarca(); const r = location.hash.replace(/^#\/?/, '').split('?')[0] || 'dashboard';
+      document.querySelectorAll('.nav a').forEach(a => (a.dataset.r === r ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'))); } catch { /* sigue el anterior | EN: keeps the previous one */ }
+  });
   // Un 401 ya redirige al ingreso. | EN: A 401 already redirects to login.
   try { usuario = await api('/me'); } catch { return; }
-  visibles = calcularVisibles();
+  try { await cargarMenu(); } catch (e) { mostrarAviso(e.message, 'error'); }
   shell(); aplicarMarca(); cabecera(); notificaciones(); setInterval(notificaciones, 5 * 60 * 1000);
   // P. ej. tras cambiar la contraseña, el aviso sale enseguida.
   // EN: E.g. after a password change, the notice shows at once.

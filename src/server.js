@@ -64,6 +64,7 @@ const { verificarOrigen } = require('../shared/auth');
   app.use('/api/categorias', require('./routes/categories')(db));
   app.use('/api/dashboard', require('./routes/dashboard')(db));
   app.use('/api/auditoria', require('./routes/audit')(db));
+  app.use('/api/menu', require('./routes/menu')(db));
   // Mensajes de WhatsApp para proveedores. | EN: WhatsApp messages for suppliers.
   app.use('/api/plantillas', require('./routes/templates')(db));
   // Historial de contacto (interno). | EN: Contact history (internal).

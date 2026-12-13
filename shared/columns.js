@@ -30,6 +30,8 @@ const COLUMNAS = {
     proveedor_contacto: { id: 'PrvConId', proveedor_id: 'PrvConPrvId', tipo: 'PrvConTip', cuenta_id: 'PrvConCueId', nombre: 'PrvConNom', apellidos: 'PrvConApe', telefono: 'PrvConTel', email: 'PrvConEma', tipo_doc: 'PrvConTipDoc', numero_doc: 'PrvConNumDoc', cargo: 'PrvConCar', ciudad: 'PrvConCiu', direccion: 'PrvConDir', desde: 'PrvConDes', hasta: 'PrvConHas', registrado_por: 'PrvConRegPor', reemplazado_por: 'PrvConFinPor' },
     proveedor_articulo: { id: 'PrvArtId', proveedor_id: 'PrvArtPrvId', categoria_id: 'PrvArtCatId', nombre: 'PrvArtNom', descripcion: 'PrvArtDes', unidad_id: 'PrvArtUniMedId', precio: 'PrvArtPreUni',
       imagen_archivo: 'PrvArtImaArc', activo: 'PrvArtAct', creado_en: 'PrvArtCreEn', creado_por: 'PrvArtCrePor', actualizado_en: 'PrvArtActEn', actualizado_por: 'PrvArtActPor' },
+    menu_grupo: { id: 'MenGruId', clave: 'MenGruCla', nombre: 'MenGruNom', orden: 'MenGruOrd', activo: 'MenGruAct', creado_en: 'MenGruCreEn', creado_por: 'MenGruCrePor', actualizado_en: 'MenGruActEn', actualizado_por: 'MenGruActPor' },
+    menu_pantalla: { ruta: 'MenPanRut', grupo_id: 'MenPanGruId', orden: 'MenPanOrd', actualizado_en: 'MenPanActEn', actualizado_por: 'MenPanActPor' },
     unidad_medida: { id: 'UniMedId', nombre: 'UniMedNom', abreviatura: 'UniMedAbr', creado_en: 'UniMedCreEn', creado_por: 'UniMedCrePor',
       actualizado_en: 'UniMedActEn', actualizado_por: 'UniMedActPor' },
     proveedor_articulo_precio: { id: 'PrvArtPreId', articulo_id: 'PrvArtPrePrvArtId', antes: 'PrvArtPreAnt', despues: 'PrvArtPreNue', cuenta_id: 'PrvArtPreCueId', creado_en: 'PrvArtPreCreEn' },

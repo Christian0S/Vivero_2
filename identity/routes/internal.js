@@ -22,6 +22,13 @@ r.use(exigirSesion({ bearer: true }));
 r.use(Roles.router);
 // Auditoría (6D): bitácora de seguridad y cuentas. | EN: Audit (6D): security log and accounts.
 r.use(require('./audit'));
+// Menú (6E): los roles activos con sus permisos efectivos, para la vista previa. Externo no se asigna (solo agrupa).
+// EN: Menu (6E): active roles with their effective permissions, for the preview. Externo only groups roles.
+r.get('/menu/roles', exigirPermiso('menu.organizar'), async (req, res) => {
+  const roles = await db.all('SELECT "RolNom", "RolEti", "RolExt" FROM "Rol" WHERE "RolAct" AND "RolNom" <> $1 ORDER BY "RolExt", "RolNom" <> $2, lower("RolEti")',
+    [ROL_BASE.EXTERNO, ROL_BASE.ADMIN]);
+  res.json(await Promise.all(roles.map(async x => ({ nombre: x.nombre, etiqueta: x.etiqueta, externo: x.externo, permisos: await S.permisosDe(db, x.nombre) }))));
+});
 // Un rol que no se puede asignar: devuelve el mensaje de error, o null si sirve.
 // EN: A role that cannot be assigned: returns the error message, or null if it is fine.
 async function rolNoAsignable(nombre) {
