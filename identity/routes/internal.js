@@ -22,6 +22,8 @@ r.use(exigirSesion({ bearer: true }));
 r.use(Roles.router);
 // Auditoría (6D): bitácora de seguridad y cuentas. | EN: Audit (6D): security log and accounts.
 r.use(require('./audit'));
+// Preguntas de seguridad (6F). | EN: Security questions (6F).
+r.use(require('./questions'));
 // Menú (6E): los roles activos con sus permisos efectivos, para la vista previa. Externo no se asigna (solo agrupa).
 // EN: Menu (6E): active roles with their effective permissions, for the preview. Externo only groups roles.
 r.get('/menu/roles', exigirPermiso('menu.organizar'), async (req, res) => {
@@ -75,7 +77,10 @@ r.get('/mis-avisos-permisos', async (req, res) => {
 
 r.get('/cuentas', exigirPermiso('usuarios.ver'), async (req, res) =>
   res.json(await db.all(`SELECT "CueId", "CueEma", "CueRolNom", "CueAct", "CueDebCamCla", "CueUltAcc", "CueCreEn", ${hastaSql('lower(c."CueEma")')} AS bloqueado_hasta,
-      r."RolEti" AS "rolNombre", r."RolExt" AS "rolExterno"
+      r."RolEti" AS "rolNombre", r."RolExt" AS "rolExterno",
+      -- 6F: tiene sus 5 preguntas vigentes, todas de preguntas activas. | EN: Has its 5 current questions.
+      (SELECT count(*) FROM "CuentaPregunta" q JOIN "PreguntaSeguridad" p ON p."PreSegId" = q."CuePrePreId" AND p."PreSegAct"
+        WHERE q."CuePreCueId" = c."CueId" AND q."CuePreAct") = 5 AS "preguntasCompletas"
     FROM "Cuenta" c JOIN "Rol" r ON r."RolNom" = c."CueRolNom" ORDER BY lower("CueEma")`)));
 
 // Quita el bloqueo por intentos fallidos sin esperar los 15 minutos. No borra nada: deja un evento «desbloqueo»

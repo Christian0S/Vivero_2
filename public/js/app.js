@@ -1,6 +1,7 @@
 import { api } from './api.js';
 import { esc, icon, mostrarAviso, dialogo, avatar, BOTON_TEMA, vigilarImagenes, marcarImagenesCargadas, esqIndicadores, esqBloques, esqEncabezado, salirDePagina, salirDePaginaSilencioso, ojosClave } from './ui.js';
 import { aplicarMarca } from './brand.js';
+import { responderPreguntas } from './security-questions.js';
 
 // El menú lo organiza el administrador (6E, pantalla Menú) y llega del servidor ya filtrado por los permisos y el tipo
 // de cuenta de cada persona: { arriba: [pantalla], grupos: [{ id, nombre, pantallas }] }. Aquí solo se carga cada pantalla.
@@ -19,6 +20,7 @@ const PANTALLAS = {
   repositorios: () => import('./pages/repositories.js'),
   auditoria: () => import('./pages/audit.js'),
   menu: () => import('./pages/menu.js'),
+  preguntas: () => import('./pages/questions.js'),
   plantillas: () => import('./pages/templates.js'),
   'mi-empresa': () => import('./pages/my-company.js'),
   'mis-articulos': () => import('./pages/my-items.js'),
@@ -171,6 +173,18 @@ function exigirCambioDeClave() {
   });
 }
 
+// 6F: toda cuenta tiene sus 5 preguntas de seguridad. Si faltan (cuenta nueva, reiniciadas) o alguna se desactivó en el
+// banco, no se puede seguir sin responderlas. Si la consulta falla, se deja pasar: se pedirán en el próximo ingreso.
+// EN: 6F: every account has its 5 security questions; missing or retired ones must be answered before going on.
+async function exigirPreguntas() {
+  let e;
+  try { e = await api('/mis-preguntas'); } catch { return; }
+  if (e.completas) return;
+  const retirada = e.preguntas.some(p => !p.activa);
+  await responderPreguntas({ obligatorio: true, salir, actuales: e.preguntas.filter(p => p.activa).map(p => p.id),
+    motivo: retirada ? 'Una de tus preguntas de seguridad ya no se usa. Elige otra en su lugar y responde de nuevo las 5 para seguir.' : '' });
+}
+
 async function navegar() {
   const turno = ++token;
   document.body.classList.remove('nav-open');
@@ -238,6 +252,7 @@ async function navegar() {
   // EN: E.g. after a password change, the notice shows at once.
   window.addEventListener('notificaciones:cambio', notificaciones);
   if (usuario.debeCambiarClave) await exigirCambioDeClave();
+  await exigirPreguntas();
   // Cambios sin guardar en la página actual: antes de cambiar de sección se pregunta con la ventana del sistema.
   // Mientras se responde, la dirección vuelve a la pantalla actual; si acepta salir, se va al destino.
   let hashActual = location.hash;

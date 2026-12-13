@@ -35,7 +35,7 @@ export async function mostrar(root, { usuario, vivo }) {
   root.innerHTML = `<div class="page-head"><div><h1>Usuarios</h1><p id="count"></p></div>${crear ? '<button class="btn primary" id="nuevo" type="button">Nuevo usuario</button>' : ''}</div>
     <div class="toolbar"><input class="input" id="q" type="search" placeholder="Buscar por nombre, cargo, empresa, correo o teléfono…" aria-label="Buscar usuarios">
       <div id="estados"></div></div>
-    <div class="card"><div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th><th>Usuario</th><th>Rol</th><th>Estado</th><th>Último acceso</th></tr></thead><tbody id="rows"></tbody></table></div></div>`;
+    <div class="card"><div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th><th>Usuario</th><th>Rol</th><th>Estado</th><th>Preguntas</th><th>Último acceso</th></tr></thead><tbody id="rows"></tbody></table></div></div>`;
   const cuerpoTabla = root.querySelector('#rows'), q = root.querySelector('#q'), contador = root.querySelector('#count');
   // Las cuentas no se borran (queda la traza): se desactivan. Por defecto se ven las activas.
   // Estado como lista desplegable (Activas / Inactivas / Todas), igual que en las demás pantallas.
@@ -44,10 +44,13 @@ export async function mostrar(root, { usuario, vivo }) {
   // Acciones de UNA cuenta (íconos a la izquierda): se usan en la lista y en «Cuentas de la empresa».
   // EN: Actions for ONE account (icons on the left): used in the list and in «Cuentas de la empresa».
   const accionesCuenta = u => `${editar ? botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar a ${u.nombreCorto}`) : ''}${
-    seguridad ? botonIcono('key', 'Restablecer clave', 'data-acc="reset"', `Restablecer la clave de ${u.nombreCorto}`) : ''}${u.externo ? '' : botonIcono('file', 'Documentos', 'data-acc="docs"', `Documentos de ${u.nombreCorto}`)}${u.empresa?.tipo === 'contacto' && editar ? botonIcono('users', 'Cambiar personal', 'data-acc="contacto"', `Cambiar el personal de ${u.empresa.nombre}`) : ''}${u.bloqueadaHasta && seguridad ? botonIcono('unlock', 'Desbloquear', 'data-acc="desbloquear"', `Desbloquear la cuenta de ${u.nombreCorto}`) : ''}${u.id === usuario.id || !desactivar ? ''
+    seguridad ? botonIcono('key', 'Restablecer clave', 'data-acc="reset"', `Restablecer la clave de ${u.nombreCorto}`) : ''}${seguridad && u.preguntasCompletas ? botonIcono('shield', 'Reiniciar preguntas', 'data-acc="preguntas"', `Reiniciar las preguntas de seguridad de ${u.nombreCorto}`) : ''}${u.externo ? '' : botonIcono('file', 'Documentos', 'data-acc="docs"', `Documentos de ${u.nombreCorto}`)}${u.empresa?.tipo === 'contacto' && editar ? botonIcono('users', 'Cambiar personal', 'data-acc="contacto"', `Cambiar el personal de ${u.empresa.nombre}`) : ''}${u.bloqueadaHasta && seguridad ? botonIcono('unlock', 'Desbloquear', 'data-acc="desbloquear"', `Desbloquear la cuenta de ${u.nombreCorto}`) : ''}${u.id === usuario.id || !desactivar ? ''
     : u.activo ? botonIcono('eyeOff', 'Desactivar', 'data-acc="estado" data-peligro', `Desactivar la cuenta de ${u.nombreCorto}`)
     : botonIcono('eye', 'Activar', 'data-acc="estado"', `Activar la cuenta de ${u.nombreCorto}`)}`;
   const estadoCuenta = u => `<span class="badge ${u.activo ? 'ok' : 'danger'}">${u.activo ? 'Activo' : 'Inactivo'}</span> ${u.debeCambiarClave ? '<span class="badge warn">Clave pendiente</span>' : ''}${u.bloqueadaHasta ? ` <span class="badge danger" title="Demasiados intentos fallidos al entrar">Bloqueada hasta las ${esc(hora(u.bloqueadaHasta))}</span>` : ''}`;
+  // 6F: si ya respondió sus 5 preguntas de seguridad. | EN: 6F: whether the 5 security questions are answered.
+  const preguntasCuenta = u => (u.preguntasCompletas ? '<span class="badge ok">Completas</span>'
+    : '<span class="badge warn" title="Las responderá en su próximo ingreso">Pendientes</span>');
   const PAPEL = { titular: 'Titular', contacto: 'Personal' };
   const nombreDe = u => esc(`${u.nombre} ${u.apellidos}`.trim());
 
@@ -81,9 +84,9 @@ export async function mostrar(root, { usuario, vivo }) {
       <td><div class="prod">${avatar(f.u.nombreCorto, f.u.fotoUrl)}<div><strong>${nombreDe(f.u)}</strong><small>${esc(f.u.email)}</small>
         <small>${[f.u.cargo, f.u.telefono ? formatoTel(f.u.telefono) : ''].filter(Boolean).map(esc).join(' · ') || '<span class="muted">Sin cargo ni teléfono</span>'}</small></div></div></td>
       <td><span class="badge info">${esc(f.u.rolNombre || nombreRol(f.u.rol))}</span>${f.u.externo && !f.u.empresa ? ' <span class="badge warn" title="Edítala y elige su empresa proveedora">Sin empresa</span>' : ''}</td>
-      <td>${estadoCuenta(f.u)}</td><td>${esc(fechaHora(f.u.ultimoAcceso))}</td></tr>`
+      <td>${estadoCuenta(f.u)}</td><td data-et="Preguntas">${preguntasCuenta(f.u)}</td><td>${esc(fechaHora(f.u.ultimoAcceso))}</td></tr>`
       : filaEmpresa(f)).join('')
-      || `<tr><td colspan="5" class="empty">${fEstado.valor() === 'inactivos' && !t ? 'No hay cuentas inactivas.' : 'Sin resultados.'}</td></tr>`;
+      || `<tr><td colspan="6" class="empty">${fEstado.valor() === 'inactivos' && !t ? 'No hay cuentas inactivas.' : 'Sin resultados.'}</td></tr>`;
     if (abierta?.d.open) pintarEmpresa();
   }
   function filaEmpresa(g) {
@@ -94,6 +97,7 @@ export async function mostrar(root, { usuario, vivo }) {
         ${linea(g.titular, 'Titular')}${linea(g.personal, 'Personal')}</div></div></td>
       <td><span class="badge info">Proveedor</span></td>
       <td><span class="badge ${inact === n ? 'danger' : 'ok'}">${inact === n ? 'Inactivas' : inact ? `${n - inact} activa(s)` : 'Activas'}</span>${g.cuentas.some(c => c.debeCambiarClave) ? ' <span class="badge warn">Clave pendiente</span>' : ''}${g.cuentas.some(c => c.bloqueadaHasta) ? ' <span class="badge danger">Bloqueada</span>' : ''}</td>
+      <td>${g.cuentas.every(c => c.preguntasCompletas) ? '<span class="badge ok">Completas</span>' : '<span class="badge warn">Pendientes</span>'}</td>
       <td>${esc(fechaHora(ultimo))}</td></tr>`;
   }
 
@@ -108,7 +112,7 @@ export async function mostrar(root, { usuario, vivo }) {
         ${editar ? `<button class="btn sm primary nowrap" type="button" data-acc="personal" data-empresa-id="${g.empresa.id}">Agregar personal</button>` : ''}</div>` : ''}
       <div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th><th>Persona</th><th>Estado</th></tr></thead><tbody>
       ${g.cuentas.map(c => `<tr data-id="${esc(c.id)}"><td class="acts-col"><div class="acts">${accionesCuenta(c)}</div></td>
-        <td><strong>${nombreDe(c)}</strong> <span class="badge info">${PAPEL[c.empresa.tipo]}</span><small class="muted" style="display:block">${esc(c.email)}${c.telefono ? ` · ${esc(formatoTel(c.telefono))}` : ''}</small></td><td>${estadoCuenta(c)}<small class="muted" style="display:block;margin-top:.2rem">Último acceso: ${esc(fechaHora(c.ultimoAcceso))}</small></td></tr>`).join('')}</tbody></table></div>`;
+        <td><strong>${nombreDe(c)}</strong> <span class="badge info">${PAPEL[c.empresa.tipo]}</span><small class="muted" style="display:block">${esc(c.email)}${c.telefono ? ` · ${esc(formatoTel(c.telefono))}` : ''}</small></td><td>${estadoCuenta(c)} ${preguntasCuenta(c)}<small class="muted" style="display:block;margin-top:.2rem">Último acceso: ${esc(fechaHora(c.ultimoAcceso))}</small></td></tr>`).join('')}</tbody></table></div>`;
   }
   function abrirEmpresa(id) {
     const g = filas().find(f => f.empresa?.id === id); if (!g) return;
@@ -284,6 +288,17 @@ export async function mostrar(root, { usuario, vivo }) {
           await api(`/admin/usuarios/${u.id}`, { method: 'PATCH', body: { activo: !u.activo } });
           mostrarAviso(u.activo ? 'Cuenta desactivada. Sus sesiones abiertas se cerraron.' : 'Cuenta activada'); await recargar();
         } catch (ex) { mostrarAviso(ex.message, 'error'); }
+      })();
+      return;
+    }
+    if (b.dataset.acc === 'preguntas') {
+      (async () => {
+        const ok = await confirmar(`Sus 5 preguntas de seguridad dejan de servir. En su próximo ingreso tendrá que responder otras. Hazlo si la persona olvidó sus respuestas o crees que alguien más las conoce.`,
+          { titulo: `¿Reiniciar las preguntas de ${u.nombreCorto}?`, aceptar: 'Reiniciar', peligro: true });
+        if (!ok) return;
+        try { await api(`/admin/usuarios/${u.id}/reiniciar-preguntas`, { method: 'POST' }); mostrarAviso('Preguntas reiniciadas. Las responderá en su próximo ingreso.'); }
+        catch (ex) { mostrarAviso(ex.message, 'error'); }
+        await recargar();
       })();
       return;
     }

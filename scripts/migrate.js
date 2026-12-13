@@ -13,7 +13,10 @@ const BASES = [
       // Solicitudes de permisos (6B): solo se responden o se retiran. | EN: Permission requests: only answered or withdrawn.
       SolicitudPermiso: ['SolPrmEst', 'SolPrmResPor', 'SolPrmResEn', 'SolPrmMot'],
       // Servidor de correo (6C): se edita, nunca se borra. | EN: Mail server (6C): edited, never deleted.
-      ServidorCorreo: ['SerCorHos', 'SerCorPue', 'SerCorUsu', 'SerCorCla', 'SerCorRem', 'SerCorActEn', 'SerCorActPor'] } },
+      ServidorCorreo: ['SerCorHos', 'SerCorPue', 'SerCorUsu', 'SerCorCla', 'SerCorRem', 'SerCorActEn', 'SerCorActPor'],
+      // Preguntas de seguridad (6F): el banco se corrige y se desactiva; una respuesta solo se deja sin efecto (su huella no cambia).
+      // EN: Security questions (6F): the bank is fixed and deactivated; an answer is only retired (its hash never changes).
+      PreguntaSeguridad: ['PreSegTex', 'PreSegAct', 'PreSegActEn', 'PreSegActPor'], CuentaPregunta: ['CuePreAct', 'CuePreDesEn', 'CuePreDesPor'] } },
   // Archivo: la app puede insertar y leer, y solo marcar como eliminado (nunca borrar ni cambiar la huella)
   // ProductoFoto: igual, y además puede cambiar cuál es la foto principal
   { nombre: 'negocio', c: cfg.negocio, dir: 'migrations/business', soloInsercion: ['Auditoria', 'NotificacionQuitada', 'ProveedorArticuloPrecio'],

@@ -65,6 +65,10 @@ const { verificarOrigen } = require('../shared/auth');
   app.use('/api/dashboard', require('./routes/dashboard')(db));
   app.use('/api/auditoria', require('./routes/audit')(db));
   app.use('/api/menu', require('./routes/menu')(db));
+  // Preguntas de seguridad (6F). | EN: Security questions (6F).
+  const preguntas = require('./routes/questions')(db);
+  app.use('/api/preguntas', preguntas.banco);
+  app.use('/api/mis-preguntas', preguntas.mias);
   // Mensajes de WhatsApp para proveedores. | EN: WhatsApp messages for suppliers.
   app.use('/api/plantillas', require('./routes/templates')(db));
   // Historial de contacto (interno). | EN: Contact history (internal).

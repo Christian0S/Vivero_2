@@ -249,14 +249,20 @@ export function dialogo(html, { cerrable = true, clase = '', protegido: forzar =
   const cerrar = d.close.bind(d);
   // Cerrar con cambios pregunta con la ventana del sistema (asíncrona); d.close() sirve igual.
   // EN: Closing with changes asks via the system dialog (async); d.close() still works.
-  d.close = async forzar => { if (forzar !== true && cambios && !(await confirmarSalida())) return; cerrar(); };
+  let cerrando = false;
+  d.close = async forzar => { if (forzar !== true && cambios && !(await confirmarSalida())) return; cerrando = true; cerrar(); };
   d.querySelector('[data-dlg-x]')?.addEventListener('click', async () => { if ((await d.puedeCerrar?.()) !== false) d.close(); });
   if (protegido) d.addEventListener('cancel', e => e.preventDefault());
   // El segundo clic de un doble clic que abrió la ventana no debe cerrarla.
   // EN: The second click of the double click that opened the dialog must not close it.
   const abiertoEn = Date.now();
   d.addEventListener('click', e => { if (!protegido && e.target === d && Date.now() - abiertoEn > 500) d.close(); });
-  d.addEventListener('close', () => d.remove());
+  // Una ventana obligatoria (no cerrable) que el navegador cierra por su cuenta (Chrome deja pasar Escape si no hubo un clic
+  // antes) se vuelve a abrir; solo la cierra su propio close(). | EN: A mandatory dialog closed by the browser reopens.
+  d.addEventListener('close', e => {
+    if (!cerrable && !cerrando && d.isConnected) { e.stopImmediatePropagation(); d.showModal(); return; }
+    d.remove();
+  });
   document.body.append(d); d.showModal();
   return d;
 }

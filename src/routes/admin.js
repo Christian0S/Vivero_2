@@ -70,7 +70,7 @@ module.exports = ({ negocio }) => {
     // EN: A supplier company's account is shown with the company logo.
     const fotoDe = c => (c.rolExterno ? { foto_id: null, foto_url: e.get(c.id)?.logo_url || null } : {});
     res.json(cuentas.map(c => ({ ...perfil({ ...(p.get(c.id) || {}), ...fotoDe(c), id: c.id, email: c.email, rol: c.rol, rolNombre: c.rolNombre, externo: c.rolExterno, nombre: p.get(c.id)?.nombre || '', apellidos: p.get(c.id)?.apellidos || '' }),
-      activo: c.activo, debeCambiarClave: c.debe_cambiar_clave, ultimoAcceso: c.ultimo_acceso, creadaEn: c.creada_en, bloqueadaHasta: c.bloqueado_hasta,
+      activo: c.activo, debeCambiarClave: c.debe_cambiar_clave, preguntasCompletas: c.preguntasCompletas, ultimoAcceso: c.ultimo_acceso, creadaEn: c.creada_en, bloqueadaHasta: c.bloqueado_hasta,
       empresa: e.get(c.id) ? { id: e.get(c.id).id, nombre: e.get(c.id).nombre, tipo: e.get(c.id).tipo, ...(e.get(c.id).tipo === 'titular' ? { sinPersonal: e.get(c.id).sinPersonal } : {}) } : null })));
   });
 
@@ -178,6 +178,14 @@ module.exports = ({ negocio }) => {
   r.post('/usuarios/:id/reset-clave', exigirPermiso('usuarios.seguridad'), async (req, res) => {
     const salida = await identidad(req, 'POST', `/cuentas/${req.params.id}/reset-clave`);
     await auditar(req, 'clave_restablecida', req.params.id);
+    res.json(salida);
+  });
+
+  // 6F: deja sin efecto sus preguntas de seguridad; en su próximo ingreso responde otras.
+  // EN: 6F: voids their security questions; they answer new ones on next login.
+  r.post('/usuarios/:id/reiniciar-preguntas', exigirPermiso('usuarios.seguridad'), async (req, res) => {
+    const salida = await identidad(req, 'POST', `/cuentas/${encodeURIComponent(req.params.id)}/reiniciar-preguntas`);
+    await auditar(req, 'preguntas_reiniciadas', salida.email);
     res.json(salida);
   });
 

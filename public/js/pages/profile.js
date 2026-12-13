@@ -2,6 +2,7 @@ import { api } from '../api.js';
 import { esc, avatar, mostrarAviso, formatoTel, botonIcono, marcarPaginaConCambios, marcarPaginaGuardada, ojosClave, guardarSoloConCambios } from '../ui.js';
 import { seccionDocumentos } from '../documents.js';
 import { reducirImagen } from '../image.js';
+import { responderPreguntas } from '../security-questions.js';
 // La cuenta de un proveedor es la de su EMPRESA; su «perfil» es el de la persona que hoy la atiende.
 // EN: A supplier account belongs to its COMPANY; its «profile» is the person currently using it.
 export const titulo = u => (!u?.externo ? 'Mi perfil' : u?.empresa?.tipo === 'titular' ? 'Titular' : 'Personal');
@@ -52,7 +53,7 @@ export async function mostrar(root, { usuario, vivo }) {
           <div class="dlg-actions"><button class="btn primary" type="submit">Guardar cambios</button></div>
         </form>
       </section>
-      <section class="card card-pad">
+      <div class="perfil-col"><section class="card card-pad">
         <h2 style="margin-bottom:.4rem">Cambiar contraseña</h2>
         <p class="muted" style="margin-bottom:1rem;font-size:.9rem">Al cambiarla se cierran tus sesiones en otros dispositivos.</p>
         <form id="f-clave" class="form-grid" novalidate>
@@ -63,11 +64,37 @@ export async function mostrar(root, { usuario, vivo }) {
           <div class="dlg-actions"><button class="btn primary" type="submit">Cambiar contraseña</button></div>
         </form>
       </section>
+    <section class="card card-pad" id="preguntas">
+      <div class="preg-perfil-cab"><div><h2 style="margin-bottom:.4rem">Preguntas de seguridad</h2>
+        <p class="muted" style="font-size:.9rem">Sirven para confirmar que eres tú si olvidas la contraseña. Las respuestas no se muestran nunca.</p></div>
+        <button class="btn" type="button" id="preg-cambiar">Cambiar</button></div>
+      <ol class="preg-perfil" id="preg-lista"><li class="muted">Cargando…</li></ol>
+    </section>
+      </div>
     </div>
     ${puedeSubir ? '<section class="card card-pad" style="margin-top:1rem"><h2 style="margin-bottom:.4rem">Mis documentos</h2><div id="docs"></div></section>' : ''}`;
     enlazar();
+    cargarPreguntas();
     if (puedeSubir) seccionDocumentos(root.querySelector('#docs'), yo.id);
   };
+
+  // 6F: las 5 preguntas propias (solo el texto). «Cambiar» abre el formulario y pide la contraseña.
+  // EN: 6F: own 5 questions (text only). «Cambiar» opens the form and asks for the password.
+  async function cargarPreguntas() {
+    const ol = root.querySelector('#preg-lista');
+    let actuales = [];
+    try {
+      const e = await api('/mis-preguntas');
+      actuales = e.preguntas.filter(p => p.activa).map(p => p.id);
+      if (!vivo() || !ol.isConnected) return;
+      ol.innerHTML = e.preguntas.length ? e.preguntas.map(p => `<li>${esc(p.texto)}${p.activa ? '' : ' <span class="badge warn">Ya no se usa</span>'}</li>`).join('')
+        : '<li class="muted">Aún no las has respondido.</li>';
+      root.querySelector('#preg-cambiar').textContent = e.preguntas.length ? 'Cambiar' : 'Responder';
+    } catch (ex) { ol.innerHTML = `<li class="muted">${esc(ex.message)}</li>`; }
+    root.querySelector('#preg-cambiar').onclick = async () => {
+      try { if (await responderPreguntas({ actuales })) cargarPreguntas(); } catch (ex) { mostrarAviso(ex.message, 'error'); }
+    };
+  }
 
   let fotoPendiente = null, quitarFoto = false;
   const avisar = () => window.dispatchEvent(new Event('perfil:cambio'));   // repinta el encabezado

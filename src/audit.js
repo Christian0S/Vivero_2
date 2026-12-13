@@ -13,6 +13,7 @@ const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const MODULOS = {
   producto: 'Inventario', proveedor: 'Proveedores', categoria: 'Categorías', usuario: 'Usuarios', perfil: 'Perfil',
   parametro: 'Parámetros y empresa', repositorio: 'Repositorios', unidad_medida: 'Unidades de medida', plantilla: 'Mensajes de WhatsApp', menu: 'Menú',
+  pregunta_seguridad: 'Preguntas de seguridad',
   sistema: 'Sistema', auditoria: 'Auditoría', '': 'Sin módulo (datos anteriores)',
 };
 
@@ -39,6 +40,9 @@ const ACCIONES = {
   plantilla_creada: 'Creó la plantilla de WhatsApp', plantilla_modificada: 'Modificó la plantilla de WhatsApp',
   archivos_purgados: 'Limpió archivos sin uso', carpetas_renombradas: 'Renombró carpetas de archivos',
   auditoria_exportada: 'Exportó la auditoría', menu_modificado: 'Modificó el menú',
+  pregunta_creada: 'Creó la pregunta de seguridad', pregunta_modificada: 'Corrigió la pregunta de seguridad',
+  pregunta_desactivada: 'Desactivó la pregunta de seguridad', pregunta_activada: 'Activó la pregunta de seguridad',
+  preguntas_reiniciadas: 'Reinició las preguntas de seguridad de un usuario',
 };
 
 // Eventos de la bitácora de seguridad. | EN: Security log events.
@@ -50,6 +54,8 @@ const EVENTOS = {
   correo_configurado: 'Servidor de correo configurado', correo_config_rechazada: 'Cambio del servidor de correo rechazado',
   rol_creado: 'Rol creado', rol_modificado: 'Rol modificado', rol_desactivado: 'Rol desactivado', rol_activado: 'Rol activado',
   permiso_solicitado: 'Permiso pedido', permiso_aprobado: 'Permiso aprobado', permiso_rechazado: 'Permiso rechazado', permiso_retirado: 'Solicitud de permiso retirada',
+  preguntas_configuradas: 'Respondió sus preguntas de seguridad', preguntas_cambiadas: 'Cambió sus preguntas de seguridad',
+  preguntas_reiniciadas: 'Preguntas de seguridad reiniciadas', preguntas_clave_fallida: 'Contraseña equivocada al guardar sus preguntas',
 };
 
 // Nombre de cada campo del detalle. | EN: Name of each detail field.
@@ -68,9 +74,10 @@ const CAMPOS = {
   formato: 'Formato', pestana: 'Pestaña', filtros: 'Filtros', filas: 'Filas', huella: 'Huella SHA-256', archivo: 'Archivo', cambios: 'Cambios',
   opciones: 'Opciones', orden: 'Orden', publico: 'En el catálogo', valor: 'Valor', clave: 'Parámetro', solicitud: 'Solicitud', servidor: 'Servidor',
   puerto: 'Puerto', remitente: 'Remitente', principal: 'Principal', foto: 'Foto', nueva_principal: 'Nueva foto principal', reemplaza: 'Reemplaza',
+  pregunta: 'Pregunta',
 };
 // Campos internos que no aportan a quien lee (ids técnicos, rutas de archivo). | EN: Internal fields hidden from readers.
-const OCULTOS = new Set(['foto', 'ruta', 'metadatos_quitados', 'documento', 'plantilla_id', 'producto_id', 'articulo', 'caracteristica', 'categoriaNueva', 'reemplaza']);
+const OCULTOS = new Set(['foto', 'ruta', 'metadatos_quitados', 'documento', 'plantilla_id', 'producto_id', 'articulo', 'caracteristica', 'categoriaNueva', 'reemplaza', 'pregunta']);
 
 const humano = k => CAMPOS[k] || (k.charAt(0).toUpperCase() + k.slice(1).replace(/_/g, ' '));
 const accionTexto = a => ACCIONES[a] || (/^[a-z]+(_[a-z]+)+$/.test(a) ? humano(a) : a);
@@ -184,7 +191,7 @@ function registroTexto(f, nombres) {
   if (n) return n;
   try {
     const d = JSON.parse(f.detalle);
-    if (d && typeof d === 'object') return d.nombre && !Array.isArray(d.nombre) ? String(d.nombre) : d.empresa ? String(d.empresa) : d.titulo ? String(d.titulo) : d.codigo ? String(d.codigo) : d.rol ? String(d.rol) : '';
+    if (d && typeof d === 'object') return d.nombre && !Array.isArray(d.nombre) ? String(d.nombre) : d.empresa ? String(d.empresa) : d.titulo ? String(d.titulo) : d.codigo ? String(d.codigo) : d.rol ? String(d.rol) : d.pregunta ? String(d.pregunta) : '';
   } catch { /* texto libre | EN: free text */ }
   return '';
 }

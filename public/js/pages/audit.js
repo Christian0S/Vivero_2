@@ -59,7 +59,7 @@ export async function mostrar(root, { parametros, vivo }) {
   const fila = x => pestana === 'cambios'
     ? `<tr><td class="aud-fecha" data-et="Fecha">${esc(fechaHora(x.fecha))}</td><td data-et="Persona"><strong>${esc(x.persona)}</strong>${x.rol ? `<br><small class="muted">${esc(x.rol)}</small>` : ''}</td>
         <td data-et="Módulo">${esc(x.modulo)}</td><td data-et="Acción">${esc(x.accion_texto)}${x.registro ? ` <strong>«${esc(x.registro)}»</strong>` : ''}</td><td data-et="Detalle">${detalle(x.detalle)}</td></tr>`
-    : `<tr class="${/fallido|bloqueo|reutilizado|rechazad/.test(x.accion) ? 'aud-alerta' : ''}"><td class="aud-fecha" data-et="Fecha">${esc(fechaHora(x.fecha))}</td>
+    : `<tr class="${/fallid|bloqueo|reutilizado|rechazad/.test(x.accion) ? 'aud-alerta' : ''}"><td class="aud-fecha" data-et="Fecha">${esc(fechaHora(x.fecha))}</td>
         <td data-et="Cuenta"><strong>${esc(x.persona)}</strong>${x.cuenta && x.cuenta !== x.persona ? `<br><small class="muted">${esc(x.cuenta)}</small>` : ''}</td>
         <td data-et="Evento">${esc(x.accion_texto)}</td><td data-et="Hecho por">${esc(x.hecho_por || '—')}</td><td data-et="IP y equipo">${esc(x.ip || '—')}${x.equipo ? `<br><small class="muted">${esc(x.equipo)}</small>` : ''}</td><td data-et="Detalle">${detalle(x.detalle)}</td></tr>`;
 

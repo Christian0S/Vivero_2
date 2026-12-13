@@ -21,6 +21,7 @@ const PANTALLAS = [
   { ruta: 'parametros', titulo: 'Parámetros', icono: 'settings', permiso: 'parametros.admin', grupo: 'config' },
   { ruta: 'roles', titulo: 'Roles y permisos', icono: 'shield', permiso: ['roles.ver', 'permisos.aprobar'], grupo: 'config' },
   { ruta: 'repositorios', titulo: 'Repositorios', icono: 'folder', permiso: 'repositorios.ver', grupo: 'config' },
+  { ruta: 'preguntas', titulo: 'Preguntas de seguridad', icono: 'key', permiso: 'preguntas.ver', grupo: 'config' },
   { ruta: 'menu', titulo: 'Menú', icono: 'list', permiso: 'menu.organizar', grupo: 'config' },
   { ruta: 'auditoria', titulo: 'Auditoría', icono: 'clipboard', permiso: ['auditoria.ver', 'auditoria.seguridad'], grupo: 'control' },
   { ruta: 'mi-empresa', titulo: 'Mi empresa', icono: 'truck', permiso: 'proveedor.editar_propio', externo: true, grupo: 'empresa' },

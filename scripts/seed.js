@@ -62,10 +62,18 @@ const ins = async (cl, sql, p) => Object.values((await cl.query(sql + ' RETURNIN
     // EN: Accounts (identity) and profiles (business) share the same id.
     const uid = {};
     const cuentas = [{ email: 'admin@vivero.com', position: 'administrador' }, ...J('usuarios.json').map(u => ({ email: u.email, position: u.position }))];
+    // 6F: cada cuenta de demostración ya respondió las 5 primeras preguntas de seguridad (uno, dos, tres, cuatro, cinco),
+    // para que al entrar no salga el diálogo obligatorio. Las huellas se calculan una vez.
+    // EN: 6F: each demo account already answered the first 5 security questions, so the mandatory dialog does not show.
+    const RESPUESTAS = ['uno', 'dos', 'tres', 'cuatro', 'cinco'];
+    const bancoDemo = (await idc.query('SELECT "PreSegId" AS id FROM "PreguntaSeguridad" WHERE "PreSegAct" ORDER BY "PreSegId" LIMIT 5')).rows;
+    const huellas = await Promise.all(RESPUESTAS.map(r => hashClave(r)));
     for (const u of cuentas) {
       const id = crypto.randomUUID(); uid[u.position] = id;
       await idc.query('INSERT INTO "Cuenta"("CueId", "CueEma", "CuePas", "CueRolNom") VALUES ($1,$2,$3,$4)', [id, u.email, await hashClave(CLAVE_DEMO), u.position]);
       await neg.query('INSERT INTO "Perfil"("PerCueId", "PerNom", "PerApe") VALUES ($1,$2,$3)', [id, DEMO[u.position][0], DEMO[u.position][1]]);
+      for (const [i, p] of bancoDemo.entries())
+        await idc.query('INSERT INTO "CuentaPregunta"("CuePreCueId", "CuePrePreId", "CuePreHue") VALUES ($1,$2,$3)', [id, p.id, huellas[i]]);
     }
 
     // Id e imagen de cada categoría, tal como están en la base. | EN: Id and image of each category, as stored.

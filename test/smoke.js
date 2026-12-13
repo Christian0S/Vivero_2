@@ -1447,6 +1447,101 @@ async function comoApp(c, db, sql) {
         await guardar({ version: cfg5.version, arriba: cfg5.arriba, grupos: [...cfg5.grupos.slice(1, 4), cfg5.grupos[0], ...cfg5.grupos.slice(4)] });
         afirmar('6E: el nombre de un grupo no se repite tampoco en la base', !(await ngDb.query(`INSERT INTO "MenuGrupo" ("MenGruNom", "MenGruOrd") VALUES ('CONTROL', 9)`).then(() => true, () => false)));
       }
+      // ── 6F: preguntas de seguridad ── | EN: ── 6F: security questions ──
+      {
+        await matriz('6F: ver el banco de preguntas', 'GET', '/api/preguntas', undefined, { admin: true, gerente: false, empleado: false, proveedor: false });
+        await matriz('6F: crear preguntas', 'POST', '/api/preguntas', { texto: '' }, { admin: true, gerente: false, empleado: false, proveedor: false });
+        await matriz('6F: ver las propias (todas las cuentas)', 'GET', '/api/mis-preguntas', undefined, { admin: true, gerente: true, empleado: true, proveedor: true });
+        await matriz('6F: reiniciar las de otro', 'POST', '/api/admin/usuarios/00000000-0000-4000-8000-000000000000/reiniciar-preguntas', undefined, { admin: true, gerente: false, empleado: false, proveedor: false });
+        const MP = (frasco, metodo = 'GET', ruta = '', body) => H(frasco, metodo, `/api/mis-preguntas${ruta}`, body);
+        const PB = (metodo = 'GET', ruta = '', body) => H(A.frasco, metodo, `/api/preguntas${ruta}`, body);
+        const yoE = (await pedir(E.frasco, '/api/me')).json.id;
+        const eventos = async tipo => (await idDb.query('SELECT count(*)::int n FROM "BitacoraSeguridad" WHERE "BitSegCueId" = $1 AND "BitSegTip" = $2', [yoE, tipo])).rows[0].n;
+        const m0 = (await MP(E.frasco)).json;
+        afirmar('6F: las cuentas de demostración ya tienen sus 5 preguntas (solo el texto, nunca la respuesta)', m0.completas === true && m0.preguntas.length === 5 && m0.cuantas === 5
+          && m0.preguntas.every(p => p.texto.startsWith('¿') && !('respuesta' in p) && !('respuesta_hash' in p)), JSON.stringify(m0));
+        const banco0 = (await PB()).json;
+        afirmar('6F: el banco trae las 20 preguntas, el mínimo (8) y cuántas personas usa cada una', banco0.preguntas.length === 20 && banco0.minimo === 8 && banco0.cuantas === 5
+          && banco0.preguntas[0].cuentas >= 4 && banco0.preguntas.every(p => p.activa), JSON.stringify(banco0.preguntas[0]));
+        const ops = (await MP(E.frasco, 'GET', '/opciones')).json;
+        // Cada persona elige: se ofrecen todas las activas. | EN: All active ones are offered.
+        afirmar('6F: para elegir se ofrecen las 20 activas (solo id y texto)', ops.length === 20 && ops.map(p => p.id).sort((x, y) => x - y).join() === banco0.preguntas.map(p => p.id).sort((x, y) => x - y).join()
+          && ops.every(p => Object.keys(p).join() === 'id,texto'), JSON.stringify(ops.slice(0, 2)));
+        const ids5 = ops.slice(3, 8).map(p => p.id);
+        const rs = (ids, resp = ['Bogotá', 'Firulais', 'Rosa', 'Azul marino', 'La Cumbre']) => ids.map((id, i) => ({ pregunta_id: id, respuesta: resp[i] }));
+        const malas = [
+          ['solo 4 respuestas', { clave: CLAVE, respuestas: rs(ids5).slice(0, 4) }],
+          ['una pregunta dos veces', { clave: CLAVE, respuestas: rs([ids5[0], ids5[0], ...ids5.slice(2)]) }],
+          ['la misma respuesta sin importar mayúsculas ni tildes', { clave: CLAVE, respuestas: rs(ids5, ['Bogotá', '  BOGOTA ', 'Rosa', 'Azul', 'Cumbre']) }],
+          ['una respuesta de una letra', { clave: CLAVE, respuestas: rs(ids5, ['B', 'Firulais', 'Rosa', 'Azul', 'Cumbre']) }],
+          ['una pregunta que no existe', { clave: CLAVE, respuestas: rs([999999, ...ids5.slice(1)]) }],
+        ];
+        const rMalas = []; for (const [, body] of malas) rMalas.push(await MP(E.frasco, 'PUT', '', body));
+        afirmar('6F: validaciones al guardar (5 respuestas, sin repetir pregunta ni respuesta, 2 a 60 letras, preguntas del banco) -> 400',
+          rMalas.every(r => r.status === 400) && rMalas[1].json.campo === 'pregunta1' && rMalas[2].json.campo === 'respuesta1' && rMalas[3].json.campo === 'respuesta0',
+          JSON.stringify(rMalas.map((r, i) => `${malas[i][0]}: ${r.status} ${r.json?.error}`)));
+        const fall0 = await eventos('preguntas_clave_fallida');
+        const malaClave = await MP(E.frasco, 'PUT', '', { clave: 'equivocada', respuestas: rs(ids5) });
+        afirmar('6F: con la contraseña equivocada no se guardan y queda en la bitácora', malaClave.status === 400 && malaClave.json.campo === 'clave'
+          && (await eventos('preguntas_clave_fallida')) === fall0 + 1 && (await MP(E.frasco)).json.preguntas[0].id === m0.preguntas[0].id);
+        const camb0 = await eventos('preguntas_cambiadas');
+        const ok1 = await MP(E.frasco, 'PUT', '', { clave: CLAVE, respuestas: rs(ids5) });
+        const filas = (await idDb.query('SELECT "CuePreHue", "CuePreAct" FROM "CuentaPregunta" WHERE "CuePreCueId" = $1', [yoE])).rows;
+        afirmar('6F: cambiarlas: quedan las 5 nuevas, las anteriores inactivas (no se borran) y el evento «cambiadas»', ok1.status === 200 && ok1.json.completas
+          && ok1.json.preguntas.map(p => p.id).sort().join() === [...ids5].sort().join() && filas.length === 10 && filas.filter(f => f.vigente).length === 5
+          && (await eventos('preguntas_cambiadas')) === camb0 + 1, JSON.stringify(ok1.json));
+        afirmar('6F: la respuesta se guarda como huella argon2id, sin el texto', filas.every(f => /^\$argon2id\$/.test(f.respuesta_hash) && !/bogot|firulais/i.test(f.respuesta_hash)));
+        // Reiniciar: el admin las deja sin efecto; la persona vuelve a «pendientes». | EN: Reset by the admin.
+        const reini = await H(A.frasco, 'POST', `/api/admin/usuarios/${yoE}/reiniciar-preguntas`);
+        const lista1 = (await H(A.frasco, 'GET', '/api/admin/usuarios')).json;
+        afirmar('6F: el admin las reinicia: la persona queda pendiente, con evento y auditoría', reini.status === 200 && (await MP(E.frasco)).json.completas === false
+          && lista1.find(u => u.id === yoE)?.preguntasCompletas === false && lista1.find(u => u.email === 'gerente@vivero.com')?.preguntasCompletas === true
+          && (await eventos('preguntas_reiniciadas')) === 1
+          && (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'preguntas_reiniciadas' AND "AudDet" = 'empleado@vivero.com'`)).rowCount === 1, JSON.stringify(reini.json));
+        afirmar('6F: reiniciar otra vez -> 409; una cuenta que no existe -> 404', (await H(A.frasco, 'POST', `/api/admin/usuarios/${yoE}/reiniciar-preguntas`)).status === 409
+          && (await H(A.frasco, 'POST', '/api/admin/usuarios/00000000-0000-4000-8000-000000000000/reiniciar-preguntas')).status === 404);
+        const conf0 = await eventos('preguntas_configuradas');
+        const ok2 = await MP(E.frasco, 'PUT', '', { clave: CLAVE, respuestas: rs(ids5) });
+        afirmar('6F: tras el reinicio las responde de nuevo: evento «configuradas» (primera vez)', ok2.status === 200 && ok2.json.completas && (await eventos('preguntas_configuradas')) === conf0 + 1);
+        // El banco. | EN: The bank.
+        const nueva = await PB('POST', '', { texto: '  cuál es el nombre de tu primer jefe ' });
+        afirmar('6F: crear una pregunta agrega ¿?, la mayúscula y limpia los espacios', nueva.status === 201 && nueva.json.texto === '¿Cuál es el nombre de tu primer jefe?' && nueva.json.activa, JSON.stringify(nueva.json));
+        afirmar('6F: no se repite una pregunta (sin importar mayúsculas ni tildes) -> 409; muy corta -> 400',
+          (await PB('POST', '', { texto: '¿CUAL es el nombre de tu primer jefe?' })).status === 409 && (await PB('POST', '', { texto: 'Hola' })).status === 400);
+        const corr = await PB('PUT', `/${nueva.json.id}`, { texto: '¿Cómo se llamaba tu primer jefe?' });
+        afirmar('6F: corregir el texto', corr.status === 200 && corr.json.texto === '¿Cómo se llamaba tu primer jefe?' && !('antes' in corr.json));
+        // Desactivar una que el gerente tiene: queda pendiente; al activarla vuelve a estar completo.
+        // EN: Deactivating one the manager has makes them pending; reactivating restores it.
+        const delG = (await MP(G2.frasco)).json.preguntas[0];
+        const des = await PB('PATCH', `/${delG.id}`, { activa: false });
+        const mG = (await MP(G2.frasco)).json;
+        afirmar('6F: desactivar una pregunta: quien la tenía queda pendiente (la verá «Ya no se usa») y no se ofrece para elegir', des.status === 200 && des.json.activa === false && !('cambio' in des.json)
+          && mG.completas === false && mG.preguntas.find(p => p.id === delG.id)?.activa === false
+          && !(await MP(G2.frasco, 'GET', '/opciones')).json.some(p => p.id === delG.id));
+        await PB('PATCH', `/${delG.id}`, { activa: true });
+        afirmar('6F: al activarla de nuevo vuelve a estar completo', (await MP(G2.frasco)).json.completas === true);
+        // Mínimo 8 activas. | EN: At least 8 active.
+        const activasIds = (await PB()).json.preguntas.filter(p => p.activa).map(p => p.id);
+        const sobran = activasIds.slice(8);
+        await idDb.query('UPDATE "PreguntaSeguridad" SET "PreSegAct" = false WHERE "PreSegId" = ANY($1::int[])', [sobran]);
+        const min = await PB('PATCH', `/${activasIds[0]}`, { activa: false });
+        await idDb.query('UPDATE "PreguntaSeguridad" SET "PreSegAct" = true WHERE "PreSegId" = ANY($1::int[])', [sobran]);
+        afirmar('6F: con 8 activas no se desactiva otra -> 409', min.status === 409 && /al menos 8/.test(min.json?.error), JSON.stringify(min.json));
+        const aud = (await ngDb.query(`SELECT "AudAcc", "AudDet" FROM "Auditoria" WHERE "AudEnt" = 'pregunta_seguridad' ORDER BY "AudId"`)).rows;
+        afirmar('6F: los cambios al banco quedan en la auditoría (creada, corregida con antes → después, desactivada, activada)',
+          aud.map(a => a.accion).join() === 'pregunta_creada,pregunta_modificada,pregunta_desactivada,pregunta_activada'
+          && JSON.parse(aud[1].detalle).texto?.join(' → ') === '¿Cuál es el nombre de tu primer jefe? → ¿Cómo se llamaba tu primer jefe?', JSON.stringify(aud));
+        const cam = (await H(A.frasco, 'GET', '/api/auditoria/cambios?limite=50')).json;
+        const filaAud = (cam.filas || cam.registros || cam).find?.(f => f.accion === 'pregunta_modificada');
+        afirmar('6F: en la pantalla de auditoría se lee el módulo, la acción y la pregunta', filaAud?.modulo === 'Preguntas de seguridad' && filaAud?.accion_texto === 'Corrigió la pregunta de seguridad'
+          && filaAud?.registro === '¿Cómo se llamaba tu primer jefe?', JSON.stringify(filaAud));
+        afirmar('6F: nada se borra y la huella no se cambia: la app no puede borrar preguntas ni respuestas, ni cambiar una respuesta',
+          !(await comoApp(cfg.identidad, cfg.identidad.database, 'DELETE FROM "CuentaPregunta"')).ok && !(await comoApp(cfg.identidad, cfg.identidad.database, 'DELETE FROM "PreguntaSeguridad"')).ok
+          && !(await comoApp(cfg.identidad, cfg.identidad.database, `UPDATE "CuentaPregunta" SET "CuePreHue" = 'x'`)).ok);
+        // Cinco contraseñas equivocadas en 15 minutos bloquean el cambio. | EN: Five wrong passwords in 15 minutes block it.
+        for (let i = 0; i < 5; i++) await MP(E.frasco, 'PUT', '', { clave: 'equivocada', respuestas: rs(ids5) });
+        afirmar('6F: tras 5 contraseñas equivocadas en 15 minutos -> 429 (ni con la correcta)', (await MP(E.frasco, 'PUT', '', { clave: CLAVE, respuestas: rs(ids5) })).status === 429);
+      }
       const propios = {}; for (const [rol, frasco] of Object.entries(roles)) propios[rol] = (await H(frasco, 'PATCH', '/api/me', { telefono: '3151112233' })).status;
       afirmar('todos los roles actualizan su propio perfil', Object.values(propios).every(s => s === 200), JSON.stringify(propios));
       for (const frasco of Object.values(roles)) await H(frasco, 'PATCH', '/api/me', { telefono: '' });

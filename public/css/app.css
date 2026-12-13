@@ -871,3 +871,16 @@ label.radio input { width: 1.1rem; height: 1.1rem; accent-color: var(--brand-600
 .menu-barra span { margin-right: auto; font-size: .9rem; }
 .menu-barra.con-cambios span { color: var(--text); font-weight: 600; }
 @media (max-width: 1100px) { .menu-layout { grid-template-columns: 1fr; } .menu-previa { position: static; } }
+
+/* 6F: preguntas de seguridad (formulario, Mi perfil). | EN: 6F: security questions (form, My profile). */
+.dlg-preguntas { width: min(640px, calc(100vw - 2rem)); }
+.preg-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 1rem; }
+.preg-item { display: grid; gap: .4rem; }
+.preg-item select { width: 100%; text-overflow: ellipsis; }
+.preg-nota { font-size: .85rem; margin: 0; }
+.preg-perfil-cab { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-bottom: .6rem; }
+.preg-perfil { margin: 0; padding-left: 1.4rem; display: grid; gap: .35rem; }
+@media (max-width: 560px) {
+  .preg-perfil-cab { flex-direction: column; }
+}
+.perfil-col { display: grid; gap: 1rem; align-content: start; }
