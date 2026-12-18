@@ -57,7 +57,7 @@ module.exports = ({ negocio }) => {
   const leerEmpresaId = b => (!('empresa_id' in b) ? undefined : b.empresa_id === null || b.empresa_id === '' ? null : Number(b.empresa_id));
   const leerTipo = b => b.empresa_tipo ?? 'contacto';
 
-  r.get('/usuarios', exigirPermiso('usuarios.ver'), async (req, res) => {
+  r.get('/usuarios', exigirPermiso('usuarios.ver', 'usuarios.desbloquear'), async (req, res) => {
     const [cuentas, perfiles, empresas] = await Promise.all([identidad(req, 'GET', '/cuentas'), negocio.all(`SELECT ${COLUMNAS} FROM "Perfil"`),
       negocio.all('SELECT "PrvId", "PrvNom", "PrvCueId", "PrvTitCueId", "PrvLogArc" FROM "Proveedor" WHERE "PrvCueId" IS NOT NULL OR "PrvTitCueId" IS NOT NULL')]);
     const p = new Map(perfiles.map(x => [x.cuenta_id, x])), e = new Map();
@@ -70,7 +70,7 @@ module.exports = ({ negocio }) => {
     // EN: A supplier company's account is shown with the company logo.
     const fotoDe = c => (c.rolExterno ? { foto_id: null, foto_url: e.get(c.id)?.logo_url || null } : {});
     res.json(cuentas.map(c => ({ ...perfil({ ...(p.get(c.id) || {}), ...fotoDe(c), id: c.id, email: c.email, rol: c.rol, rolNombre: c.rolNombre, externo: c.rolExterno, nombre: p.get(c.id)?.nombre || '', apellidos: p.get(c.id)?.apellidos || '' }),
-      activo: c.activo, debeCambiarClave: c.debe_cambiar_clave, preguntasCompletas: c.preguntasCompletas, ultimoAcceso: c.ultimo_acceso, creadaEn: c.creada_en, bloqueadaHasta: c.bloqueado_hasta,
+      activo: c.activo, debeCambiarClave: c.debe_cambiar_clave, preguntasCompletas: c.preguntasCompletas, recuperacionBloqueada: c.recuperacionBloqueada, ultimoAcceso: c.ultimo_acceso, creadaEn: c.creada_en, bloqueadaHasta: c.bloqueado_hasta,
       empresa: e.get(c.id) ? { id: e.get(c.id).id, nombre: e.get(c.id).nombre, tipo: e.get(c.id).tipo, ...(e.get(c.id).tipo === 'titular' ? { sinPersonal: e.get(c.id).sinPersonal } : {}) } : null })));
   });
 
@@ -189,7 +189,7 @@ module.exports = ({ negocio }) => {
     res.json(salida);
   });
 
-  r.post('/usuarios/:id/desbloquear', exigirPermiso('usuarios.seguridad'), async (req, res) => {
+  r.post('/usuarios/:id/desbloquear', exigirPermiso('usuarios.seguridad', 'usuarios.desbloquear'), async (req, res) => {
     const salida = await identidad(req, 'POST', `/cuentas/${encodeURIComponent(req.params.id)}/desbloquear`);
     await auditar(req, 'cuenta_desbloqueada', salida.email);
     res.json(salida);

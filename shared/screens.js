@@ -12,7 +12,7 @@ const PANTALLAS = [
   { ruta: 'proveedores', titulo: 'Proveedores', icono: 'truck', permiso: 'proveedores.ver', grupo: 'op' },
   { ruta: 'ordenes', titulo: 'Órdenes de compra', icono: 'cart', permiso: 'ordenes.ver', grupo: 'op', pronto: true },
   { ruta: 'recepcion', titulo: 'Recepción de pedidos', icono: 'cart', permiso: 'recepcion.ver', grupo: 'op', pronto: true },
-  { ruta: 'usuarios', titulo: 'Usuarios', icono: 'users', permiso: 'usuarios.ver', grupo: 'personal' },
+  { ruta: 'usuarios', titulo: 'Usuarios', icono: 'users', permiso: ['usuarios.ver', 'usuarios.desbloquear'], grupo: 'personal' },
   { ruta: 'categorias', titulo: 'Categorías', icono: 'tag', permiso: 'categorias.ver', grupo: 'config' },
   { ruta: 'plantillas', titulo: 'Mensajes de WhatsApp', icono: 'chat', permiso: 'plantillas.ver', grupo: 'config' },
   { ruta: 'empresa', titulo: 'Empresa', icono: 'building', permiso: 'empresa.ver', grupo: 'config' },

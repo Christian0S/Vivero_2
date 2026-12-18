@@ -184,7 +184,9 @@ async function comoApp(c, db, sql) {
     console.log('\n── Permisos por rol ──');
     const G2 = await entrar('gerente@vivero.com'), E = await entrar('empleado@vivero.com'), P = await entrar('proveedor@vivero.com'), A = await entrar('admin@vivero.com');
     afirmar('gerente ve inventario y proveedores', (await pedir(G2.frasco, '/api/productos')).status === 200 && (await pedir(G2.frasco, '/api/proveedores')).status === 200);
-    afirmar('gerente NO administra usuarios (403)', (await pedir(G2.frasco, '/api/admin/usuarios')).status === 403);
+    // 6G: el gerente ve la lista (para desbloquear), pero no crea usuarios. | EN: 6G: the manager sees the list, cannot create.
+    afirmar('gerente NO administra usuarios: ve la lista para desbloquear (6G), pero no crea (403)', (await pedir(G2.frasco, '/api/admin/usuarios')).status === 200
+      && (await pedir(G2.frasco, '/api/admin/usuarios', { method: 'POST', body: { email: 'x@vivero.test', rol: 'empleado', nombre: 'A', apellidos: 'B' } })).status === 403);
     afirmar('empleado ve inventario', (await pedir(E.frasco, '/api/productos')).status === 200);
     afirmar('proveedor NO ve inventario ni proveedores (403)', (await pedir(P.frasco, '/api/productos')).status === 403 && (await pedir(P.frasco, '/api/proveedores')).status === 403);
     const dp = await pedir(P.frasco, '/api/dashboard');
@@ -344,7 +346,7 @@ async function comoApp(c, db, sql) {
       && !asigG.some(p => /^(inventario|proveedores|categorias|plantillas)\.(ver|editar)$/.test(p)), JSON.stringify(asigG));
     const permG = await permisosDe(G2.frasco);
     afirmar('6A.3: ...y el Gerente sigue con cada acción que tenía (crear, editar, desactivar, calificaciones, anular contactos)', ['inventario.crear', 'inventario.editar', 'inventario.desactivar', 'inventario.eliminar', 'proveedores.crear', 'proveedores.desactivar', 'proveedores.calificaciones', 'contactos.anular', 'categorias.editar', 'plantillas.desactivar'].every(p => permG.includes(p))
-      && !permG.some(p => p.startsWith('usuarios.') || p.startsWith('roles.')), JSON.stringify(permG));
+      && !permG.some(p => (p.startsWith('usuarios.') && p !== 'usuarios.desbloquear') || p.startsWith('roles.')), JSON.stringify(permG));
     afirmar('6A.3: las asignaciones traen desde cuándo rigen', (await pedir(A.frasco, '/api/admin/permisos')).json.asignados.every(x => x.desde));
     const ctrl = await pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body: { rol: 'jefe_de_bodega', permisos: ['inventario.ver', 'inventario.editar', 'dashboard.ver'], otorgado: true } });
     afirmar('6A.1: «Control total»: varios permisos de una vez', ctrl.status === 200 && ctrl.json.cambiados.length === 3);
@@ -698,7 +700,7 @@ async function comoApp(c, db, sql) {
       const ub = await cuentaB(), hasta = ub && new Date(ub.bloqueadaHasta).getTime();
       afirmar('la lista de usuarios muestra la cuenta bloqueada y hasta cuándo (~15 min)', hasta > Date.now() + 14 * 60e3 && hasta <= Date.now() + 15 * 60e3 + 5e3, ub?.bloqueadaHasta);
       afirmar('las cuentas sin fallos no aparecen bloqueadas', (await pedir(A.frasco, '/api/admin/usuarios')).json.filter(u => u.bloqueadaHasta).length === 1);
-      afirmar('el gerente NO desbloquea (403)', (await pedir(G2.frasco, `/api/admin/usuarios/${ub.id}/desbloquear`, { method: 'POST' })).status === 403);
+      afirmar('el empleado NO desbloquea (403)', (await pedir(E.frasco, `/api/admin/usuarios/${ub.id}/desbloquear`, { method: 'POST' })).status === 403);
       const fallosAntes = (await idDb.query(`SELECT count(*)::int n FROM "BitacoraSeguridad" WHERE "BitSegTip" = 'login_fallido' AND lower("BitSegEmaInt") = $1`, [emailBloqueo])).rows[0].n;
       const des = await pedir(A.frasco, `/api/admin/usuarios/${ub.id}/desbloquear`, { method: 'POST' });
       afirmar('el administrador desbloquea -> 200 y la cuenta ya no figura bloqueada', des.status === 200 && !(await cuentaB()).bloqueadaHasta, JSON.stringify(des.json));
@@ -1274,7 +1276,8 @@ async function comoApp(c, db, sql) {
       await matriz('editar productos', 'PUT', '/api/productos/999999', prodBase, { admin: true, gerente: true, empleado: false, proveedor: false });
       await matriz('editar cualquier proveedor', 'PUT', '/api/proveedores/999999', { ciudad: 'X' }, { admin: true, gerente: true, empleado: false, proveedor: false });
       await matriz('editar la empresa propia (Mi empresa)', 'GET', '/api/mi-proveedor', undefined, { admin: true, gerente: false, empleado: false, proveedor: true });
-      await matriz('administrar usuarios', 'GET', '/api/admin/usuarios', undefined, { admin: true, gerente: false, empleado: false, proveedor: false });
+      await matriz('ver usuarios (6G: el gerente, para desbloquear)', 'GET', '/api/admin/usuarios', undefined, { admin: true, gerente: true, empleado: false, proveedor: false });
+      await matriz('crear usuarios', 'POST', '/api/admin/usuarios', {}, { admin: true, gerente: false, empleado: false, proveedor: false });
       await matriz('cambiar parámetros del sistema', 'GET', '/api/parametros', undefined, { admin: true, gerente: false, empleado: false, proveedor: false });
       await matriz('6C: ver la empresa', 'GET', '/api/empresa', undefined, { admin: true, gerente: false, empleado: false, proveedor: false });
       await matriz('6C: ver las unidades de medida', 'GET', '/api/unidades', undefined, { admin: true, gerente: false, empleado: false, proveedor: false });
@@ -1542,6 +1545,112 @@ async function comoApp(c, db, sql) {
         for (let i = 0; i < 5; i++) await MP(E.frasco, 'PUT', '', { clave: 'equivocada', respuestas: rs(ids5) });
         afirmar('6F: tras 5 contraseñas equivocadas en 15 minutos -> 429 (ni con la correcta)', (await MP(E.frasco, 'PUT', '', { clave: CLAVE, respuestas: rs(ids5) })).status === 429);
       }
+      // ── 6G: olvidé mi contraseña ── | EN: ── 6G: forgot my password ──
+      {
+        await matriz('6G: ver la lista de usuarios para desbloquear', 'GET', '/api/admin/usuarios', undefined, { admin: true, gerente: true, empleado: false, proveedor: false });
+        const SEC = require('../identity/lib/secret'), { hash: hashP } = require('../identity/lib/password');
+        const srv = await servidorSmtpFalso({ clave: 'k' });
+        await idDb.query(`INSERT INTO "ServidorCorreo" ("SerCorHos", "SerCorPue", "SerCorUsu", "SerCorCla", "SerCorRem") VALUES ('localhost', $1, 'avisos@vivero.test', $2, '')
+          ON CONFLICT ("SerCorId") DO UPDATE SET "SerCorHos" = 'localhost', "SerCorPue" = EXCLUDED."SerCorPue", "SerCorCla" = EXCLUDED."SerCorCla"`, [srv.puerto, SEC.cifrar('k')]);
+        try {
+          const OLV = email => pedir(null, '/api/auth/olvide', { method: 'POST', body: { email } });
+          const ABR = token => pedir(null, '/api/auth/recuperacion/abrir', { method: 'POST', body: { token } });
+          const COM = body => pedir(null, '/api/auth/recuperacion/completar', { method: 'POST', body });
+          const correos = para => srv.recibidos.filter(m => m.para.includes(para));
+          // El cuerpo va en base64 (texto y HTML). | EN: The body is base64 (text and HTML).
+          const texto = m => m.datos.split(/\r?\n\r?\n/).map(p => { const t = p.replace(/\s+/g, ''); return /^[A-Za-z0-9+/=]{16,}$/.test(t) ? Buffer.from(t, 'base64').toString('utf8') : p; }).join('\n');
+          // El siguiente correo que llegue a esa dirección (después de los ya vistos). | EN: The next email to that address.
+          const vistos = new Map(), marcar = para => vistos.set(para, correos(para).length);
+          const proximo = async para => { const n = (vistos.get(para) || 0) + 1; for (let i = 0; i < 60 && correos(para).length < n; i++) await pausa(100); vistos.set(para, n); return correos(para)[n - 1]; };
+          const tokenDe = m => m && texto(m).match(/recover\.html#t=([A-Za-z0-9_-]{43})/)?.[1];
+          // Una cuenta con sus 5 respuestas. | EN: An account with its 5 answers.
+          const RESP = ['Rojo', 'Perro', 'Cali', 'Tunja', 'Lima'];
+          const banco5 = (await idDb.query('SELECT "PreSegId" FROM "PreguntaSeguridad" WHERE "PreSegAct" ORDER BY 1 LIMIT 5')).rows.map(x => x.id);
+          const conPreguntas = async (email, rol) => {
+            const c = await H(A.frasco, 'POST', '/api/admin/usuarios', { email, rol, nombre: 'Rita', apellidos: 'Recupera' });
+            marcar(email);
+            for (const [i, id] of banco5.entries()) await idDb.query('INSERT INTO "CuentaPregunta"("CuePreCueId", "CuePrePreId", "CuePreHue") VALUES ($1, $2, $3)', [c.json.id, id, await hashP(RESP[i].toLowerCase())]);
+            return c.json;
+          };
+          const bien = (ids, extra = {}) => ids.map(id => ({ pregunta_id: id, respuesta: `  ${RESP[banco5.indexOf(id)].toUpperCase()} `, ...extra }));
+          const mal = ids => ids.map(id => ({ pregunta_id: id, respuesta: 'no es' }));
+          const emailR = `test-rec-${sufijo}@vivero.test`, cR = await conPreguntas(emailR, 'empleado');
+          const evR = async tipo => (await idDb.query('SELECT count(*)::int n FROM "BitacoraSeguridad" WHERE "BitSegCueId" = $1 AND "BitSegTip" = $2', [cR.id, tipo])).rows[0].n;
+
+          const [o1, o2, o3] = [await OLV(emailR), await OLV(`nadie-${sufijo}@vivero.test`), await OLV('no-es-correo')];
+          const m1 = await proximo(emailR); await pausa(300);
+          afirmar('6G: pedir el enlace responde lo mismo exista o no la cuenta; un correo mal escrito -> 400', o1.status === 200 && o2.status === 200 && o1.json.mensaje === o2.json.mensaje
+            && /Si el correo está registrado/.test(o1.json.mensaje) && o3.status === 400 && correos(`nadie-${sufijo}`).length === 0, JSON.stringify([o1.json, o2.json]));
+          const t1 = tokenDe(m1);
+          const fila1 = (await idDb.query('SELECT "RecClaHue", "RecClaPre", "RecClaVenEn" FROM "RecuperacionClave" WHERE "RecClaCueId" = $1', [cR.id])).rows[0];
+          afirmar('6G: llega el enlace por correo; en la base solo queda su huella, con 3 de sus preguntas y vence en 30 minutos', !!t1 && fila1.huella !== t1
+            && fila1.huella === require('crypto').createHash('sha256').update(t1).digest('hex') && fila1.preguntas.length === 3 && fila1.preguntas.every(id => banco5.includes(id))
+            && Math.abs(new Date(fila1.vence_en) - Date.now() - 30 * 60e3) < 60e3 && /recuperar la contraseña/.test(texto(m1)), JSON.stringify(fila1));
+          const a1 = await ABR(t1);
+          afirmar('6G: el enlace abre con las 3 preguntas y la cuenta tapada; uno inventado -> 400', a1.status === 200 && a1.json.preguntas.length === 3 && a1.json.preguntas.every(p => p.texto.startsWith('¿'))
+            && a1.json.cuenta.startsWith('te•••@') && (await ABR('x'.repeat(43))).json?.codigo === 'ENLACE', JSON.stringify(a1.json));
+          await OLV(emailR); const t2 = tokenDe(await proximo(emailR));
+          afirmar('6G: pedir otro enlace anula el anterior', (await ABR(t1)).json?.codigo === 'ENLACE' && (await ABR(t2)).status === 200);
+          const ids2 = (await ABR(t2)).json.preguntas.map(p => p.id);
+          const debil = await COM({ token: t2, respuestas: bien(ids2), nueva: 'corta' });
+          afirmar('6G: una contraseña nueva débil -> 400 (no gasta intentos)', debil.status === 400 && debil.json.campo === 'nueva' && (await evR('recuperacion_fallida')) === 0);
+          const f1 = await COM({ token: t2, respuestas: [...bien(ids2).slice(0, 2), ...mal(ids2.slice(2))], nueva: 'RecuperadaNueva2026!' });
+          afirmar('6G: una respuesta mal -> 400 sin decir cuál, y queda en la bitácora', f1.status === 400 && f1.json.codigo === 'RESPUESTAS' && !/[123]/.test(f1.json.error) && (await evR('recuperacion_fallida')) === 1);
+          const ok = await COM({ token: t2, respuestas: bien(ids2), nueva: 'RecuperadaNueva2026!' });
+          const ent = await entrar(emailR, 'RecuperadaNueva2026!');
+          afirmar('6G: con las 3 bien (sin importar mayúsculas ni espacios) cambia la contraseña y entra con la nueva (sin pedir cambiarla)', ok.status === 200 && ent.status === 200
+            && ent.json.debeCambiarClave === false && (await entrar(emailR, cR.claveTemporal)).status === 401 && (await evR('recuperacion_completada')) === 1, JSON.stringify(ok.json));
+          afirmar('6G: el enlace usado ya no sirve, y llega el aviso «tu contraseña fue cambiada»', (await COM({ token: t2, respuestas: bien(ids2), nueva: 'OtraNueva2026!!' })).json?.codigo === 'ENLACE'
+            && /contraseña fue cambiada/.test(texto(await proximo(emailR) || { datos: '' })));
+          afirmar('6G: la campana de la persona avisa que su contraseña se cambió', (await pedir(ent.frasco, '/api/notificaciones')).json.items.some(i => i.tipo === 'clave_cambiada'));
+          // 5 fallos detienen la recuperación (el fallo de antes ya no cuenta: hubo una completada).
+          await OLV(emailR); const t3 = tokenDe(await proximo(emailR)), ids3 = (await ABR(t3)).json.preguntas.map(p => p.id);
+          const r5 = []; for (let i = 0; i < 5; i++) r5.push((await COM({ token: t3, respuestas: mal(ids3), nueva: 'RecuperadaOtra2026!' })).json?.codigo);
+          afirmar('6G: a los 5 fallos: «No fue posible completar la recuperación», sin revelar el bloqueo', r5.join() === 'RESPUESTAS,RESPUESTAS,RESPUESTAS,RESPUESTAS,NO_POSIBLE'
+            && (x => x.codigo === 'NO_POSIBLE' && !/bloque/i.test(x.error))((await COM({ token: t3, respuestas: bien(ids3), nueva: 'RecuperadaOtra2026!' })).json) && (await evR('recuperacion_bloqueada')) === 1, r5.join());
+          await OLV(emailR); const m5 = await proximo(emailR);
+          afirmar('6G: detenida, pedir otro enlace manda «pide ayuda» sin enlace (y la contraseña de siempre sigue sirviendo)', !!m5 && !tokenDe(m5) && /administrador/.test(texto(m5))
+            && (await entrar(emailR, 'RecuperadaNueva2026!')).status === 200);
+          const lista = (await H(G2.frasco, 'GET', '/api/admin/usuarios')).json;
+          const campanaG = (await pedir(G2.frasco, '/api/notificaciones')).json.items.find(i => i.tipo === 'recuperacion_bloqueada' && i.titulo.includes(emailR));
+          afirmar('6G: Usuarios la marca «recuperación bloqueada» y la campana avisa a quien desbloquea (no al empleado)', lista.find(u => u.id === cR.id)?.recuperacionBloqueada === true
+            && !!campanaG && campanaG.enlace === '#/usuarios' && !(await pedir(E.frasco, '/api/notificaciones')).json.items.some(i => i.tipo === 'recuperacion_bloqueada'), JSON.stringify(campanaG));
+          const des = await H(G2.frasco, 'POST', `/api/admin/usuarios/${cR.id}/desbloquear`);
+          afirmar('6G: el gerente la desbloquea (usuarios.desbloquear): queda en la bitácora y ya no figura', des.status === 200 && des.json.recuperacion === true && des.json.ingreso === false
+            && (await evR('recuperacion_desbloqueada')) === 1 && (await H(A.frasco, 'GET', '/api/admin/usuarios')).json.find(u => u.id === cR.id)?.recuperacionBloqueada === false, JSON.stringify(des.json));
+          afirmar('6G: el gerente NO restablece contraseñas ni reinicia preguntas (403)', (await H(G2.frasco, 'POST', `/api/admin/usuarios/${cR.id}/reset-clave`)).status === 403
+            && (await H(G2.frasco, 'POST', `/api/admin/usuarios/${cR.id}/reiniciar-preguntas`)).status === 403);
+          // Límite de pedidos (5 cada 15 minutos por correo): la misma respuesta, sin correo. | EN: Request limit.
+          await OLV(emailR); await proximo(emailR);
+          const antes = correos(emailR).length; const o9 = await OLV(emailR); await pausa(800);
+          afirmar('6G: más de 5 pedidos en 15 minutos: la misma respuesta, sin enviar nada', o9.status === 200 && o9.json.mensaje === o1.json.mensaje && correos(emailR).length === antes);
+          // Sin preguntas: «pide ayuda». | EN: No questions: «ask for help».
+          const emailS = `test-recsin-${sufijo}@vivero.test`;
+          await H(A.frasco, 'POST', '/api/admin/usuarios', { email: emailS, rol: 'empleado', nombre: 'Sin', apellidos: 'Preguntas' }); marcar(emailS);
+          await OLV(emailS); const mS = await proximo(emailS);
+          afirmar('6G: una cuenta sin preguntas recibe «pide ayuda al administrador», sin enlace', !!mS && !tokenDe(mS) && /Pide ayuda/i.test(texto(mS)));
+          // Un administrador detenido: aviso por correo a los demás administradores y al gerente. | EN: Admin stopped.
+          const emailAd = `test-recadm-${sufijo}@vivero.test`, cAd = await conPreguntas(emailAd, 'administrador');
+          marcar('gerente@vivero.com'); marcar('admin@vivero.com');
+          await OLV(emailAd); const tA = tokenDe(await proximo(emailAd)), idsA = (await ABR(tA)).json.preguntas.map(p => p.id);
+          for (let i = 0; i < 5; i++) await COM({ token: tA, respuestas: mal(idsA), nueva: 'AdminNueva2026!!' });
+          const aviso = await proximo('gerente@vivero.com');
+          afirmar('6G: si se detiene la de un administrador, se avisa por correo al gerente y a los demás administradores (no a él)', /recuperación de un administrador/.test(texto(aviso || { datos: '' }))
+            && texto(aviso).includes(emailAd) && /recuperación de un administrador/.test(texto((await proximo('admin@vivero.com')) || { datos: '' })) && !correos(emailAd).some(m => /recuperación de un administrador/.test(texto(m))));
+          afirmar('6G: en la campana, la de un administrador sale primero', (await pedir(A.frasco, '/api/notificaciones')).json.items.filter(i => i.tipo === 'recuperacion_bloqueada')[0]?.titulo.includes(emailAd));
+          await H(A.frasco, 'POST', `/api/admin/usuarios/${cAd.id}/desbloquear`);
+          afirmar('6G: nada se borra: la app no puede borrar enlaces ni cambiar su huella', !(await comoApp(cfg.identidad, cfg.identidad.database, 'DELETE FROM "RecuperacionClave"')).ok
+            && !(await comoApp(cfg.identidad, cfg.identidad.database, `UPDATE "RecuperacionClave" SET "RecClaHue" = 'x'`)).ok);
+          const seg = (await H(A.frasco, 'GET', '/api/auditoria/seguridad?limite=200')).json.filas;
+          afirmar('6G: la bitácora se lee en palabras', ['Pidió recuperar la contraseña', 'Recuperó su contraseña', 'Recuperación de contraseña detenida (5 intentos fallidos)', 'Recuperación de contraseña desbloqueada']
+            .every(t => seg.some(f => f.accion_texto === t)), JSON.stringify([...new Set(seg.map(f => f.accion_texto))]));
+          const pedidoDesdeOtroEquipo = await H(A.frasco, 'GET', '/api/admin/usuarios');
+          afirmar('6G: el administrador también ve la marca (sin cuentas bloqueadas al final)', !pedidoDesdeOtroEquipo.json.some(u => u.recuperacionBloqueada));
+        } finally {
+          // El resto de las pruebas corre sin correo configurado. | EN: The rest runs without mail settings.
+          await idDb.query('DELETE FROM "ServidorCorreo"'); await srv.cerrar();
+        }
+      }
       const propios = {}; for (const [rol, frasco] of Object.entries(roles)) propios[rol] = (await H(frasco, 'PATCH', '/api/me', { telefono: '3151112233' })).status;
       afirmar('todos los roles actualizan su propio perfil', Object.values(propios).every(s => s === 200), JSON.stringify(propios));
       for (const frasco of Object.values(roles)) await H(frasco, 'PATCH', '/api/me', { telefono: '' });
@@ -1793,6 +1902,18 @@ async function comoApp(c, db, sql) {
       afirmar('...el gerente lo quita y deja de verlo; el administrador lo sigue viendo', (await pedir(G2.frasco, '/api/notificaciones/quitar', { method: 'POST', body: { id: avisoG.id } })).status === 200
         && !(await pedir(G2.frasco, '/api/notificaciones')).json.items.some(i => i.id === avisoG.id) && (await pedir(A.frasco, '/api/notificaciones')).json.items.some(i => i.id === avisoG.id));
       afirmar('el administrador no usa «Cambiar persona de contacto» en la cuenta del titular (400)', (await pedir(A.frasco, `/api/admin/usuarios/${tit.json.id}/cambiar-contacto`, { method: 'POST', body: { nombre: 'A', apellidos: 'B' } })).status === 400);
+      // 6G: el Titular restablece la contraseña de su Personal. | EN: 6G: the Titular resets their Personal's password.
+      {
+        const rp = await pedir(T.frasco, '/api/mi-proveedor/personal/restablecer-clave', { method: 'POST' });
+        const sP = await entrar(emailNuevo2, rp.json?.claveTemporal || 'x');
+        afirmar('6G: el titular restablece la contraseña de su personal (clave temporal; sin correo configurado la ve para entregarla)', rp.status === 200 && rp.json.por === 'titular'
+          && rp.json.email === emailNuevo2 && rp.json.claveTemporal?.length === 14 && sP.status === 200 && sP.json.debeCambiarClave === true
+          && (await entrar(emailNuevo2, ct.json.claveTemporal)).status === 401, JSON.stringify({ ...rp.json, claveTemporal: '…' }));
+        afirmar('6G: ...el personal no lo hace (403), ni el titular sobre otra empresa (403 en identidad)', (await pedir(sP.frasco, '/api/mi-proveedor/personal/restablecer-clave', { method: 'POST' })).status === 403
+          && (await fetch(`http://127.0.0.1:${ID_PORT}/interno/cuentas/${cuentaPrv.id}/reset-clave`, { method: 'POST', headers: { Authorization: `Bearer ${T.frasco.c.get('access')}` } })).status === 403);
+        afirmar('6G: ...queda en la auditoría y en la bitácora (por el titular)', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'personal_clave_restablecida' AND "AudEntId" = $1`, [p2.id])).rowCount === 1
+          && (await idDb.query(`SELECT 1 FROM "BitacoraSeguridad" WHERE "BitSegTip" = 'clave_restablecida' AND "BitSegDet" = 'por el titular de la empresa'`)).rowCount === 1);
+      }
       afirmar('el historial lo ven quienes consultan proveedores, no un proveedor (403)', (await pedir(E.frasco, `/api/proveedores/${p2.id}/contactos`)).json?.length === histT.length
         && (await pedir(P.frasco, `/api/proveedores/${p2.id}/contactos`)).status === 403);
       afirmar('quitar la empresa al titular: queda inactivo en el historial (no se borra)', (await pedir(A.frasco, `/api/admin/usuarios/${tit.json.id}`, { method: 'PATCH', body: { empresa_id: null } })).status === 200

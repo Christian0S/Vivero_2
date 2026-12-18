@@ -27,20 +27,21 @@ const enviar = async (para, asunto, armar) => {
   });
 };
 
-const claveTemporal = (email, clave, nueva) => enviar(email, nueva ? 'tu cuenta fue creada' : 'tu contraseña fue restablecida', empresa => ({
+// porTitular (6G): la restableció el titular de la empresa proveedora. | EN: Reset by the supplier's Titular.
+const claveTemporal = (email, clave, nueva, porTitular = false) => enviar(email, nueva ? 'tu cuenta fue creada' : 'tu contraseña fue restablecida', empresa => ({
   titulo: nueva ? 'Te damos la bienvenida' : 'Tu contraseña fue restablecida',
-  resumen: nueva ? 'Ya tienes cuenta en el sistema. Aquí están tus datos para entrar.' : 'El administrador te asignó una clave temporal para entrar.',
+  resumen: nueva ? 'Ya tienes cuenta en el sistema. Aquí están tus datos para entrar.' : `${porTitular ? 'El titular de tu empresa' : 'El administrador'} te asignó una clave temporal para entrar.`,
   bloques: [
     B.parrafo('Hola,'),
     B.parrafo(nueva ? `Se creó tu cuenta en el sistema de ${empresa}. Estos son tus datos para entrar por primera vez:`
-      : 'El administrador restableció tu contraseña. Usa estos datos para volver a entrar:'),
+      : `${porTitular ? 'El titular de tu empresa' : 'El administrador'} restableció tu contraseña. Usa estos datos para volver a entrar:`),
     B.datos([['Correo', email], ['Clave temporal', clave, { clave: true }]]),
     B.boton('Ingresar al sistema', enlace()),
     B.pasos(['Entra con tu correo y la clave temporal.', 'El sistema te pedirá crear una contraseña nueva, solo tuya.',
       'Desde ese momento la clave temporal deja de servir.']),
     B.aviso('Cuida tu clave', 'No la compartas con nadie. Si no esperabas este mensaje, avísale al administrador.', 'alerta'),
   ],
-  texto: `Hola,\n\n${nueva ? `Se creó tu cuenta en el sistema de ${empresa}.` : 'El administrador restableció tu contraseña.'}\n\n`
+  texto: `Hola,\n\n${nueva ? `Se creó tu cuenta en el sistema de ${empresa}.` : `${porTitular ? 'El titular de tu empresa' : 'El administrador'} restableció tu contraseña.`}\n\n`
     + `Entra en ${enlace()} con:\n  Correo: ${email}\n  Clave temporal: ${clave}\n\n`
     + 'Qué sigue:\n  1. Entra con tu correo y la clave temporal.\n  2. El sistema te pedirá crear una contraseña nueva, solo tuya.\n  3. Desde ese momento la clave temporal deja de servir.\n\n'
     + 'No compartas la clave con nadie. Si no esperabas este mensaje, avísale al administrador.',
@@ -197,4 +198,62 @@ const solicitudRespondida = (email, { aprobada, rol, permiso, quien, motivo }) =
   }));
 };
 
-module.exports = { claveTemporal, claveCambiada, prueba, contactoNuevo, contactoCambiado, solicitudPermiso, solicitudRespondida };
+// ── 6G: recuperación de la contraseña ── | EN: ── 6G: password recovery ──
+// Dirección de la página de recuperación (el enlace va después de #: no llega a los registros del servidor).
+// EN: Recovery page address (the token goes after #: it never reaches server logs).
+const paginaRecuperar = token => enlace().replace(/\/login\.html$/, `/recover.html#t=${token}`);
+
+// El enlace de un solo uso (30 minutos). | EN: The single-use link (30 minutes).
+const enlaceRecuperacion = (email, token, minutos) => enviar(email, 'recupera tu contraseña', () => ({
+  titulo: 'Recupera tu contraseña',
+  resumen: `Pediste recuperar el acceso a tu cuenta. El enlace sirve una sola vez y vence en ${minutos} minutos.`,
+  bloques: [
+    B.parrafo('Hola,'),
+    B.parrafo('Recibimos una solicitud para recuperar la contraseña de tu cuenta. Para continuar, abre el enlace, responde 3 de tus preguntas de seguridad y crea una contraseña nueva.'),
+    B.boton('Recuperar mi contraseña', paginaRecuperar(token)),
+    B.datos([['Cuenta', email], ['Vence', `en ${minutos} minutos`]]),
+    B.aviso('¿No lo pediste?', 'Ignora este correo: tu contraseña no cambia. Si se repite, avísale al administrador.', 'alerta'),
+  ],
+  texto: `Hola,\n\nRecibimos una solicitud para recuperar la contraseña de tu cuenta (${email}).\n`
+    + `Abre este enlace (sirve una sola vez y vence en ${minutos} minutos), responde 3 de tus preguntas de seguridad y crea una contraseña nueva:\n\n`
+    + `${paginaRecuperar(token)}\n\n¿No lo pediste? Ignora este correo: tu contraseña no cambia. Si se repite, avísale al administrador.`,
+}));
+
+// Cuando la cuenta no puede recuperarse sola (sin preguntas o con la recuperación detenida): sin dar la razón.
+// EN: When the account cannot self-recover (no questions or recovery stopped): no reason given.
+const recuperacionConAyuda = email => enviar(email, 'recupera tu contraseña', () => ({
+  titulo: 'Pide ayuda para recuperar tu acceso',
+  resumen: 'Tu cuenta no se puede recuperar por este medio en este momento.',
+  bloques: [
+    B.parrafo('Hola,'),
+    B.parrafo('Recibimos una solicitud para recuperar la contraseña de tu cuenta, pero en este momento no es posible hacerlo por este medio.'),
+    B.parrafo('Pídele al administrador del sistema que restablezca tu contraseña. Si eres personal de un proveedor, también puede hacerlo el titular de tu empresa.'),
+    B.datos([['Cuenta', email]]),
+    B.aviso('¿No lo pediste?', 'Ignora este correo: tu contraseña no cambia. Si se repite, avísale al administrador.', 'alerta'),
+  ],
+  texto: `Hola,\n\nRecibimos una solicitud para recuperar la contraseña de tu cuenta (${email}), pero en este momento no es posible hacerlo por este medio.\n`
+    + 'Pídele al administrador del sistema que restablezca tu contraseña. Si eres personal de un proveedor, también puede hacerlo el titular de tu empresa.\n\n'
+    + '¿No lo pediste? Ignora este correo: tu contraseña no cambia.',
+}));
+
+// A quienes pueden desbloquear: la recuperación de un administrador se detuvo tras 5 intentos fallidos.
+// EN: To those who can unlock: an administrator's recovery stopped after 5 failed attempts.
+const recuperacionAdminBloqueada = (para, cuenta) => {
+  const cuando = ahora();
+  return enviar(para, 'se detuvo la recuperación de un administrador', () => ({
+    titulo: 'Se detuvo la recuperación de un administrador',
+    resumen: `Hubo 5 intentos fallidos de recuperar la contraseña de ${cuenta}.`,
+    bloques: [
+      B.parrafo('Hola,'),
+      B.parrafo('Alguien intentó 5 veces recuperar la contraseña de una cuenta de administrador sin acertar las preguntas de seguridad. Por seguridad, su recuperación quedó detenida.'),
+      B.datos([['Cuenta', cuenta], ['Fecha y hora', cuando]]),
+      B.pasos(['Confirma con la persona si fue ella.', 'Si fue ella, entra a Usuarios y pulsa «Desbloquear» en su cuenta.', 'Si no fue ella, deja la recuperación detenida y avísale.']),
+      B.boton('Ingresar al sistema', enlace()),
+    ],
+    texto: `Hola,\n\nHubo 5 intentos fallidos de recuperar la contraseña de la cuenta de administrador ${cuenta} (${cuando}). Su recuperación quedó detenida.\n\n`
+      + 'Qué sigue:\n  1. Confirma con la persona si fue ella.\n  2. Si fue ella, entra a Usuarios y pulsa «Desbloquear» en su cuenta.\n  3. Si no fue ella, deja la recuperación detenida y avísale.',
+  }));
+};
+
+
+module.exports = { claveTemporal, claveCambiada, prueba, contactoNuevo, contactoCambiado, solicitudPermiso, solicitudRespondida, enlaceRecuperacion, recuperacionConAyuda, recuperacionAdminBloqueada };

@@ -11,7 +11,9 @@ export async function mostrar(root, { usuario, vivo }) {
   // Un permiso por acción: cada botón se muestra solo con el suyo. | EN: One permission per action: each button needs its own.
   const puede = p => usuario.permisos.includes(p);
   const crear = puede('usuarios.crear'), editar = puede('usuarios.editar'), desactivar = puede('usuarios.desactivar'), seguridad = puede('usuarios.seguridad');
-  const [matriz, inicial, info, empresasIni] = await Promise.all([api('/admin/permisos'), api('/admin/usuarios'), api('/catalogo/info').catch(() => ({})),
+  // 6G: quien solo desbloquea (p. ej. el gerente) ve la lista y el botón de desbloquear. | EN: Unlock-only access.
+  const ver = puede('usuarios.ver'), desbloquear = seguridad || puede('usuarios.desbloquear');
+  const [matriz, inicial, info, empresasIni] = await Promise.all([api('/admin/permisos').catch(() => ({ roles: [] })), api('/admin/usuarios'), api('/catalogo/info').catch(() => ({})),
     crear || editar ? api('/admin/usuarios/empresas').catch(() => []) : []]);
   // Empresas proveedoras: la cuenta de un proveedor es de la empresa.
   // EN: Supplier companies: a supplier account belongs to the company.
@@ -44,10 +46,10 @@ export async function mostrar(root, { usuario, vivo }) {
   // Acciones de UNA cuenta (íconos a la izquierda): se usan en la lista y en «Cuentas de la empresa».
   // EN: Actions for ONE account (icons on the left): used in the list and in «Cuentas de la empresa».
   const accionesCuenta = u => `${editar ? botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar a ${u.nombreCorto}`) : ''}${
-    seguridad ? botonIcono('key', 'Restablecer clave', 'data-acc="reset"', `Restablecer la clave de ${u.nombreCorto}`) : ''}${seguridad && u.preguntasCompletas ? botonIcono('shield', 'Reiniciar preguntas', 'data-acc="preguntas"', `Reiniciar las preguntas de seguridad de ${u.nombreCorto}`) : ''}${u.externo ? '' : botonIcono('file', 'Documentos', 'data-acc="docs"', `Documentos de ${u.nombreCorto}`)}${u.empresa?.tipo === 'contacto' && editar ? botonIcono('users', 'Cambiar personal', 'data-acc="contacto"', `Cambiar el personal de ${u.empresa.nombre}`) : ''}${u.bloqueadaHasta && seguridad ? botonIcono('unlock', 'Desbloquear', 'data-acc="desbloquear"', `Desbloquear la cuenta de ${u.nombreCorto}`) : ''}${u.id === usuario.id || !desactivar ? ''
+    seguridad ? botonIcono('key', 'Restablecer clave', 'data-acc="reset"', `Restablecer la clave de ${u.nombreCorto}`) : ''}${seguridad && u.preguntasCompletas ? botonIcono('shield', 'Reiniciar preguntas', 'data-acc="preguntas"', `Reiniciar las preguntas de seguridad de ${u.nombreCorto}`) : ''}${u.externo || !ver ? '' : botonIcono('file', 'Documentos', 'data-acc="docs"', `Documentos de ${u.nombreCorto}`)}${u.empresa?.tipo === 'contacto' && editar ? botonIcono('users', 'Cambiar personal', 'data-acc="contacto"', `Cambiar el personal de ${u.empresa.nombre}`) : ''}${(u.bloqueadaHasta || u.recuperacionBloqueada) && desbloquear ? botonIcono('unlock', 'Desbloquear', 'data-acc="desbloquear"', `Desbloquear la cuenta de ${u.nombreCorto}`) : ''}${u.id === usuario.id || !desactivar ? ''
     : u.activo ? botonIcono('eyeOff', 'Desactivar', 'data-acc="estado" data-peligro', `Desactivar la cuenta de ${u.nombreCorto}`)
     : botonIcono('eye', 'Activar', 'data-acc="estado"', `Activar la cuenta de ${u.nombreCorto}`)}`;
-  const estadoCuenta = u => `<span class="badge ${u.activo ? 'ok' : 'danger'}">${u.activo ? 'Activo' : 'Inactivo'}</span> ${u.debeCambiarClave ? '<span class="badge warn">Clave pendiente</span>' : ''}${u.bloqueadaHasta ? ` <span class="badge danger" title="Demasiados intentos fallidos al entrar">Bloqueada hasta las ${esc(hora(u.bloqueadaHasta))}</span>` : ''}`;
+  const estadoCuenta = u => `<span class="badge ${u.activo ? 'ok' : 'danger'}">${u.activo ? 'Activo' : 'Inactivo'}</span> ${u.debeCambiarClave ? '<span class="badge warn">Clave pendiente</span>' : ''}${u.bloqueadaHasta ? ` <span class="badge danger" title="Demasiados intentos fallidos al entrar">Bloqueada hasta las ${esc(hora(u.bloqueadaHasta))}</span>` : ''}${u.recuperacionBloqueada ? ' <span class="badge danger" title="5 intentos fallidos de recuperar la contraseña: se desbloquea aquí">Recuperación bloqueada</span>' : ''}`;
   // 6F: si ya respondió sus 5 preguntas de seguridad. | EN: 6F: whether the 5 security questions are answered.
   const preguntasCuenta = u => (u.preguntasCompletas ? '<span class="badge ok">Completas</span>'
     : '<span class="badge warn" title="Las responderá en su próximo ingreso">Pendientes</span>');
@@ -96,7 +98,7 @@ export async function mostrar(root, { usuario, vivo }) {
       <td><div class="prod">${avatar(g.empresa.nombre, g.cuentas.find(c => c.fotoUrl)?.fotoUrl)}<div><strong>${esc(g.empresa.nombre)}</strong>
         ${linea(g.titular, 'Titular')}${linea(g.personal, 'Personal')}</div></div></td>
       <td><span class="badge info">Proveedor</span></td>
-      <td><span class="badge ${inact === n ? 'danger' : 'ok'}">${inact === n ? 'Inactivas' : inact ? `${n - inact} activa(s)` : 'Activas'}</span>${g.cuentas.some(c => c.debeCambiarClave) ? ' <span class="badge warn">Clave pendiente</span>' : ''}${g.cuentas.some(c => c.bloqueadaHasta) ? ' <span class="badge danger">Bloqueada</span>' : ''}</td>
+      <td><span class="badge ${inact === n ? 'danger' : 'ok'}">${inact === n ? 'Inactivas' : inact ? `${n - inact} activa(s)` : 'Activas'}</span>${g.cuentas.some(c => c.debeCambiarClave) ? ' <span class="badge warn">Clave pendiente</span>' : ''}${g.cuentas.some(c => c.bloqueadaHasta) ? ' <span class="badge danger">Bloqueada</span>' : ''}${g.cuentas.some(c => c.recuperacionBloqueada) ? ' <span class="badge danger">Recuperación bloqueada</span>' : ''}</td>
       <td>${g.cuentas.every(c => c.preguntasCompletas) ? '<span class="badge ok">Completas</span>' : '<span class="badge warn">Pendientes</span>'}</td>
       <td>${esc(fechaHora(ultimo))}</td></tr>`;
   }
@@ -303,9 +305,12 @@ export async function mostrar(root, { usuario, vivo }) {
       return;
     }
     if (b.dataset.acc === 'desbloquear') {
-      const d = dialogo(`<h2>¿Desbloquear la cuenta?</h2><p class="muted" style="margin:.4rem 0 1rem"><b>${esc(u.nombreCorto)}</b> (${esc(u.email)}) quedó bloqueada por intentos fallidos al entrar.
-        Si la desbloqueas podrá intentarlo de nuevo de inmediato; si no, se desbloquea sola a las ${esc(hora(u.bloqueadaHasta))}.</p>
-        <p class="notice" style="margin-bottom:1rem">Hazlo solo si confirmaste que fue la persona quien se equivocó. Si no recuerda la clave, usa «Restablecer clave».</p>
+      // Puede estar bloqueado el ingreso (se libera solo), la recuperación (solo aquí) o los dos. | EN: Login, recovery or both.
+      const partes = [u.bloqueadaHasta && `el ingreso, por intentos fallidos al entrar (se desbloquea solo a las ${esc(hora(u.bloqueadaHasta))})`,
+        u.recuperacionBloqueada && 'la recuperación de contraseña, por 5 intentos fallidos al responder sus preguntas de seguridad (solo se desbloquea aquí)'].filter(Boolean);
+      const d = dialogo(`<h2>¿Desbloquear la cuenta?</h2><p class="muted" style="margin:.4rem 0 1rem">De <b>${esc(u.nombreCorto)}</b> (${esc(u.email)}) quedó bloqueado ${partes.join(' y ')}.
+        Si la desbloqueas podrá intentarlo de nuevo de inmediato.</p>
+        <p class="notice" style="margin-bottom:1rem">Hazlo solo si confirmaste que fue la persona quien se equivocó.${seguridad ? ' Si no recuerda la clave, usa «Restablecer clave».' : ''}</p>
         <div class="dlg-actions"><button class="btn" data-cancel type="button">Cancelar</button><button class="btn primary" id="ok" type="button">Desbloquear</button></div>`);
       d.querySelector('[data-cancel]').onclick = () => d.close();
       d.querySelector('#ok').onclick = async e => {

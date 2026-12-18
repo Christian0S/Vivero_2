@@ -14,6 +14,7 @@ const { exigirSesion, exigirPermiso, tiene } = require('../../shared/auth');
 const { ROL_BASE } = require('../../shared/roles');
 const Roles = require('./roles');
 const A = require('../lib/approvals');
+const R = require('../lib/recovery');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -43,7 +44,7 @@ async function rolNoAsignable(nombre) {
 // Último cambio de contraseña de la PROPIA cuenta (7 días), para el aviso de la campana.
 // EN: Last password change of the user's OWN account (7 days), for the bell notice.
 r.get('/mi-seguridad', async (req, res) => {
-  const e = await db.get(`SELECT "BitSegCreEn", "BitSegAge" FROM "BitacoraSeguridad" WHERE "BitSegCueId" = $1 AND "BitSegTip" = 'clave_cambiada'
+  const e = await db.get(`SELECT "BitSegCreEn", "BitSegAge" FROM "BitacoraSeguridad" WHERE "BitSegCueId" = $1 AND "BitSegTip" IN ('clave_cambiada', 'recuperacion_completada')
       AND "BitSegCreEn" > now() - interval '7 days' ORDER BY "BitSegCreEn" DESC LIMIT 1`, [req.usuario.id]);
   res.json({ claveCambiada: e ? { fecha: e.creado_en, equipo: equipo(e.agente) } : null });
 });
@@ -75,27 +76,42 @@ r.get('/mis-avisos-permisos', async (req, res) => {
   res.json({ porResponder, respondidas, accesos });
 });
 
-r.get('/cuentas', exigirPermiso('usuarios.ver'), async (req, res) =>
+// 6G: quien solo desbloquea también ve la lista (para encontrar la cuenta). | EN: Unlockers also see the list.
+r.get('/cuentas', exigirPermiso('usuarios.ver', 'usuarios.desbloquear'), async (req, res) =>
   res.json(await db.all(`SELECT "CueId", "CueEma", "CueRolNom", "CueAct", "CueDebCamCla", "CueUltAcc", "CueCreEn", ${hastaSql('lower(c."CueEma")')} AS bloqueado_hasta,
       r."RolEti" AS "rolNombre", r."RolExt" AS "rolExterno",
       -- 6F: tiene sus 5 preguntas vigentes, todas de preguntas activas. | EN: Has its 5 current questions.
       (SELECT count(*) FROM "CuentaPregunta" q JOIN "PreguntaSeguridad" p ON p."PreSegId" = q."CuePrePreId" AND p."PreSegAct"
-        WHERE q."CuePreCueId" = c."CueId" AND q."CuePreAct") = 5 AS "preguntasCompletas"
+        WHERE q."CuePreCueId" = c."CueId" AND q."CuePreAct") = 5 AS "preguntasCompletas",
+      -- 6G: su recuperación de contraseña quedó detenida tras 5 fallos. | EN: Recovery stopped after 5 failures.
+      ${R.bloqueadaSql('c."CueId"')} AS "recuperacionBloqueada"
     FROM "Cuenta" c JOIN "Rol" r ON r."RolNom" = c."CueRolNom" ORDER BY lower("CueEma")`)));
 
-// Quita el bloqueo por intentos fallidos sin esperar los 15 minutos. No borra nada: deja un evento «desbloqueo»
-// y los fallos anteriores a él dejan de contar.
-r.post('/cuentas/:id/desbloquear', exigirPermiso('usuarios.seguridad'), async (req, res) => {
+// Quita el bloqueo por intentos fallidos sin esperar los 15 minutos y, desde la 6G, también reabre la recuperación de
+// contraseña detenida. No borra nada: deja un evento «desbloqueo» (o «recuperacion_desbloqueada») y los fallos
+// anteriores dejan de contar. Lo hace quien tiene usuarios.seguridad o usuarios.desbloquear.
+// EN: Unlocks login and (6G) a stopped password recovery. Nothing is deleted: it logs an event.
+r.post('/cuentas/:id/desbloquear', exigirPermiso('usuarios.seguridad', 'usuarios.desbloquear'), async (req, res) => {
   const { id } = req.params;
   if (!UUID.test(id)) return res.status(400).json({ error: 'Identificador inválido' });
   const u = await db.get('SELECT "CueId", "CueEma" FROM "Cuenta" WHERE "CueId" = $1', [id]);
   if (!u) return res.status(404).json({ error: 'La cuenta no existe' });
-  if (!(await bloqueadoHasta(db, u.email))) return res.status(409).json({ error: 'La cuenta no está bloqueada' });
-  await db.run('INSERT INTO "BitacoraSeguridad"("BitSegCueId", "BitSegEmaInt", "BitSegTip", "BitSegIp", "BitSegAge", "BitSegActCueId") VALUES ($1,$2,\'desbloqueo\',$3,$4,$5)',
+  const ingreso = !!(await bloqueadoHasta(db, u.email)), recuperacion = await R.bloqueada(db, u.id);
+  if (!ingreso && !recuperacion) return res.status(409).json({ error: 'La cuenta no está bloqueada' });
+  if (recuperacion) await db.run(`INSERT INTO "BitacoraSeguridad"("BitSegCueId", "BitSegEmaInt", "BitSegTip", "BitSegIp", "BitSegAge", "BitSegActCueId") VALUES ($1,$2,'recuperacion_desbloqueada',$3,$4,$5)`,
+    [u.id, u.email.toLowerCase(), req.ip, String(req.get('user-agent') || '').slice(0, 200), req.usuario.id]);
+  if (ingreso) await db.run('INSERT INTO "BitacoraSeguridad"("BitSegCueId", "BitSegEmaInt", "BitSegTip", "BitSegIp", "BitSegAge", "BitSegActCueId") VALUES ($1,$2,\'desbloqueo\',$3,$4,$5)',
     // Sin .catch: si no queda registrado, no se desbloquea. | EN: No .catch: if it is not logged, it is not unlocked.
     [u.id, u.email.toLowerCase(), req.ip, String(req.get('user-agent') || '').slice(0, 200), req.usuario.id]);
-  res.json({ id: u.id, email: u.email, desbloqueada: true });
+  res.json({ id: u.id, email: u.email, desbloqueada: true, ingreso, recuperacion });
 });
+
+// 6G: cuentas con la recuperación detenida, para la campana de quien puede desbloquear.
+// EN: 6G: accounts with stopped recovery, for the bell of whoever can unlock.
+r.get('/recuperaciones-bloqueadas', exigirPermiso('usuarios.seguridad', 'usuarios.desbloquear'), async (req, res) =>
+  res.json(await db.all(`SELECT c."CueId", c."CueEma", c."CueRolNom", r."RolEti" AS "rolNombre",
+      (SELECT max("BitSegCreEn") FROM "BitacoraSeguridad" b WHERE b."BitSegCueId" = c."CueId" AND b."BitSegTip" = 'recuperacion_bloqueada') AS desde
+    FROM "Cuenta" c JOIN "Rol" r ON r."RolNom" = c."CueRolNom" WHERE c."CueAct" AND ${R.bloqueadaSql('c."CueId"')} ORDER BY lower(c."CueEma")`)));
 
 // Correo de avisos (6C): se ve (nunca la clave), se cambia desde la pantalla Correo y se prueba.
 // EN: Notice email (6C): viewed (never the password), changed from the Mail screen and tested.
@@ -201,16 +217,20 @@ r.patch('/cuentas/:id', exigirPermiso('usuarios.editar', 'usuarios.desactivar'),
   res.json({ id, rol, activo, email });
 });
 
-r.post('/cuentas/:id/reset-clave', exigirPermiso('usuarios.seguridad'), async (req, res) => {
+// 6G: el Titular de una empresa proveedora también restablece la de su Personal (el negocio confirma el vínculo).
+// EN: 6G: a supplier's Titular may also reset their Personal's password (the business confirms the link).
+r.post('/cuentas/:id/reset-clave', exigirPermiso('usuarios.seguridad', 'proveedor.cambiar_contacto'), async (req, res) => {
   const { id } = req.params;
   if (!UUID.test(id)) return res.status(400).json({ error: 'Identificador inválido' });
+  const titular = !tiene(req.usuario, 'usuarios.seguridad');
+  if (titular && !(await preguntarNegocio(req, `titular-de/${id}`))) return res.status(403).json({ error: 'Solo el titular de la empresa restablece la contraseña de su personal' });
   const clave = claveTemporal();
   const u = await db.get('UPDATE "Cuenta" SET "CuePas" = $1, "CueDebCamCla" = true WHERE "CueId" = $2 RETURNING "CueId", "CueEma"', [await hash(clave), id]);
   if (!u) return res.status(404).json({ error: 'La cuenta no existe' });
   await S.revocarCuenta(db, id);
-  await evento(db, req, { cuentaId: id, tipo: 'clave_restablecida', actorId: req.usuario.id });
-  const correo = await avisos.claveTemporal(u.email, clave, false);
-  res.json({ claveTemporal: clave, email: u.email, correo: correo.estado });
+  await evento(db, req, { cuentaId: id, tipo: 'clave_restablecida', actorId: req.usuario.id, ...(titular ? { detalle: 'por el titular de la empresa' } : {}) });
+  const correo = await avisos.claveTemporal(u.email, clave, false, titular);
+  res.json({ claveTemporal: clave, email: u.email, correo: correo.estado, por: titular ? 'titular' : 'administrador' });
 });
 
 // Nueva persona de contacto de una empresa proveedora. La cuenta (de la empresa) sigue: se cambia el correo si se

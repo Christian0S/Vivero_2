@@ -7,6 +7,7 @@ const { exigirSesion, exigirPermiso } = require('../../shared/auth');
 const U = require('../supplier-utils');
 const E = require('../companies');
 const { validarPerfil } = require('./admin');
+const { identidad } = require('../identity');
 
 module.exports = ({ negocio }) => {
   const r = express.Router();
@@ -68,6 +69,21 @@ module.exports = ({ negocio }) => {
       : { ...await E.agregarContacto(negocio, req, { empresa, datos, email: b.email }), nueva: true };
     // La clave llega por correo a la persona nueva; el Titular solo la ve si el correo no salió.
     // EN: The password is emailed to the new person; the Titular only sees it if the email failed.
+    if (salida.correo === 'enviado') delete salida.claveTemporal;
+    res.json(salida);
+  });
+
+  // 6G: el Titular restablece la contraseña de su Personal: le llega una clave temporal y al entrar crea una propia.
+  // Identidad vuelve a confirmar aquí que quien pide es el Titular. El Titular solo ve la clave si el correo no salió.
+  // EN: 6G: the Titular resets their Personal's password (temporary password by email).
+  r.post('/personal/restablecer-clave', exigirPermiso('proveedor.cambiar_contacto'), async (req, res) => {
+    const p = await propio(req.usuario.id);
+    if (!p) return res.status(404).json(NO_VINCULADA);
+    if (p.tipo_cuenta !== 'titular') return res.status(403).json({ error: 'Solo el titular de la empresa restablece la contraseña de su personal' });
+    if (!p.cuenta_id) return res.status(409).json({ error: 'Tu empresa aún no tiene personal' });
+    const salida = await identidad(req, 'POST', `/cuentas/${p.cuenta_id}/reset-clave`);
+    await negocio.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudEntId", "AudDet") VALUES ($1, 'personal_clave_restablecida', 'proveedor', $2, $3)`,
+      [req.usuario.id, p.id, JSON.stringify({ empresa: p.nombre, cuenta: salida.email })]);
     if (salida.correo === 'enviado') delete salida.claveTemporal;
     res.json(salida);
   });

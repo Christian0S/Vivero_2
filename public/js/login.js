@@ -8,6 +8,17 @@ aplicarMarca('Ingreso del personal');
 const formulario = document.getElementById('form'), err = document.getElementById('err'), boton = document.getElementById('submit');
 const email = document.getElementById('email'), pass = document.getElementById('password');
 
+// 6G: al volver de recuperar la contraseña. | EN: Back from recovering the password.
+if (new URLSearchParams(location.search).get('clave') === 'cambiada') {
+  const aviso = document.getElementById('aviso');
+  aviso.textContent = 'Contraseña cambiada. Entra con la nueva.'; aviso.hidden = false;
+  history.replaceState(null, '', '/login.html');
+}
+// El enlace «¿Olvidaste tu contraseña?» lleva el correo ya escrito. | EN: The link carries the typed email.
+document.getElementById('olvide').addEventListener('click', e => {
+  if (email.value.trim()) { e.preventDefault(); location.href = `/recover.html?email=${encodeURIComponent(email.value.trim())}`; }
+});
+
 // Si ya hay sesión, entra directo. | EN: If already logged in, go straight in.
 api('/me').then(() => location.replace('/app.html')).catch(() => {});
 

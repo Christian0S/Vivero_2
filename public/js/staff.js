@@ -49,14 +49,15 @@ export function dialogoPersonal({ empresa, actual, url, cuenta, porTitular = fal
 
 // La clave temporal llega por correo; si no salió, quien hizo el cambio la ve para entregarla.
 // EN: The temporary password is emailed; if that failed, whoever made the change sees it to hand over.
-export function mostrarClavePersonal(r) {
+// titulo y nota (6G): para «Restablecer contraseña» del Personal. | EN: titulo/nota for the Personal's password reset.
+export function mostrarClavePersonal(r, { titulo, nota } = {}) {
   const enviado = r.correo === 'enviado';
-  const d = dialogo(`<h2>Personal ${r.nueva ? 'agregado' : 'cambiado'}</h2>
+  const d = dialogo(`<h2>${esc(titulo || `Personal ${r.nueva ? 'agregado' : 'cambiado'}`)}</h2>
     <p class="muted" style="margin:.4rem 0 1rem">Cuenta: <b>${esc(r.email)}</b></p>
     ${enviado || !r.claveTemporal ? '<p class="badge ok" style="display:inline-block">La clave temporal le llegó por correo a la persona.</p>'
       : `<div class="code-box"><code>${esc(r.claveTemporal)}</code><button class="btn sm" id="copiar" type="button">Copiar</button></div>
         <p class="badge warn" style="margin-top:.8rem;display:inline-block">El correo de avisos no salió: entrégale esta clave a la persona.</p>`}
-    <p class="notice" style="margin-top:.8rem">La persona deberá crear su propia contraseña al entrar. Se avisó al administrador.</p>
+    <p class="notice" style="margin-top:.8rem">${esc(nota || 'La persona deberá crear su propia contraseña al entrar. Se avisó al administrador.')}</p>
     <div class="dlg-actions"><button class="btn primary" id="listo" type="button">Listo</button></div>`);
   d.querySelector('#listo').onclick = () => d.close();
   d.querySelector('#copiar')?.addEventListener('click', async e => { if (await copiar(r.claveTemporal, 'Clave temporal copiada')) e.target.textContent = 'Copiada ✓'; });

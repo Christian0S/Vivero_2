@@ -884,3 +884,14 @@ label.radio input { width: 1.1rem; height: 1.1rem; accent-color: var(--brand-600
   .preg-perfil-cab { flex-direction: column; }
 }
 .perfil-col { display: grid; gap: 1rem; align-content: start; }
+
+/* 6G: «Olvidé mi contraseña». | EN: 6G: «Forgot my password». */
+.auth-olvido { margin: -.3rem 0 0; text-align: center; font-size: .9rem; }
+.auth-olvido a { font-weight: 600; }
+.auth-form .auth-pasos { width: min(420px, 100%); display: grid; gap: 1.1rem; }
+.auth-form .auth-pasos form { width: 100%; }
+.auth-listo { display: grid; gap: 1rem; }
+/* Un solo paso a la vez: «hidden» le gana a los display de arriba. | EN: One step at a time. */
+.auth-pasos [hidden] { display: none; }
+.auth-listo .btn { justify-self: stretch; }
+.acts-fila { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; }

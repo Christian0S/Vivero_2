@@ -104,4 +104,7 @@ r.post('/cambiar-clave', exigirSesion(), async (req, res) => {
   res.json({ ok: true, correo: correo.estado });
 });
 
+// «Olvidé mi contraseña» (6G). | EN: «Forgot my password» (6G).
+r.use(require('./recovery'));
+
 module.exports = r;

@@ -43,6 +43,7 @@ const ACCIONES = {
   pregunta_creada: 'Creó la pregunta de seguridad', pregunta_modificada: 'Corrigió la pregunta de seguridad',
   pregunta_desactivada: 'Desactivó la pregunta de seguridad', pregunta_activada: 'Activó la pregunta de seguridad',
   preguntas_reiniciadas: 'Reinició las preguntas de seguridad de un usuario',
+  personal_clave_restablecida: 'Restableció la contraseña del personal de',
 };
 
 // Eventos de la bitácora de seguridad. | EN: Security log events.
@@ -56,6 +57,9 @@ const EVENTOS = {
   permiso_solicitado: 'Permiso pedido', permiso_aprobado: 'Permiso aprobado', permiso_rechazado: 'Permiso rechazado', permiso_retirado: 'Solicitud de permiso retirada',
   preguntas_configuradas: 'Respondió sus preguntas de seguridad', preguntas_cambiadas: 'Cambió sus preguntas de seguridad',
   preguntas_reiniciadas: 'Preguntas de seguridad reiniciadas', preguntas_clave_fallida: 'Contraseña equivocada al guardar sus preguntas',
+  recuperacion_pedida: 'Pidió recuperar la contraseña', recuperacion_fallida: 'Respuestas equivocadas al recuperar la contraseña',
+  recuperacion_bloqueada: 'Recuperación de contraseña detenida (5 intentos fallidos)', recuperacion_completada: 'Recuperó su contraseña',
+  recuperacion_desbloqueada: 'Recuperación de contraseña desbloqueada',
 };
 
 // Nombre de cada campo del detalle. | EN: Name of each detail field.

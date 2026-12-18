@@ -110,6 +110,16 @@ module.exports = ({ negocio }) => {
         detalle: `Los usuarios con rol ${x.rolNombre} tienen acceso nuevo a: ${x.permisos.join('; ')}. ${x.porSolicitud ? 'Lo aprobó' : 'Lo dio'} ${nombre.get(x.actorId) || 'otra persona'} el ${fechaCorta(x.fecha)}.`.replace(/\.\.$/, '.'),
         enlace: `#/roles?rol=${encodeURIComponent(x.rol)}` });
     }
+    // 6G: recuperaciones de contraseña detenidas (5 intentos fallidos): las ve quien puede desbloquearlas, hasta que se
+    // desbloquean. Las de un administrador van primero.
+    // EN: 6G: stopped password recoveries, shown to whoever can unlock them until unlocked; administrators first.
+    if (tiene(req.usuario, 'usuarios.desbloquear') || tiene(req.usuario, 'usuarios.seguridad')) {
+      const bloq = (await deIdentidad(req, 'recuperaciones-bloqueadas')) || [];
+      for (const c of [...bloq].sort((a, b) => (b.rol === 'administrador') - (a.rol === 'administrador')).filter(c => c.id !== req.usuario.id))
+        avisos.push({ id: `recuperacion_bloqueada:${c.id}`, tipo: 'recuperacion_bloqueada', titulo: `Recuperación detenida: ${c.email}`,
+          detalle: `${c.rolNombre || c.rol}. 5 intentos fallidos de recuperar la contraseña${c.desde ? ` (${fechaCorta(c.desde)})` : ''}. Si fue la persona, desbloquéala en Usuarios.`,
+          enlace: '#/usuarios' });
+    }
     // Aviso de seguridad para TODOS (también proveedores): su contraseña se cambió en los últimos 7 días.
     // Lo da identidad; si no responde, la campana sigue sin este aviso. Se puede quitar (queda en la base).
     const seg = await seguridad(req);

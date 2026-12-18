@@ -3,7 +3,7 @@
 // dos ven al Personal actual; solo el Titular lo agrega o cambia y ve el historial de personas (nada se borra: las
 // anteriores quedan inactivas).
 import { api, ErrorApi } from '../api.js';
-import { esc, formatoTel, urlWhatsapp, copiar, avatar, fechaHora, fechaDia } from '../ui.js';
+import { esc, formatoTel, urlWhatsapp, copiar, avatar, fechaHora, fechaDia, confirmar, mostrarAviso } from '../ui.js';
 import { dialogoPersonal, mostrarClavePersonal } from '../staff.js';
 import { formularioProveedor } from '../supplier-form.js';
 export const titulo = 'Mi empresa';
@@ -25,7 +25,7 @@ export async function mostrar(root, { vivo }) {
       <div class="page-head" style="margin-bottom:.8rem"><div><h2>Personal</h2>
         <p class="muted" style="font-size:.85rem">${titular ? 'Persona encargada de revisar el sistema por parte de tu empresa. Si cambia, regístrala aquí: la persona anterior pierde el acceso.'
           : 'Persona encargada de revisar el sistema por parte de la empresa. Si cambia, el titular la actualiza.'}</p></div>
-        ${titular ? `<button class="btn${p.contacto ? '' : ' primary'}" id="cambiar-contacto" type="button">${p.contacto ? 'Cambiar' : 'Agregar'} personal</button>` : ''}</div>
+        ${titular ? `<div class="acts-fila">${p.contacto ? '<button class="btn" id="restablecer-personal" type="button">Restablecer contraseña</button>' : ''}<button class="btn${p.contacto ? '' : ' primary'}" id="cambiar-contacto" type="button">${p.contacto ? 'Cambiar' : 'Agregar'} personal</button></div>` : ''}</div>
       ${p.contacto ? `<dl class="datos-lista">${fila('Nombre', nombre(p.contacto))}${fila('Teléfono', p.contacto.telefono ? esc(formatoTel(p.contacto.telefono)) : '')}</dl>`
         : `<p class="notice warn">Tu empresa aún no tiene personal.${titular ? ' Agrégalo con «Agregar personal»: la persona recibirá por correo su clave para entrar.' : ''}</p>`}
       ${titular && historial.length ? `<h3 style="margin:1.2rem 0 .5rem">Historial de personas</h3>
@@ -51,7 +51,23 @@ export async function mostrar(root, { vivo }) {
       alGuardar: fila => { const otroLogo = fila.logo_url !== p.logo_url; p = { ...p, ...fila }; pintar(); if (otroLogo) window.dispatchEvent(new Event('perfil:cambio')); } });
     root.querySelector('[data-copiar]')?.addEventListener('click', e => copiar(e.currentTarget.dataset.copiar, 'Teléfono copiado exitosamente'));
     root.querySelector('#cambiar-contacto')?.addEventListener('click', cambiarContacto);
+    root.querySelector('#restablecer-personal')?.addEventListener('click', restablecerPersonal);
   };
+
+  // 6G: si el Personal olvidó su contraseña, el Titular le da una clave temporal (le llega por correo).
+  // EN: 6G: if the Personal forgot their password, the Titular gives them a temporary one (by email).
+  async function restablecerPersonal(e) {
+    const quien = p.contacto ? `${p.contacto.nombre} ${p.contacto.apellidos}`.trim() : 'tu personal';
+    const ok = await confirmar(`${quien} recibirá por correo una clave temporal y, al entrar, creará una contraseña propia. Sus sesiones abiertas se cerrarán.`,
+      { titulo: '¿Restablecer la contraseña del personal?', aceptar: 'Restablecer' });
+    if (!ok) return;
+    const b = e.target; b.disabled = true;
+    try {
+      const r = await api('/mi-proveedor/personal/restablecer-clave', { method: 'POST' });
+      mostrarClavePersonal(r, { titulo: 'Contraseña restablecida', nota: 'La persona deberá crear su propia contraseña al entrar.' });
+    } catch (ex) { mostrarAviso(ex.message, 'error'); }
+    finally { b.disabled = false; }
+  }
 
   // 5B.4 y 5B.10: el titular agrega al Personal (si la empresa no tiene: se crea su cuenta) o lo cambia
   async function cambiarContacto() {
