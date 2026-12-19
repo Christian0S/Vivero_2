@@ -6,6 +6,9 @@ const COLUMNAS = {
   identidad: {
     pregunta_seguridad: { id: 'PreSegId', texto: 'PreSegTex', activa: 'PreSegAct', creada_en: 'PreSegCreEn', creada_por: 'PreSegCrePor', actualizada_en: 'PreSegActEn', actualizada_por: 'PreSegActPor' },
     recuperacion_clave: { id: 'RecClaId', cuenta_id: 'RecClaCueId', huella: 'RecClaHue', preguntas: 'RecClaPre', creada_en: 'RecClaCreEn', vence_en: 'RecClaVenEn', usada_en: 'RecClaUsaEn', anulada_en: 'RecClaAnuEn', ip: 'RecClaIp', agente: 'RecClaAge' },
+    solicitud_cuenta: { id: 'SolCueId', email: 'SolCueEma', nombre: 'SolCueNom', apellidos: 'SolCueApe', tipo_doc: 'SolCueTipDoc', numero_doc: 'SolCueNumDoc', telefono: 'SolCueTel',
+      password_hash: 'SolCuePas', huella: 'SolCueHue', vence_en: 'SolCueVenEn', confirmada_en: 'SolCueConEn', estado: 'SolCueEst', respondida_por: 'SolCueResPor', respondida_en: 'SolCueResEn',
+      rol: 'SolCueRolNom', cuenta_id: 'SolCueCueId', motivo: 'SolCueMot', ip: 'SolCueIp', agente: 'SolCueAge', creada_en: 'SolCueCreEn' },
     cuenta_pregunta: { id: 'CuePreId', cuenta_id: 'CuePreCueId', pregunta_id: 'CuePrePreId', respuesta_hash: 'CuePreHue', vigente: 'CuePreAct', creada_en: 'CuePreCreEn', retirada_en: 'CuePreDesEn', retirada_por: 'CuePreDesPor' },
     cuenta: { id: 'CueId', email: 'CueEma', password_hash: 'CuePas', rol: 'CueRolNom', activo: 'CueAct', creada_en: 'CueCreEn', ultimo_acceso: 'CueUltAcc', debe_cambiar_clave: 'CueDebCamCla', rol_desde: 'CueRolDes' },
     rol: { nombre: 'RolNom', descripcion: 'RolDes', etiqueta: 'RolEti', padre: 'RolPadNom', externo: 'RolExt', base: 'RolBas', activo: 'RolAct',

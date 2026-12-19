@@ -25,6 +25,8 @@ r.use(Roles.router);
 r.use(require('./audit'));
 // Preguntas de seguridad (6F). | EN: Security questions (6F).
 r.use(require('./questions'));
+// Solicitudes de cuenta desde el ingreso (6H). | EN: Sign-up requests from the login page (6H).
+r.use(require('./account-requests'));
 // Menú (6E): los roles activos con sus permisos efectivos, para la vista previa. Externo no se asigna (solo agrupa).
 // EN: Menu (6E): active roles with their effective permissions, for the preview. Externo only groups roles.
 r.get('/menu/roles', exigirPermiso('menu.organizar'), async (req, res) => {

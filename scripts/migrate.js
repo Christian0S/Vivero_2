@@ -17,7 +17,9 @@ const BASES = [
       // Preguntas de seguridad (6F): el banco se corrige y se desactiva; una respuesta solo se deja sin efecto (su huella no cambia).
       // EN: Security questions (6F): the bank is fixed and deactivated; an answer is only retired (its hash never changes).
       PreguntaSeguridad: ['PreSegTex', 'PreSegAct', 'PreSegActEn', 'PreSegActPor'], CuentaPregunta: ['CuePreAct', 'CuePreDesEn', 'CuePreDesPor'],
-      RecuperacionClave: ['RecClaUsaEn', 'RecClaAnuEn'] } },
+      RecuperacionClave: ['RecClaUsaEn', 'RecClaAnuEn'],
+      // Solicitudes de cuenta (6H): solo se confirman, se responden o se anulan. | EN: Sign-up requests: only confirmed, answered or voided.
+      SolicitudCuenta: ['SolCueConEn', 'SolCueEst', 'SolCueResPor', 'SolCueResEn', 'SolCueRolNom', 'SolCueCueId', 'SolCueMot'] } },
   // Archivo: la app puede insertar y leer, y solo marcar como eliminado (nunca borrar ni cambiar la huella)
   // ProductoFoto: igual, y además puede cambiar cuál es la foto principal
   { nombre: 'negocio', c: cfg.negocio, dir: 'migrations/business', soloInsercion: ['Auditoria', 'NotificacionQuitada', 'ProveedorArticuloPrecio'],

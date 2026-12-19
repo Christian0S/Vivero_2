@@ -10,6 +10,7 @@ const P = c => col('negocio', 'perfil', c);
 
 const { identidad } = require('../identity');
 const E = require('../companies');
+const D = require('../duplicates');
 const CAMPOS_PERFIL = ['nombre', 'apellidos', 'telefono', 'tipo_doc', 'numero_doc', 'cargo', 'ciudad', 'direccion'];
 const CAMPOS_CUENTA = ['email', 'rol', 'activo'];
 const COLUMNAS = ['cuenta_id', 'nombre', 'apellidos', 'telefono', 'foto_id', 'tipo_doc', 'numero_doc', 'cargo', 'ciudad', 'direccion'].map(P).join(', ');
@@ -22,7 +23,7 @@ function validarPerfil(b, { creando = false } = {}) {
   if (creando || 'apellidos' in b) { datos.apellidos = V.texto(b.apellidos, 1, 80); if (!datos.apellidos) return falla('Los apellidos son obligatorios (máximo 80 caracteres)'); }
   if ('telefono' in b) { const t = V.telefono(b.telefono); if (t?.error) return falla(t.error); datos.telefono = t; }
   if ('tipo_doc' in b) { const t = V.tipoDoc(b.tipo_doc); if (t?.error) return falla(t.error); datos.tipo_doc = t; }
-  if ('numero_doc' in b) { const t = V.numeroDoc(b.numero_doc); if (t?.error) return falla(t.error); datos.numero_doc = t; }
+  if ('numero_doc' in b) { const t = V.numeroDoc(b.numero_doc, datos.tipo_doc); if (t?.error) return falla(t.error); datos.numero_doc = t; }
   if ('cargo' in b) { datos.cargo = V.opcional(b.cargo, 80); if (datos.cargo === null) return falla('El cargo admite hasta 80 caracteres'); }
   if ('ciudad' in b) { datos.ciudad = V.opcional(b.ciudad, 80); if (datos.ciudad === null) return falla('La ciudad admite hasta 80 caracteres'); }
   if ('direccion' in b) { datos.direccion = V.opcional(b.direccion, 160); if (datos.direccion === null) return falla('La dirección admite hasta 160 caracteres'); }
@@ -114,6 +115,45 @@ module.exports = ({ negocio }) => {
     if (!String(b.email || '').trim()) return res.status(400).json({ error: 'Escribe el correo de la persona: con él entrará al sistema' });
     const salida = await E.agregarContacto(negocio, req, { empresa, datos, email: b.email });
     res.status(201).json({ ...salida, nueva: true, empresa: { id: empresa.id, nombre: empresa.nombre } });
+  });
+
+  // ── 6H: solicitudes de cuenta desde el ingreso ── | EN: ── 6H: sign-up requests from the login page ──
+  // Las ve y responde quien crea usuarios. A las pendientes se les agrega si su documento o teléfono ya es de otra
+  // persona (solo se avisa a quien revisa).
+  // EN: Seen and answered by user creators. Pending ones show whether their document or phone already belongs to someone.
+  r.get('/usuarios/solicitudes', exigirPermiso('usuarios.crear'), async (req, res) => {
+    const x = await identidad(req, 'GET', '/solicitudes-cuenta');
+    for (const s of x.solicitudes.filter(s => s.estado === 'pendiente')) {
+      const doc = await negocio.all(`SELECT trim("PerNom" || ' ' || "PerApe") AS nombre FROM "Perfil" WHERE lower("PerNumDoc") = lower($1) ORDER BY 1`, [s.numero_doc]);
+      const tel = await D.buscar(negocio, s.telefono);
+      s.coincidencias = [...doc.map(d => `El documento ya lo tiene ${d.nombre}`),
+        ...tel.usuarios.map(u => `El teléfono ya lo tiene ${u.nombre}${u.empresa ? ` (${u.empresa.nombre})` : ''}`),
+        ...tel.proveedores.map(p => `El teléfono es el ${p.campo} del proveedor ${p.nombre}`)];
+    }
+    res.json(x);
+  });
+
+  r.post('/usuarios/solicitudes/:id/aprobar', exigirPermiso('usuarios.crear'), async (req, res) => {
+    const cargo = V.opcional(req.body?.cargo, 80);
+    if (cargo === null) return res.status(400).json({ error: 'El cargo admite hasta 80 caracteres', campo: 'cargo' });
+    const c = await identidad(req, 'POST', `/solicitudes-cuenta/${encodeURIComponent(req.params.id)}/aprobar`, { rol: req.body?.rol });
+    const datos = { ...c.perfil, cargo: cargo || null };
+    try {
+      const cols = ['cuenta_id', ...Object.keys(datos)];
+      await negocio.run(`INSERT INTO "Perfil"(${cols.map(P).join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')})`, [c.id, ...Object.values(datos)]);
+    // Si falla el perfil no queda una cuenta huérfana con acceso. | EN: No orphan account with access is left.
+    } catch (e) {
+      await identidad(req, 'PATCH', `/cuentas/${c.id}`, { activo: false }).catch(() => {});
+      throw e;
+    }
+    await auditar(req, 'solicitud_cuenta_aprobada', `${c.email} (${c.rol}) · solicitud ${req.params.id}`);
+    res.status(201).json({ id: c.id, email: c.email, rol: c.rol, rolNombre: c.rolNombre, correo: c.correo });
+  });
+
+  r.post('/usuarios/solicitudes/:id/rechazar', exigirPermiso('usuarios.crear'), async (req, res) => {
+    const x = await identidad(req, 'POST', `/solicitudes-cuenta/${encodeURIComponent(req.params.id)}/rechazar`, { motivo: req.body?.motivo });
+    await auditar(req, 'solicitud_cuenta_rechazada', `${x.email} · solicitud ${req.params.id}: ${String(req.body.motivo).trim()}`);
+    res.json(x);
   });
 
   r.post('/usuarios', exigirPermiso('usuarios.crear'), async (req, res) => {

@@ -120,6 +120,15 @@ module.exports = ({ negocio }) => {
           detalle: `${c.rolNombre || c.rol}. 5 intentos fallidos de recuperar la contraseña${c.desde ? ` (${fechaCorta(c.desde)})` : ''}. Si fue la persona, desbloquéala en Usuarios.`,
           enlace: '#/usuarios' });
     }
+    // 6H: solicitudes de cuenta en revisión, para quien crea usuarios (desaparecen al responderlas).
+    // EN: 6H: sign-up requests under review, for user creators (gone once answered).
+    if (tiene(req.usuario, 'usuarios.crear')) {
+      const sol = (await deIdentidad(req, 'solicitudes-cuenta'))?.solicitudes || [];
+      for (const s of sol.filter(s => s.estado === 'pendiente'))
+        avisos.push({ id: `solicitud_cuenta:${s.id}`, tipo: 'solicitud_cuenta', titulo: `Solicitud de cuenta: ${s.nombre} ${s.apellidos}`,
+          detalle: `${s.email}. Confirmó su correo${s.confirmada_en ? ` el ${fechaCorta(s.confirmada_en)}` : ''}. Apruébala o recházala en Usuarios › Solicitudes.`,
+          enlace: '#/usuarios?solicitudes' });
+    }
     // Aviso de seguridad para TODOS (también proveedores): su contraseña se cambió en los últimos 7 días.
     // Lo da identidad; si no responde, la campana sigue sin este aviso. Se puede quitar (queda en la base).
     const seg = await seguridad(req);

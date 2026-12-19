@@ -256,4 +256,104 @@ const recuperacionAdminBloqueada = (para, cuenta) => {
 };
 
 
-module.exports = { claveTemporal, claveCambiada, prueba, contactoNuevo, contactoCambiado, solicitudPermiso, solicitudRespondida, enlaceRecuperacion, recuperacionConAyuda, recuperacionAdminBloqueada };
+// ── 6H: registro de empleados ── | EN: ── 6H: employee sign-up ──
+const paginaRegistro = token => enlace().replace(/\/login\.html$/, `/register.html#t=${token}`);
+const fechaLarga = d => new Date(d).toLocaleDateString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'long' });
+const NO_PEDISTE = ['¿No lo pediste?', 'Ignora este correo: no se crea ninguna cuenta.', 'alerta'];
+
+// El enlace para confirmar el correo (24 horas). | EN: The email-confirmation link (24 hours).
+const registroConfirmar = (email, token, horas, nombre) => enviar(email, 'confirma tu correo', () => ({
+  titulo: 'Confirma tu correo',
+  resumen: `Pediste una cuenta en el sistema. Confirma tu correo para que tu solicitud llegue al administrador. El enlace vence en ${horas} horas.`,
+  bloques: [
+    B.parrafo(`Hola, ${nombre}:`),
+    B.parrafo('Recibimos tu solicitud de cuenta. Para enviarla a revisión, confirma que este correo es tuyo.'),
+    B.boton('Confirmar mi correo', paginaRegistro(token)),
+    B.datos([['Correo', email], ['Vence', `en ${horas} horas`]]),
+    B.aviso(...NO_PEDISTE),
+  ],
+  texto: `Hola, ${nombre}:\n\nRecibimos tu solicitud de cuenta. Para enviarla a revisión, confirma que este correo (${email}) es tuyo abriendo este enlace (vence en ${horas} horas):\n\n`
+    + `${paginaRegistro(token)}\n\n¿No lo pediste? Ignora este correo: no se crea ninguna cuenta.`,
+}));
+
+// El correo ya tiene cuenta: no se dice en pantalla, solo aquí. | EN: The email already has an account.
+const registroCuentaExistente = email => enviar(email, 'ya tienes cuenta', () => ({
+  titulo: 'Ya tienes una cuenta',
+  resumen: 'Pediste una cuenta nueva, pero este correo ya tiene una.',
+  bloques: [
+    B.parrafo('Hola,'),
+    B.parrafo('Recibimos una solicitud de cuenta con este correo, pero ya tienes una. Entra con tu contraseña; si no la recuerdas, usa «¿Olvidaste tu contraseña?» en la pantalla de ingreso.'),
+    B.datos([['Cuenta', email]]),
+    B.boton('Ingresar al sistema', enlace()),
+    B.aviso('¿No lo pediste?', 'Ignora este correo: tu cuenta no cambia.', 'alerta'),
+  ],
+  texto: `Hola,\n\nRecibimos una solicitud de cuenta con este correo (${email}), pero ya tienes una. Entra en ${enlace()} con tu contraseña; `
+    + 'si no la recuerdas, usa «¿Olvidaste tu contraseña?».\n\n¿No lo pediste? Ignora este correo: tu cuenta no cambia.',
+}));
+
+// Ya tiene una en revisión, o una rechazada hace menos de 7 días. | EN: One under review, or rejected less than 7 days ago.
+const registroNoPosible = (email, hasta) => enviar(email, 'tu solicitud de cuenta', () => {
+  const motivo = hasta ? `Tu solicitud anterior fue rechazada. Podrás pedir una cuenta de nuevo desde el ${fechaLarga(hasta)}.`
+    : 'Ya tienes una solicitud de cuenta en revisión. Te avisaremos por correo cuando la respondan.';
+  return {
+    titulo: hasta ? 'Aún no puedes pedir otra cuenta' : 'Tu solicitud ya está en revisión',
+    resumen: motivo,
+    bloques: [B.parrafo('Hola,'), B.parrafo(motivo), B.datos([['Correo', email]]), B.aviso(...NO_PEDISTE)],
+    texto: `Hola,\n\n${motivo}\n\n¿No lo pediste? Ignora este correo: no se crea ninguna cuenta.`,
+  };
+});
+
+// Correo confirmado: la solicitud quedó en revisión. | EN: Email confirmed: the request is under review.
+const registroRecibido = (email, nombre) => enviar(email, 'recibimos tu solicitud de cuenta', () => ({
+  titulo: 'Recibimos tu solicitud',
+  resumen: 'Tu correo quedó confirmado y tu solicitud ya está en revisión.',
+  bloques: [
+    B.parrafo(`Hola, ${nombre}:`),
+    B.parrafo('Tu correo quedó confirmado y tu solicitud de cuenta ya está en revisión. Te avisaremos por correo cuando la respondan.'),
+    B.datos([['Correo', email]]),
+  ],
+  texto: `Hola, ${nombre}:\n\nTu correo (${email}) quedó confirmado y tu solicitud de cuenta ya está en revisión. Te avisaremos por correo cuando la respondan.`,
+}));
+
+// A quienes crean usuarios: llegó una solicitud. | EN: To user creators: a request arrived.
+const registroNuevo = (para, nombre, email) => enviar(para, 'nueva solicitud de cuenta', () => ({
+  titulo: 'Nueva solicitud de cuenta',
+  resumen: `${nombre} pidió una cuenta en el sistema.`,
+  bloques: [
+    B.parrafo('Hola,'),
+    B.parrafo(`${nombre} pidió una cuenta desde la pantalla de ingreso y ya confirmó su correo.`),
+    B.datos([['Persona', nombre], ['Correo', email]]),
+    B.pasos(['Entra a Usuarios y abre «Solicitudes».', 'Revisa sus datos.', 'Apruébala eligiendo el rol, o recházala escribiendo el motivo.']),
+    B.boton('Ingresar al sistema', enlace()),
+  ],
+  texto: `Hola,\n\n${nombre} (${email}) pidió una cuenta desde la pantalla de ingreso y ya confirmó su correo.\n\n`
+    + 'Qué sigue:\n  1. Entra a Usuarios y abre «Solicitudes».\n  2. Revisa sus datos.\n  3. Apruébala eligiendo el rol, o recházala escribiendo el motivo.',
+}));
+
+const registroAprobado = (email, nombre, rol) => enviar(email, 'tu cuenta fue aprobada', () => ({
+  titulo: 'Tu cuenta fue aprobada',
+  resumen: 'Ya puedes entrar al sistema con tu correo y la contraseña que elegiste.',
+  bloques: [
+    B.parrafo(`Hola, ${nombre}:`),
+    B.parrafo('Tu solicitud de cuenta fue aprobada. Entra con tu correo y la contraseña que elegiste al pedirla.'),
+    B.datos([['Correo', email], ['Rol', rol]]),
+    B.boton('Ingresar al sistema', enlace()),
+    B.pasos(['Entra con tu correo y tu contraseña.', 'El sistema te pedirá elegir y responder tus preguntas de seguridad.']),
+  ],
+  texto: `Hola, ${nombre}:\n\nTu solicitud de cuenta fue aprobada (rol: ${rol}). Entra en ${enlace()} con tu correo (${email}) y la contraseña que elegiste.\n`
+    + 'Al entrar, el sistema te pedirá elegir y responder tus preguntas de seguridad.',
+}));
+
+const registroRechazado = (email, nombre, motivo, hasta) => enviar(email, 'tu solicitud de cuenta', () => ({
+  titulo: 'Tu solicitud de cuenta no fue aprobada',
+  resumen: 'Revisaron tu solicitud y no fue aprobada.',
+  bloques: [
+    B.parrafo(`Hola, ${nombre}:`),
+    B.parrafo('Revisaron tu solicitud de cuenta y no fue aprobada.'),
+    B.datos([['Motivo', motivo], ['Puedes pedirla de nuevo desde', fechaLarga(hasta)]]),
+  ],
+  texto: `Hola, ${nombre}:\n\nRevisaron tu solicitud de cuenta y no fue aprobada.\nMotivo: ${motivo}\nPuedes pedirla de nuevo desde el ${fechaLarga(hasta)}.`,
+}));
+
+module.exports = { claveTemporal, claveCambiada, prueba, contactoNuevo, contactoCambiado, solicitudPermiso, solicitudRespondida, enlaceRecuperacion, recuperacionConAyuda, recuperacionAdminBloqueada,
+  registroConfirmar, registroCuentaExistente, registroNoPosible, registroRecibido, registroNuevo, registroAprobado, registroRechazado };

@@ -101,8 +101,10 @@ input[type=file]:focus-visible::file-selector-button { outline: 2px solid var(--
 .card-pad { padding: 1.25rem; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.1rem 1.25rem .6rem; }
 .grid { display: grid; gap: 1rem; }
+/* Una tarjeta no ensancha su columna: su contenido se ajusta (evita la barra horizontal). | EN: Cards never widen their column. */
+.grid > * { min-width: 0; }
 .grid.kpis { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin-bottom: 1rem; }
-.grid.two { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+.grid.two { grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); }
 /* auto-fill (no auto-fit): con una o dos tarjetas, cada una conserva su ancho en vez de estirarse. */
 /* EN: auto-fill (not auto-fit): with one or two cards, each keeps its width instead of stretching. */
 .grid.cards { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
@@ -138,7 +140,10 @@ td.num, th.num { text-align: left; font-variant-numeric: tabular-nums; }
 .pipeline .bar { height: 10px; background: var(--surface-2); border-radius: 99px; overflow: hidden; } .pipeline .bar i { display: block; height: 100%; background: var(--brand-500); border-radius: 99px; }
 .pipeline b { text-align: right; font-variant-numeric: tabular-nums; }
 .list { display: grid; }
-.list .item { display: flex; align-items: center; gap: .85rem; padding: .8rem 1.25rem; border-top: 1px solid var(--border); }
+.list .item { display: flex; align-items: center; gap: .85rem; padding: .8rem 1.25rem; border-top: 1px solid var(--border); min-width: 0; }
+/* La columna de la lista no se ensancha por su contenido. | EN: The list column never grows past its card. */
+.list { grid-template-columns: minmax(0, 1fr); }
+.list .item .grow small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list .item .grow { flex: 1; min-width: 0; } .list .item .grow strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prov-card { display: grid; gap: .75rem; padding: 1.25rem; }
 .prov-card header { display: flex; gap: .8rem; align-items: center; } .prov-card h3 { font-size: 1rem; line-height: 1.25; }
@@ -888,6 +893,11 @@ label.radio input { width: 1.1rem; height: 1.1rem; accent-color: var(--brand-600
 /* 6G: «Olvidé mi contraseña». | EN: 6G: «Forgot my password». */
 .auth-olvido { margin: -.3rem 0 0; text-align: center; font-size: .9rem; }
 .auth-olvido a { font-weight: 600; }
+/* 6H: solicitar cuenta (empleados nuevos). | EN: 6H: request an account. */
+.auth-registro { margin: -.5rem 0 0; text-align: center; font-size: .9rem; }
+.auth-registro a { font-weight: 600; }
+.auth-fila { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+@media (max-width: 520px) { .auth-fila { grid-template-columns: 1fr; } }
 .auth-form .auth-pasos { width: min(420px, 100%); display: grid; gap: 1.1rem; }
 .auth-form .auth-pasos form { width: 100%; }
 .auth-listo { display: grid; gap: 1rem; }
@@ -895,3 +905,13 @@ label.radio input { width: 1.1rem; height: 1.1rem; accent-color: var(--brand-600
 .auth-pasos [hidden] { display: none; }
 .auth-listo .btn { justify-self: stretch; }
 .acts-fila { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; }
+/* 6H: solicitudes de cuenta. | EN: 6H: sign-up requests. */
+.sol-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: .8rem; max-height: 60vh; overflow: auto; }
+.sol-item { border: 1px solid var(--border); border-radius: var(--radius, 12px); padding: .9rem 1rem; display: grid; gap: .55rem; }
+.sol-cab { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.sol-datos { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: .35rem 1rem; font-size: .9rem; }
+.sol-datos dt { color: var(--muted); font-size: .78rem; }
+.sol-datos dd { margin: 0; overflow-wrap: anywhere; }
+.sol-aviso { justify-self: start; white-space: normal; margin: 0; }
+.sol-hist { margin: 0; font-size: .85rem; }
+.sol-vacia { padding: .8rem 0; }

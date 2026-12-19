@@ -27,6 +27,25 @@ function correo(v) {
   return c === null || (c !== '' && !EMAIL.test(c)) ? { error: 'El correo no es válido' } : c.toLowerCase();
 }
 const tipoDoc = v => (v == null || v === '' ? '' : TIPOS_DOC.includes(v) ? v : { error: 'El tipo de documento no es válido' });
-const numeroDoc = v => { const n = opcional(v, 30); return n === null || (n !== '' && !DOC.test(n)) ? { error: 'El número de documento no es válido (letras, números, puntos y guiones)' } : n; };
+// Número de documento según el tipo: cédulas solo números (6 a 10; los puntos y espacios se quitan); NIT de 8 a 10
+// números con el dígito de verificación opcional (se guarda 900123456-7); pasaporte, otro o sin tipo: letras, números,
+// puntos y guiones. Devuelve '' (vacío), el número limpio o { error }.
+// EN: Document number by type: IDs digits only (6–10), NIT 8–10 digits plus optional check digit, others alphanumeric.
+const CEDULAS = ['Cédula', 'Cédula de extranjería'];
+function numeroDoc(v, tipo) {
+  const n = opcional(v, 30);
+  if (n === null) return { error: 'El número de documento admite hasta 30 caracteres' };
+  if (n === '') return '';
+  if (CEDULAS.includes(tipo)) {
+    const limpio = n.replace(/[.\s]/g, '');
+    return /^\d{6,10}$/.test(limpio) ? limpio : { error: `La ${tipo === 'Cédula' ? 'cédula' : 'cédula de extranjería'} debe tener solo números (de 6 a 10)` };
+  }
+  if (tipo === 'NIT') {
+    // El dígito de verificación va tras un guion; sin guion, todo es el número. | EN: Check digit after a hyphen.
+    const limpio = n.replace(/[.\s]/g, '');
+    return /^\d{8,10}(-\d)?$/.test(limpio) ? limpio : { error: 'El NIT debe tener de 8 a 10 números, con el dígito de verificación opcional (ej. 900123456-7)' };
+  }
+  return DOC.test(n) ? n : { error: 'El número de documento no es válido (letras, números, puntos y guiones)' };
+}
 
 module.exports = { TIPOS_DOC, EMAIL, texto, opcional, telefono, whatsapp, correo, tipoDoc, numeroDoc };

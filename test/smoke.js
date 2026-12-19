@@ -1651,6 +1651,129 @@ async function comoApp(c, db, sql) {
           await idDb.query('DELETE FROM "ServidorCorreo"'); await srv.cerrar();
         }
       }
+      // ── 6H: registro de empleados desde el ingreso ── | EN: ── 6H: employee sign-up from the login page ──
+      {
+        await matriz('6H: ver las solicitudes de cuenta', 'GET', '/api/admin/usuarios/solicitudes', undefined, { admin: true, gerente: false, empleado: false, proveedor: false });
+        const SEC = require('../identity/lib/secret');
+        const srv = await servidorSmtpFalso({ clave: 'k' });
+        await idDb.query(`INSERT INTO "ServidorCorreo" ("SerCorHos", "SerCorPue", "SerCorUsu", "SerCorCla", "SerCorRem") VALUES ('localhost', $1, 'avisos@vivero.test', $2, '')
+          ON CONFLICT ("SerCorId") DO UPDATE SET "SerCorHos" = 'localhost', "SerCorPue" = EXCLUDED."SerCorPue", "SerCorCla" = EXCLUDED."SerCorCla"`, [srv.puerto, SEC.cifrar('k')]);
+        try {
+          const REG = body => pedir(null, '/api/auth/registro', { method: 'POST', body });
+          const CONF = token => pedir(null, '/api/auth/registro/confirmar', { method: 'POST', body: { token } });
+          const SOL = async () => (await H(A.frasco, 'GET', '/api/admin/usuarios/solicitudes')).json;
+          const correos = para => srv.recibidos.filter(m => m.para.includes(para));
+          const texto = m => m ? m.datos.split(/\r?\n\r?\n/).map(p => { const t = p.replace(/\s+/g, ''); return /^[A-Za-z0-9+/=]{16,}$/.test(t) ? Buffer.from(t, 'base64').toString('utf8') : p; }).join('\n') : '';
+          const vistos = new Map(), marcar = para => vistos.set(para, correos(para).length);
+          const proximo = async para => { const n = (vistos.get(para) || 0) + 1; for (let i = 0; i < 60 && correos(para).length < n; i++) await pausa(100); vistos.set(para, n); return correos(para)[n - 1]; };
+          const tokenDe = m => texto(m).match(/register\.html#t=([A-Za-z0-9_-]{43})/)?.[1];
+          const filas = async email => (await idDb.query('SELECT * FROM "SolicitudCuenta" WHERE "SolCueEma" = $1 ORDER BY "SolCueId"', [email])).rows;
+          const CLAVE_R = 'MiClaveNueva2026!';
+          const datos = (email, extra = {}) => ({ nombre: 'Nora', apellidos: 'Nueva Pérez', tipo_doc: 'Cédula', numero_doc: `7${String(sufijo).slice(-8)}`, telefono: '300 555 0199', email, clave: CLAVE_R, ...extra });
+          const emailN = `test-reg-${sufijo}@vivero.test`;
+          marcar(emailN); marcar('admin@vivero.com'); marcar('empleado@vivero.com');
+
+          const malos = await Promise.all([REG(datos(emailN, { nombre: '' })), REG(datos(emailN, { tipo_doc: 'NIT' })), REG(datos(emailN, { clave: 'corta' })), REG(datos(emailN, { telefono: '12' })), REG(datos('no-es-correo'))]);
+          afirmar('6H: datos incompletos o inválidos -> 400 marcando el campo (nombre, tipo de documento, contraseña, teléfono, correo)', malos.every(x => x.status === 400)
+            && malos.map(x => x.json.campo).join() === 'nombre,tipo_doc,clave,telefono,email' && !(await filas(emailN)).length, JSON.stringify(malos.map(x => x.json)));
+          // El número de documento se valida según el tipo. | EN: The document number is validated by type.
+          const conLetras = await REG(datos(emailN, { numero_doc: 'fffff' }));
+          const VD = require('../shared/validation');
+          const casos = [[VD.numeroDoc('1.098.765.432', 'Cédula'), '1098765432'], [VD.numeroDoc('12345', 'Cédula'), 'error'], [VD.numeroDoc('E-123456', 'Cédula de extranjería'), 'error'],
+            [VD.numeroDoc('900.123.456-7', 'NIT'), '900123456-7'], [VD.numeroDoc('900123456', 'NIT'), '900123456'], [VD.numeroDoc('90012345678', 'NIT'), 'error'], [VD.numeroDoc('ABC123', 'NIT'), 'error'],
+            [VD.numeroDoc('AB123456', 'Pasaporte'), 'AB123456'], [VD.numeroDoc('X-12', 'Otro'), 'X-12'], [VD.numeroDoc('', 'Cédula'), '']];
+          afirmar('6H: el documento se valida según el tipo (cédulas solo números de 6 a 10, sin puntos; NIT de 8 a 10 con dígito de verificación opcional; pasaporte con letras)',
+            conLetras.status === 400 && conLetras.json.campo === 'numero_doc' && /solo números/.test(conLetras.json.error)
+            && casos.every(([r, esperado]) => esperado === 'error' ? !!r?.error : r === esperado), JSON.stringify([conLetras.json, casos]));
+          const [r1, r2] = [await REG(datos(emailN)), await REG(datos('empleado@vivero.com'))];
+          const m1 = await proximo(emailN), mYa = await proximo('empleado@vivero.com');
+          afirmar('6H: pedir la cuenta responde lo mismo exista o no el correo; al que ya tiene cuenta solo le llega «Ya tienes una cuenta»', r1.status === 200 && r2.status === 200
+            && r1.json.mensaje === r2.json.mensaje && /Ya tienes una cuenta/.test(texto(mYa)) && !(await filas('empleado@vivero.com')).length, JSON.stringify([r1.json, r2.json]));
+          const f1 = (await filas(emailN))[0], t1 = tokenDe(m1);
+          afirmar('6H: llega el enlace para confirmar; en la base: los datos, la huella de la contraseña (argon2), solo la huella del enlace y vence en 24 horas',
+            !!t1 && f1.estado === 'sin_confirmar' && f1.password_hash.startsWith('$argon2') && f1.huella === require('crypto').createHash('sha256').update(t1).digest('hex')
+            && f1.telefono === '+573005550199' && Math.abs(new Date(f1.vence_en) - Date.now() - 24 * 3600e3) < 120e3 && /Confirma tu correo/.test(texto(m1)), JSON.stringify({ ...f1, password_hash: '…' }));
+          await REG(datos(emailN)); const t2 = tokenDe(await proximo(emailN));
+          afirmar('6H: pedirla otra vez anula el enlace anterior (queda «anulada», no se borra)', (await CONF(t1)).json?.codigo === 'ENLACE'
+            && (await filas(emailN)).map(f => f.estado).join() === 'anulada,sin_confirmar');
+          const ent0 = await entrar(emailN, CLAVE_R);
+          afirmar('6H: sin aprobar no se puede entrar', ent0.status !== 200, String(ent0.status));
+          const c2 = await CONF(t2);
+          const mRec = await proximo(emailN), mAdm = await proximo('admin@vivero.com');
+          afirmar('6H: confirmar el correo la deja «pendiente»; le llega «Recibimos tu solicitud» y a quien crea usuarios «Nueva solicitud de cuenta»', c2.status === 200 && c2.json.nombre === 'Nora'
+            && (await filas(emailN))[1].estado === 'pendiente' && /Recibimos tu solicitud/.test(texto(mRec)) && /Nueva solicitud de cuenta/.test(texto(mAdm)) && texto(mAdm).includes(emailN)
+            && !correos('gerente@vivero.com').some(m => /Nueva solicitud de cuenta/.test(texto(m))));
+          afirmar('6H: el enlace confirmado ya no sirve', (await CONF(t2)).json?.codigo === 'ENLACE');
+          await REG(datos(emailN));
+          afirmar('6H: con una en revisión no se crea otra: le llega «Tu solicitud ya está en revisión»', /ya está en revisión/.test(texto(await proximo(emailN))) && (await filas(emailN)).length === 2);
+
+          // Coincidencias: el documento ya es de otra persona. | EN: Matches: the document already belongs to someone.
+          const idEmp = (await idDb.query(`SELECT "CueId" FROM "Cuenta" WHERE "CueEma" = 'empleado@vivero.com'`)).rows[0].id;
+          const docEmp = (await ngDb.query('SELECT "PerNumDoc", "PerTipDoc" FROM "Perfil" WHERE "PerCueId" = $1', [idEmp])).rows[0];
+          await ngDb.query(`UPDATE "Perfil" SET "PerNumDoc" = $1, "PerTipDoc" = 'Cédula' WHERE "PerCueId" = $2`, [`7${String(sufijo).slice(-8)}`, idEmp]);
+          const lista = await SOL(), sN = lista.solicitudes.find(s => s.email === emailN);
+          afirmar('6H: la lista trae la pendiente (sin huellas), los roles internos para aprobar y avisa que el documento ya lo tiene otra persona', sN?.estado === 'pendiente' && !('password_hash' in sN) && !('huella' in sN)
+            && lista.roles.length && lista.roles.every(r => r.nombre !== 'proveedor' && r.nombre !== 'externo') && sN.coincidencias.some(c => /documento ya lo tiene/.test(c))
+            && !lista.solicitudes.some(s => s.estado === 'anulada'), JSON.stringify({ sN, roles: lista.roles }));
+          await ngDb.query('UPDATE "Perfil" SET "PerNumDoc" = $1, "PerTipDoc" = $2 WHERE "PerCueId" = $3', [docEmp.numero_doc, docEmp.tipo_doc, idEmp]);
+          const campanaA = (await H(A.frasco, 'GET', '/api/notificaciones')).json.items, campanaG = (await H(G2.frasco, 'GET', '/api/notificaciones')).json.items;
+          afirmar('6H: en la campana de quien crea usuarios (no del gerente)', campanaA.some(i => i.id === `solicitud_cuenta:${sN.id}` && i.titulo.includes('Nora'))
+            && !campanaG.some(i => i.tipo === 'solicitud_cuenta'));
+
+          const AP = (frasco, id, body) => pedir(frasco, `/api/admin/usuarios/solicitudes/${id}/aprobar`, { method: 'POST', body });
+          const [apExt, apG] = [await AP(A.frasco, sN.id, { rol: 'proveedor' }), await AP(G2.frasco, sN.id, { rol: 'empleado' })];
+          afirmar('6H: aprobar con un rol externo -> 400; el gerente no aprueba (403)', apExt.status === 400 && apExt.json.campo === 'rol' && apG.status === 403, JSON.stringify([apExt.json, apG.json]));
+          const ap = await AP(A.frasco, sN.id, { rol: 'empleado', cargo: 'Auxiliar de vivero' });
+          const cuentaN = (await idDb.query('SELECT * FROM "Cuenta" WHERE "CueEma" = $1', [emailN])).rows[0];
+          const perfilN = (await ngDb.query('SELECT * FROM "Perfil" WHERE "PerCueId" = $1', [ap.json?.id])).rows[0];
+          afirmar('6H: aprobar crea la cuenta (con la contraseña que eligió, sin clave temporal) y su perfil con los datos de la solicitud y el cargo', ap.status === 201 && cuentaN?.rol === 'empleado'
+            && cuentaN.debe_cambiar_clave === false && cuentaN.password_hash === (await filas(emailN))[1].password_hash && perfilN?.nombre === 'Nora' && perfilN.apellidos === 'Nueva Pérez'
+            && perfilN.telefono === '+573005550199' && perfilN.tipo_doc === 'Cédula' && perfilN.cargo === 'Auxiliar de vivero', JSON.stringify({ ap: ap.json, perfilN }));
+          afirmar('6H: le llega «Tu cuenta fue aprobada» con el rol', /Tu cuenta fue aprobada/.test(texto(await proximo(emailN))));
+          const entN = await entrar(emailN, CLAVE_R);
+          afirmar('6H: entra con la contraseña que eligió y se le piden las preguntas de seguridad', entN.status === 200
+            && (await H(entN.frasco, 'GET', '/api/mis-preguntas')).json?.completas === false);
+          afirmar('6H: aprobarla otra vez -> 409', (await AP(A.frasco, sN.id, { rol: 'empleado' })).status === 409);
+          const audA = (await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'solicitud_cuenta_aprobada' ORDER BY "AudId" DESC LIMIT 1`)).rows[0];
+          afirmar('6H: queda en la auditoría', audA?.detalle?.includes(emailN));
+
+          // Rechazo, espera de 7 días e historial. | EN: Rejection, 7-day wait and history.
+          const emailR = `test-regr-${sufijo}@vivero.test`; marcar(emailR);
+          await REG(datos(emailR, { numero_doc: `8${String(sufijo).slice(-8)}`, telefono: '310 555 0123' })); await CONF(tokenDe(await proximo(emailR))); await proximo(emailR);
+          const sR = (await SOL()).solicitudes.find(s => s.email === emailR);
+          const RE = (id, motivo) => pedir(A.frasco, `/api/admin/usuarios/solicitudes/${id}/rechazar`, { method: 'POST', body: { motivo } });
+          const reCorto = await RE(sR.id, 'no');
+          const re = await RE(sR.id, 'No trabaja en el vivero');
+          afirmar('6H: rechazar pide el motivo (400 sin él); con motivo queda «rechazada» y le llega por correo', reCorto.status === 400 && reCorto.json.campo === 'motivo' && re.status === 200
+            && (await filas(emailR))[0].estado === 'rechazada' && /No trabaja en el vivero/.test(texto(await proximo(emailR))));
+          await REG(datos(emailR, { numero_doc: `8${String(sufijo).slice(-8)}`, telefono: '310 555 0123' }));
+          afirmar('6H: con una rechazada hace menos de 7 días no se crea otra: «Aún no puedes pedir otra cuenta»', /Aún no puedes/.test(texto(await proximo(emailR))) && (await filas(emailR)).length === 1);
+          await idDb.query(`UPDATE "SolicitudCuenta" SET "SolCueResEn" = now() - interval '8 days' WHERE "SolCueEma" = $1`, [emailR]);
+          await REG(datos(emailR, { numero_doc: `8${String(sufijo).slice(-8)}`, telefono: '310 555 0123' })); const tR2 = tokenDe(await proximo(emailR));
+          afirmar('6H: pasados 7 días puede pedirla de nuevo', !!tR2 && (await filas(emailR)).length === 2);
+          // Enlace vencido: no confirma y la lista la muestra «vencida». | EN: Expired link.
+          await idDb.query(`UPDATE "SolicitudCuenta" SET "SolCueVenEn" = now() - interval '1 minute' WHERE "SolCueEma" = $1 AND "SolCueEst" = 'sin_confirmar'`, [emailR]);
+          const lR = (await SOL()).solicitudes.filter(s => s.email === emailR);
+          afirmar('6H: un enlace vencido no confirma, y la lista la muestra «vencida» junto a la rechazada (historial)', (await CONF(tR2)).json?.codigo === 'ENLACE'
+            && lR.map(s => s.estado).sort().join() === 'rechazada,vencida' && lR.find(s => s.estado === 'rechazada').motivo === 'No trabaja en el vivero', JSON.stringify(lR));
+
+          // Límite de pedidos: 5 cada 15 minutos por correo. | EN: Request limit.
+          const emailL = `test-regl-${sufijo}@vivero.test`;
+          for (let i = 0; i < 6; i++) await REG(datos(emailL));
+          await pausa(800);
+          afirmar('6H: más de 5 pedidos en 15 minutos: la misma respuesta, sin correo', correos(emailL).length === 5 && (await REG(datos(emailL))).json.mensaje === r1.json.mensaje);
+
+          afirmar('6H: nada se borra: la app no puede borrar solicitudes ni cambiar su contraseña o su enlace', !(await comoApp(cfg.identidad, cfg.identidad.database, 'DELETE FROM "SolicitudCuenta"')).ok
+            && !(await comoApp(cfg.identidad, cfg.identidad.database, `UPDATE "SolicitudCuenta" SET "SolCuePas" = 'x'`)).ok && !(await comoApp(cfg.identidad, cfg.identidad.database, `UPDATE "SolicitudCuenta" SET "SolCueHue" = 'x'`)).ok);
+          const seg = (await H(A.frasco, 'GET', '/api/auditoria/seguridad?limite=300')).json.filas;
+          afirmar('6H: la bitácora se lee en palabras', ['Pidió una cuenta desde el ingreso', 'Confirmó el correo de su solicitud de cuenta', 'Solicitud de cuenta aprobada', 'Solicitud de cuenta rechazada']
+            .every(t => seg.some(f => f.accion_texto === t)), JSON.stringify([...new Set(seg.map(f => f.accion_texto))]));
+          // La cuenta de prueba no queda activa para el resto. | EN: The test account is deactivated for the rest.
+          await H(A.frasco, 'PATCH', `/api/admin/usuarios/${ap.json.id}`, { activo: false });
+        } finally {
+          await idDb.query('DELETE FROM "ServidorCorreo"'); await srv.cerrar();
+        }
+      }
       const propios = {}; for (const [rol, frasco] of Object.entries(roles)) propios[rol] = (await H(frasco, 'PATCH', '/api/me', { telefono: '3151112233' })).status;
       afirmar('todos los roles actualizan su propio perfil', Object.values(propios).every(s => s === 200), JSON.stringify(propios));
       for (const frasco of Object.values(roles)) await H(frasco, 'PATCH', '/api/me', { telefono: '' });

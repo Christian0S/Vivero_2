@@ -106,5 +106,7 @@ r.post('/cambiar-clave', exigirSesion(), async (req, res) => {
 
 // «Olvidé mi contraseña» (6G). | EN: «Forgot my password» (6G).
 r.use(require('./recovery'));
+// Registro de empleados desde el ingreso (6H). | EN: Employee sign-up from the login page (6H).
+r.use(require('./register'));
 
 module.exports = r;

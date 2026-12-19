@@ -1,6 +1,27 @@
 // Utilidades de interfaz compartidas: formato, íconos, esqueletos y avisos.
 // EN: Shared UI helpers: formatting, icons, skeletons and toasts.
 import { api, guardadoEnCurso } from './api.js';
+
+// Sin cursor «fantasma»: un clic en un espacio vacío (junto a un campo, entre campos, en un margen) deja la selección
+// del navegador en ese hueco, y con la navegación por cursor (F7) se dibuja allí un cursor de texto. Si el clic no cayó
+// sobre un texto ni dentro de un campo, se quita. Con CSS no se puede: Chrome ignora caret-color fuera de los campos, y
+// con user-select:none el cursor salta al texto más cercano. Los textos y los campos funcionan igual.
+// EN: No stray caret: an empty-space click leaves the selection in that gap; clear it (CSS cannot block it in Chrome).
+if (typeof document !== 'undefined' && !window.__sinCursorFantasma) {
+  window.__sinCursorFantasma = true;
+  document.addEventListener('mouseup', e => {
+    if (e.button !== 0 || e.target.closest?.('input, textarea, select, [contenteditable], [contenteditable] *')) return;
+    setTimeout(() => {
+      // Con el foco en un campo, el cursor es el del campo: no se toca (p. ej. tras el ojo de la contraseña).
+      // EN: With focus in a field, the caret is the field's own: leave it (e.g. after the password eye).
+      if (document.activeElement?.matches?.('input, textarea, select, [contenteditable]')) return;
+      const s = getSelection();
+      // Solo una selección vacía (no si la persona arrastró para seleccionar texto) que quedó en un hueco (un elemento,
+      // no un texto). | EN: Only a collapsed selection resting on an element (a gap), not on text.
+      if (s && s.rangeCount && s.isCollapsed && s.focusNode?.nodeType === Node.ELEMENT_NODE) s.removeAllRanges();
+    }, 0);
+  }, true);
+}
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const moneda = n => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(n || 0);
 export const fechaCorta = s => s ? new Date(s + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';

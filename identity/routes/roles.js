@@ -303,4 +303,4 @@ r.post('/solicitudes/:id/retirar', async (req, res) => {
   res.json({ id: Number(id), estado: 'retirada' });
 });
 
-module.exports = { router: r, uno, asignable };
+module.exports = { router: r, uno, asignable, listar };

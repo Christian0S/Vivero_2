@@ -28,7 +28,7 @@ async function validar(negocio, b, permitidos, actual) {
   const d = {}, falla = error => ({ error });
   if ('nombre' in b) { d.nombre = V.texto(b.nombre, 2, 120); if (!d.nombre) return falla('El nombre debe tener entre 2 y 120 caracteres'); }
   if ('tipo_doc' in b) { const t = V.tipoDoc(b.tipo_doc); if (t?.error) return falla(t.error); d.tipo_doc = t; }
-  if ('numero_doc' in b) { const t = V.numeroDoc(b.numero_doc); if (t?.error) return falla(t.error); d.numero_doc = t; }
+  if ('numero_doc' in b) { const t = V.numeroDoc(b.numero_doc, d.tipo_doc); if (t?.error) return falla(t.error); d.numero_doc = t; }
   if ('pais' in b) { d.pais = V.opcional(b.pais, 60); if (d.pais === null) return falla('El país admite hasta 60 caracteres'); }
   if ('ciudad' in b) { d.ciudad = V.opcional(b.ciudad, 80); if (d.ciudad === null) return falla('La ciudad admite hasta 80 caracteres'); }
   if ('direccion' in b) { d.direccion = V.opcional(b.direccion, 160); if (d.direccion === null) return falla('La dirección admite hasta 160 caracteres'); }

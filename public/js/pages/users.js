@@ -3,11 +3,12 @@ import { filtroEstado } from '../filters.js';
 import { esc, icon, dialogo, mostrarAviso, confirmar, norm, conPausa, avatar, fechaHora, formatoTel, copiar, botonIcono, urlWhatsapp, guardarSoloConCambios, avisoDuplicados } from '../ui.js';
 import { seccionDocumentos } from '../documents.js';
 import { dialogoPersonal } from '../staff.js';
+import { abrirSolicitudes, pendientes } from '../account-requests.js';
 export const titulo = 'Usuarios';
 const hora = s => new Date(s).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
 const TIPOS_DOC = ['Cédula', 'Cédula de extranjería', 'NIT', 'Pasaporte', 'Otro'];
 
-export async function mostrar(root, { usuario, vivo }) {
+export async function mostrar(root, { usuario, parametros, vivo }) {
   // Un permiso por acción: cada botón se muestra solo con el suyo. | EN: One permission per action: each button needs its own.
   const puede = p => usuario.permisos.includes(p);
   const crear = puede('usuarios.crear'), editar = puede('usuarios.editar'), desactivar = puede('usuarios.desactivar'), seguridad = puede('usuarios.seguridad');
@@ -34,7 +35,7 @@ export async function mostrar(root, { usuario, vivo }) {
   }).join('');
   const opcionesDoc = sel => `<option value="">Sin especificar</option>${TIPOS_DOC.map(t => `<option ${t === sel ? 'selected' : ''}>${t}</option>`).join('')}`;
 
-  root.innerHTML = `<div class="page-head"><div><h1>Usuarios</h1><p id="count"></p></div>${crear ? '<button class="btn primary" id="nuevo" type="button">Nuevo usuario</button>' : ''}</div>
+  root.innerHTML = `<div class="page-head"><div><h1>Usuarios</h1><p id="count"></p></div>${crear ? '<div class="acts-fila"><button class="btn" id="solicitudes" type="button">Solicitudes <span class="cuentas-n" id="sol-n" hidden></span></button><button class="btn primary" id="nuevo" type="button">Nuevo usuario</button></div>' : ''}</div>
     <div class="toolbar"><input class="input" id="q" type="search" placeholder="Buscar por nombre, cargo, empresa, correo o teléfono…" aria-label="Buscar usuarios">
       <div id="estados"></div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th><th>Usuario</th><th>Rol</th><th>Estado</th><th>Preguntas</th><th>Último acceso</th></tr></thead><tbody id="rows"></tbody></table></div></div>`;
@@ -243,6 +244,15 @@ export async function mostrar(root, { usuario, vivo }) {
     await recargar(); mostrarClave('Usuario creado', r.email, r.claveTemporal, r.correo, lista.find(x => x.id === r.id)?.telefono);
   });
 
+  // 6H: solicitudes de cuenta desde el ingreso; el número dice cuántas esperan respuesta. | EN: 6H: sign-up requests.
+  if (crear) {
+    const numero = async () => { const n = await pendientes().catch(() => 0), el = root.querySelector('#sol-n'); if (!el) return; el.textContent = n; el.hidden = !n; };
+    const abrir = () => abrirSolicitudes({ alCambiar: async () => { await recargar(); await numero(); } }).catch(ex => mostrarAviso(ex.message, 'error'));
+    root.querySelector('#solicitudes').onclick = abrir;
+    numero();
+    if (parametros?.has('solicitudes')) abrir();
+  }
+
   cuerpoTabla.addEventListener('click', accion);
   function accion(e) {
     const b = e.target.closest('[data-acc]'); if (!b) return;
@@ -326,6 +336,8 @@ export async function mostrar(root, { usuario, vivo }) {
         // Solo se envía lo que cambió. | EN: Only changes are sent.
         const cambios = {}, orig = { nombre: u.nombre, apellidos: u.apellidos, tipo_doc: u.tipoDoc, numero_doc: u.numeroDoc, telefono: formatoTel(u.telefono), cargo: u.cargo, ciudad: u.ciudad, direccion: u.direccion, email: u.email, rol: u.rol, activo: u.activo };
         for (const k of Object.keys(orig)) if (f[k] !== undefined && (typeof f[k] === 'boolean' ? f[k] !== orig[k] : f[k].trim() !== String(orig[k] ?? ''))) cambios[k] = f[k];
+        // Tipo y número de documento van juntos: el número se valida según el tipo. | EN: Type and number travel together.
+        if ('tipo_doc' in cambios || 'numero_doc' in cambios) Object.assign(cambios, { tipo_doc: f.tipo_doc, numero_doc: f.numero_doc });
         if (((f.empresa_id ?? null) !== (u.empresa?.id ?? null) || (f.empresa_id && f.empresa_tipo !== u.empresa?.tipo)) && !(!esExterno(f.rol) && !u.empresa))
           Object.assign(cambios, { empresa_id: f.empresa_id ?? null, ...(f.empresa_id ? { empresa_tipo: f.empresa_tipo } : {}) });
         if (u.id === usuario.id) { delete cambios.rol; delete cambios.email; delete cambios.activo; delete cambios.empresa_id; delete cambios.empresa_tipo; }

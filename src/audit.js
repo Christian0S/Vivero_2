@@ -44,6 +44,7 @@ const ACCIONES = {
   pregunta_desactivada: 'Desactivó la pregunta de seguridad', pregunta_activada: 'Activó la pregunta de seguridad',
   preguntas_reiniciadas: 'Reinició las preguntas de seguridad de un usuario',
   personal_clave_restablecida: 'Restableció la contraseña del personal de',
+  solicitud_cuenta_aprobada: 'Aprobó una solicitud de cuenta', solicitud_cuenta_rechazada: 'Rechazó una solicitud de cuenta',
 };
 
 // Eventos de la bitácora de seguridad. | EN: Security log events.
@@ -60,6 +61,8 @@ const EVENTOS = {
   recuperacion_pedida: 'Pidió recuperar la contraseña', recuperacion_fallida: 'Respuestas equivocadas al recuperar la contraseña',
   recuperacion_bloqueada: 'Recuperación de contraseña detenida (5 intentos fallidos)', recuperacion_completada: 'Recuperó su contraseña',
   recuperacion_desbloqueada: 'Recuperación de contraseña desbloqueada',
+  registro_pedido: 'Pidió una cuenta desde el ingreso', registro_confirmado: 'Confirmó el correo de su solicitud de cuenta',
+  registro_aprobado: 'Solicitud de cuenta aprobada', registro_rechazado: 'Solicitud de cuenta rechazada',
 };
 
 // Nombre de cada campo del detalle. | EN: Name of each detail field.
