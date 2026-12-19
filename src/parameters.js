@@ -50,6 +50,7 @@ async function guardar(negocio, req, clave, cuerpo, deEmpresa) {
   if (problema) return { status: 400, error: problema };
   await negocio.run('UPDATE "Parametro" SET "ParVal" = $1, "ParActPor" = $2, "ParActEn" = now() WHERE "ParCla" = $3', [valor, req.usuario.id, p.clave]);
   await auditar(negocio, req, p.clave, valor);
+  if (p.clave === 'seguridad.minutos_inactividad') require('./session-guard').olvidarMinutos();   // 6J: aplica ya. | EN: applies at once.
   return { clave: p.clave, valor };
 }
 

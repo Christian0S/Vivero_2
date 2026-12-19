@@ -24,7 +24,7 @@ const COLUMNAS = {
     rol_permiso: { rol: 'RolPrmRolNom', permiso: 'RolPrmPrmCod', activo: 'RolPrmAct', creado_en: 'RolPrmCreEn', creado_por: 'RolPrmCrePor', actualizado_en: 'RolPrmActEn', actualizado_por: 'RolPrmActPor' },
     solicitud_permiso: { id: 'SolPrmId', rol: 'SolPrmRolNom', permiso: 'SolPrmPrmCod', pedida_por: 'SolPrmCrePor', pedida_en: 'SolPrmCreEn', estado: 'SolPrmEst',
       respondida_por: 'SolPrmResPor', respondida_en: 'SolPrmResEn', motivo: 'SolPrmMot' },
-    sesion: { id: 'SesId', cuenta_id: 'SesCueId', familia: 'SesFam', refresh_huella: 'SesRefHue', familia_inicio: 'SesFamIni', expira_en: 'SesExpEn', rotada_en: 'SesRotEn', revocada: 'SesRev', ip: 'SesIp', agente: 'SesAge', creada_en: 'SesCreEn' },
+    sesion: { id: 'SesId', cuenta_id: 'SesCueId', familia: 'SesFam', refresh_huella: 'SesRefHue', familia_inicio: 'SesFamIni', expira_en: 'SesExpEn', rotada_en: 'SesRotEn', revocada: 'SesRev', ip: 'SesIp', agente: 'SesAge', creada_en: 'SesCreEn', ultima_actividad: 'SesUltAct' },
     servidor_correo: { servidor: 'SerCorHos', puerto: 'SerCorPue', usuario: 'SerCorUsu', clave_cifrada: 'SerCorCla', remitente: 'SerCorRem',
       actualizado_en: 'SerCorActEn', actualizado_por: 'SerCorActPor' },
     evento_seguridad: { id: 'BitSegId', cuenta_id: 'BitSegCueId', email_intentado: 'BitSegEmaInt', tipo: 'BitSegTip', ip: 'BitSegIp', agente: 'BitSegAge', creado_en: 'BitSegCreEn', actor_id: 'BitSegActCueId', detalle: 'BitSegDet' },

@@ -9,6 +9,7 @@ const avisos = require('../lib/notices');
 const { bloqueadoHasta } = require('../lib/lockout');
 const { exigirSesion } = require('../../shared/auth');
 const D = require('../lib/two-factor');
+const I = require('../lib/inactivity');
 
 // Se verifica aunque el correo no exista: mismo tiempo de respuesta.
 // EN: Verified even if the email does not exist: same response time.
@@ -68,19 +69,32 @@ r.post('/refresh', async (req, res) => {
       await t.run('UPDATE "Sesion" SET "SesRev" = true WHERE "SesFam" = $1', [s.familia]);
       return { e: 'reutilizado', cuentaId: s.cuenta_id };
     }
+    // 6J: sin actividad en los minutos de Parámetros la sesión se cierra; renovar no la revive.
+    // EN: 6J: without activity for the configured minutes the session closes; refreshing never revives it.
+    const minutos = I.minutosDe(req);
+    if (Date.now() - new Date(s.ultima_actividad).getTime() > minutos * 60000) {
+      const c = await t.run('UPDATE "Sesion" SET "SesRev" = true WHERE "SesFam" = $1 AND NOT "SesRev"', [s.familia]);
+      return { e: 'inactiva', cuentaId: s.cuenta_id, minutos, registrar: c.rowCount > 0 };
+    }
     const vencida = new Date(s.expira_en) < new Date() || Date.now() - new Date(s.familia_inicio).getTime() > S.FAMILIA_MAX_DIAS * 864e5;
     const u = await t.get('SELECT "CueId", "CueEma", "CueRolNom", "CueAct", "CueDebCamCla" FROM "Cuenta" WHERE "CueId" = $1', [s.cuenta_id]);
     if (vencida || !u || !u.activo) { await t.run('UPDATE "Sesion" SET "SesRev" = true WHERE "SesFam" = $1', [s.familia]); return { e: 'invalida' }; }
     await t.run('UPDATE "Sesion" SET "SesRotEn" = now() WHERE "SesId" = $1', [s.id]);
-    await t.run(`INSERT INTO "Sesion"("SesCueId", "SesFam", "SesRefHue", "SesFamIni", "SesExpEn", "SesIp", "SesAge")
-      VALUES ($1, $2, $3, $4, now() + ($5 || ' days')::interval, $6, $7)`,
-      [u.id, s.familia, S.huella(nuevo), s.familia_inicio, S.RENOVACION_DIAS, req.ip, String(req.get('user-agent') || '').slice(0, 200)]);
-    return { e: 'ok', u };
+    // La renovación conserva la última actividad de la sesión. | EN: The refresh keeps the session's last activity.
+    await t.run(`INSERT INTO "Sesion"("SesCueId", "SesFam", "SesRefHue", "SesFamIni", "SesExpEn", "SesIp", "SesAge", "SesUltAct")
+      VALUES ($1, $2, $3, $4, now() + ($5 || ' days')::interval, $6, $7, $8)`,
+      [u.id, s.familia, S.huella(nuevo), s.familia_inicio, S.RENOVACION_DIAS, req.ip, String(req.get('user-agent') || '').slice(0, 200), s.ultima_actividad]);
+    return { e: 'ok', u, familia: s.familia };
   });
   if (salida.e === 'gracia') return res.status(409).json({ error: 'Renovación en curso, reintenta', codigo: 'REFRESH_EN_CURSO' });
   if (salida.e === 'reutilizado') await evento(db, req, { cuentaId: salida.cuentaId, tipo: 'refresh_reutilizado', detalle: 'Se reutilizó una renovación ya usada; se cerraron las sesiones de esa cadena' });
+  if (salida.e === 'inactiva') {
+    if (salida.registrar) await evento(db, req, { cuentaId: salida.cuentaId, tipo: 'sesion_inactiva', detalle: `${salida.minutos} minutos sin actividad` });
+    S.quitarCookies(res);
+    return res.status(401).json({ error: I.INACTIVA.error, codigo: I.INACTIVA.codigo });
+  }
   if (salida.e !== 'ok') { S.quitarCookies(res); return res.status(401).json({ error: 'Sesión vencida', codigo: 'REFRESH_INVALIDO' }); }
-  S.ponerCookies(res, await S.emitirAcceso(db, salida.u), nuevo);
+  S.ponerCookies(res, await S.emitirAcceso(db, salida.u, salida.familia), nuevo);
   res.json({ ok: true });
 });
 
@@ -107,8 +121,8 @@ r.post('/cambiar-clave', exigirSesion(), async (req, res) => {
   await S.revocarCuenta(db, u.id);
   await D.olvidarEquipos(db, u.id);
   // Y abre una nueva para quien acaba de cambiarla. | EN: And opens a new one for whoever just changed it.
-  const refresh = await S.iniciarFamilia(db, u.id, req);
-  S.ponerCookies(res, await S.emitirAcceso(db, { ...u, debe_cambiar_clave: false }), refresh);
+  const { token: refresh, familia } = await S.iniciarFamilia(db, u.id, req);
+  S.ponerCookies(res, await S.emitirAcceso(db, { ...u, debe_cambiar_clave: false }, familia), refresh);
   await evento(db, req, { cuentaId: u.id, email: u.email, tipo: 'clave_cambiada' });
   // Aviso de seguridad: si no fue la persona, se entera. | EN: Security notice: if it was not them, they find out.
   const correo = await avisos.claveCambiada(u.email);

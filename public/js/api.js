@@ -8,9 +8,21 @@ const dormir = ms => new Promise(r => setTimeout(r, ms));
 
 // Una sola renovación a la vez aunque varias peticiones fallen juntas.
 // EN: Only one refresh at a time even if several requests fail together.
+// Devuelve { estado, codigo }. | EN: Returns { estado, codigo }.
 let refrescando = null;
 const refrescar = () => (refrescando ??= fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' })
-  .then(r => r.status).catch(() => 0).finally(() => { refrescando = null; }));
+  .then(async r => ({ estado: r.status, codigo: (await r.json().catch(() => null))?.codigo }))
+  .catch(() => ({ estado: 0 })).finally(() => { refrescando = null; }));
+
+// Sesión cerrada (6J): al ingreso, recordando la pantalla para volver a ella al entrar (solo en esta pestaña).
+// EN: Closed session (6J): back to login, remembering the screen to return to it (this tab only).
+const CERRADA = ['SESION_INACTIVA', 'SESION_CERRADA'];
+export function salirAlIngreso(inactividad = false) {
+  if (!location.pathname.endsWith('app.html')) return;
+  try { if (/^#\/[\w/?=&%.-]*$/.test(location.hash)) sessionStorage.setItem('volver', location.hash); } catch {   /* Sin almacenamiento. | EN: No storage. */ }
+  window.dispatchEvent(new Event('sesion:cerrada'));
+  location.replace('/login.html' + (inactividad ? '?motivo=inactividad' : ''));
+}
 
 async function enviar(ruta, method, body, blob, headers = {}) {
   let respuesta;
@@ -27,21 +39,26 @@ let guardando = 0, terminoEn = 0;
 export const guardadoEnCurso = () => guardando > 0 || Date.now() - terminoEn < 600;
 
 export async function api(ruta, opciones = {}) {
-  if ((opciones.method || 'GET') === 'GET') return pedir(ruta, opciones);
+  // sinBloqueo: envíos de fondo (la actividad, 6J) que no deben frenar los clics de la persona.
+  // EN: sinBloqueo: background sends (activity, 6J) that must not block the person's clicks.
+  if ((opciones.method || 'GET') === 'GET' || opciones.sinBloqueo) return pedir(ruta, opciones);
   guardando++;
   try { return await pedir(ruta, opciones); } finally { guardando--; terminoEn = Date.now(); }
 }
 
 async function pedir(ruta, { method = 'GET', body, blob, headers } = {}) {
   let { res: respuesta, data: datos } = await enviar(ruta, method, body, blob, headers);
-  if (respuesta.status === 401 && !ruta.startsWith('/auth/')) {
-    const estado = await refrescar();
+  let inactividad = datos?.codigo === 'SESION_INACTIVA';
+  // Una sesión cerrada no se renueva; un token vencido sí. | EN: A closed session is not refreshed; an expired token is.
+  if (respuesta.status === 401 && !ruta.startsWith('/auth/') && !CERRADA.includes(datos?.codigo)) {
+    const { estado, codigo } = await refrescar();
+    if (codigo === 'SESION_INACTIVA') inactividad = true;
     // Otra pestaña acaba de renovar: sus cookies ya sirven. | EN: Another tab just refreshed: its cookies work now.
     if (estado === 409) await dormir(400);
     if (estado === 200 || estado === 409) ({ res: respuesta, data: datos } = await enviar(ruta, method, body, blob, headers));
   }
   if (!respuesta.ok) {
-    if (respuesta.status === 401 && !ruta.startsWith('/auth/') && location.pathname.endsWith('app.html')) location.replace('/login.html');
+    if (respuesta.status === 401 && !ruta.startsWith('/auth/')) salirAlIngreso(inactividad || datos?.codigo === 'SESION_INACTIVA');
     throw new ErrorApi(respuesta.status, datos?.error || 'Ocurrió un error inesperado', datos);
   }
   return datos;
@@ -57,7 +74,7 @@ export async function apiArchivo(ruta, body) {
       .catch(() => { throw new ErrorApi(0, 'No hay conexión con el servidor'); });
     let r = await ir();
     if (r.status === 401) {
-      const estado = await refrescar();
+      const { estado } = await refrescar();
       if (estado === 409) await dormir(400);
       if (estado === 200 || estado === 409) r = await ir();
     }

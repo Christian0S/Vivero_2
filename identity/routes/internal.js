@@ -29,6 +29,12 @@ r.use(require('./questions'));
 r.use(require('./account-requests'));
 // Reiniciar la verificación en dos pasos de otra persona (6I). | EN: Reset someone's two-step verification (6I).
 r.use(require('./two-factor').interno);
+
+// Sesión por inactividad (6J): cuánto le queda (ya comprobada por exigirSesion) y registrar actividad.
+// EN: Inactivity (6J): time left (already checked by exigirSesion) and recording activity.
+const I = require('../lib/inactivity');
+r.get('/sesion', (req, res) => res.json({ minutos: req.sesion.minutos, restanteSeg: req.sesion.restanteSeg }));
+r.post('/sesion/actividad', async (req, res) => res.json(await I.registrarActividad(db, req, req.usuario)));
 // Menú (6E): los roles activos con sus permisos efectivos, para la vista previa. Externo no se asigna (solo agrupa).
 // EN: Menu (6E): active roles with their effective permissions, for the preview. Externo only groups roles.
 r.get('/menu/roles', exigirPermiso('menu.organizar'), async (req, res) => {

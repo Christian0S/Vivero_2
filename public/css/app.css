@@ -940,3 +940,8 @@ button.link:hover, .auth-form button.back:hover { text-decoration: underline; }
 .dlg.dlg-dp { width: min(560px, calc(100vw - 2rem)); }
 .dlg-dp form { display: grid; gap: 1rem; }
 @media (max-width: 420px) { .dp-codigos { grid-template-columns: minmax(0, 1fr); } .dp-qr { justify-content: center; } }
+
+/* 6J: aviso de cierre por inactividad | EN: inactivity warning */
+.dlg.dlg-sesion { width: min(440px, calc(100vw - 2rem)); }
+.dlg-sesion #ses-quedan { font-variant-numeric: tabular-nums; }
+.dlg-sesion h2 { margin-bottom: .35rem; } .dlg-sesion p { margin: 0 0 1rem; }

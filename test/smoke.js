@@ -989,7 +989,7 @@ async function comoApp(c, db, sql) {
       .setIssuer('srm-identidad').setAudience('srm-vivero').setExpirationTime('5m').sign(privReal);
     const nDisco = fs.readdirSync(carpeta).length;
     const sinCuenta = await pedir(null, urlFotos, { method: 'POST', raw: Buffer.concat([WEBP, WEBP]), tipo: 'image/webp', cookie: `access=${huerfano}`, headers: { 'X-Mini-Bytes': String(WEBP.length) } });
-    afirmar('sesión de una cuenta que ya no existe -> 401 claro (no 500) y sin archivos sueltos', sinCuenta.status === 401 && sinCuenta.json?.codigo === 'CUENTA_INEXISTENTE' && fs.readdirSync(carpeta).length === nDisco, `${sinCuenta.status} ${sinCuenta.json?.error}`);
+    afirmar('sesión de una cuenta que ya no existe -> 401 claro (no 500), se pide entrar de nuevo y sin archivos sueltos', sinCuenta.status === 401 && sinCuenta.json?.codigo === 'SESION_CERRADA' && fs.readdirSync(carpeta).length === nDisco, `${sinCuenta.status} ${sinCuenta.json?.error}`);
     // El producto de prueba vuelve a quedar inactivo. | EN: The test product goes back to inactive.
     await P_(G2.frasco, 'PATCH', `/${pid}/activo`, { activo: false });
 
@@ -1177,7 +1177,7 @@ async function comoApp(c, db, sql) {
     console.log('\n── Parámetros del sistema ──');
     afirmar('gerente NO ve parámetros (403)', (await pedir(G2.frasco, '/api/parametros')).status === 403);
     const par = await pedir(A.frasco, '/api/parametros'), emp = await pedir(A.frasco, '/api/empresa');
-    afirmar('6C: Parámetros solo trae valores sueltos (sin los de la empresa ni las unidades)', par.status === 200 && par.json.length === 7
+    afirmar('6C: Parámetros solo trae valores sueltos (sin los de la empresa ni las unidades)', par.status === 200 && par.json.length === 8
       && !par.json.some(p => /^(empresa|imagen|redes|proveedores)\./.test(p.clave)), par.json?.map(p => p.clave).join(','));
     afirmar('6C: la pantalla Empresa trae sus datos e imágenes', emp.status === 200 && emp.json.length === 12 && emp.json.every(p => /^(empresa|imagen)\./.test(p.clave)), emp.json?.map(p => p.clave).join(','));
     afirmar('6C: el gerente no ve la Empresa ni las unidades (403)', (await pedir(G2.frasco, '/api/empresa')).status === 403 && (await pedir(G2.frasco, '/api/unidades')).status === 403);
@@ -1950,6 +1950,80 @@ async function comoApp(c, db, sql) {
           if (idD) await H(A.frasco, 'PATCH', `/api/admin/usuarios/${idD}`, { activo: false });
           if (rolPrueba) await H(A.frasco, 'PATCH', `/api/admin/roles/${rolPrueba}`, { activo: false });
           await idDb.query('DELETE FROM "ServidorCorreo"'); await srv.cerrar();
+        }
+      }
+      // ── 6J: sesión que se cierra por inactividad y validada en cada acción ── | EN: ── 6J: inactivity timeout ──
+      {
+        const emailJ = `test-6j-${sufijo}@vivero.test`;
+        let idJ = null;
+        const PAR = valor => pedir(A.frasco, '/api/parametros/seguridad.minutos_inactividad', { method: 'PUT', body: { valor } });
+        try {
+          const nueva = await H(A.frasco, 'POST', '/api/admin/usuarios', { email: emailJ, rol: 'empleado', nombre: 'Julia', apellidos: 'Inactiva' });
+          idJ = nueva.json.id;
+          await idDb.query('UPDATE "Cuenta" SET "CuePas" = (SELECT "CuePas" FROM "Cuenta" WHERE "CueEma" = $1), "CueDebCamCla" = false WHERE "CueId" = $2', ['empleado@vivero.com', idJ]);
+          // Las pruebas no esperan 10 minutos: corren hacia atrás la última actividad. | EN: Tests move the last activity back.
+          const quieta = (frasco, min) => idDb.query(`UPDATE "Sesion" SET "SesUltAct" = now() - make_interval(secs => $2) WHERE "SesFam" = $1`, [familia(frasco), min * 60]);
+          const familia = frasco => deb64(frasco.c.get('access').split('.')[1]).sid;
+          const ev = async () => (await idDb.query(`SELECT "BitSegDet" FROM "BitacoraSeguridad" WHERE "BitSegCueId" = $1 AND "BitSegTip" = 'sesion_inactiva' ORDER BY "BitSegId"`, [idJ])).rows.map(x => x.detalle);
+          const copia = f => { const c = new Frasco(); c.c = new Map(f.c); return c; };
+          const SES = f => pedir(f, '/api/sesion');
+          const ACT = f => pedir(f, '/api/sesion/actividad', { method: 'POST' });
+
+          let J = await entrar(emailJ);
+          const filas = (await idDb.query('SELECT "SesFam", "SesUltAct" FROM "Sesion" WHERE "SesCueId" = $1', [idJ])).rows;
+          afirmar('6J: el token lleva su sesión y la sesión guarda su última actividad al entrar', J.status === 200 && filas.length === 1 && familia(J.frasco) === filas[0].familia
+            && Math.abs(Date.now() - new Date(filas[0].ultima_actividad).getTime()) < 5000, JSON.stringify(filas));
+          const s0 = await SES(J.frasco);
+          afirmar('6J: /api/sesion dice los minutos de Parámetros (10) y cuánto le queda', s0.status === 200 && s0.json.minutos === 10 && s0.json.restanteSeg > 590 && s0.json.restanteSeg <= 600, JSON.stringify(s0.json));
+          await quieta(J.frasco, 3);
+          const s1 = await SES(J.frasco), s1b = await SES(J.frasco);
+          afirmar('6J: preguntar no cuenta como actividad (con 3 minutos quieta le quedan unos 7)', s1.json.restanteSeg > 410 && s1.json.restanteSeg <= 420 && s1b.json.restanteSeg <= s1.json.restanteSeg, `${s1.json.restanteSeg} ${s1b.json.restanteSeg}`);
+          const a1 = await ACT(J.frasco);
+          afirmar('6J: avisar actividad reinicia el plazo (10 minutos otra vez)', a1.status === 200 && a1.json.restanteSeg === 600 && (await SES(J.frasco)).json.restanteSeg > 595, JSON.stringify(a1.json));
+
+          // El tiempo vive en Parámetros → Seguridad. | EN: The time lives in Parámetros → Seguridad.
+          const malos = [await PAR('4'), await PAR('121'), await PAR('diez'), await pedir(G2.frasco, '/api/parametros/seguridad.minutos_inactividad', { method: 'PUT', body: { valor: '30' } })];
+          afirmar('6J: el tiempo va de 5 a 120 minutos y solo lo cambia quien maneja Parámetros', malos.slice(0, 3).every(x => x.status === 400) && malos[3].status === 403, malos.map(x => x.status).join());
+          const p5 = await PAR('5');
+          afirmar('6J: cambiarlo aplica de inmediato y queda en la auditoría', p5.status === 200 && (await SES(J.frasco)).json.minutos === 5
+            && (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudDet"::text LIKE '%seguridad.minutos_inactividad%'`)).rowCount >= 1);
+          await quieta(J.frasco, 6);
+          const fuera = await pedir(J.frasco, '/api/me');
+          afirmar('6J: con 5 minutos y 6 sin actividad, la siguiente acción se rechaza: «Tu sesión se cerró por inactividad»', fuera.status === 401 && fuera.json?.codigo === 'SESION_INACTIVA' && /inactividad/.test(fuera.json.error), JSON.stringify(fuera.json));
+          afirmar('6J: queda en la bitácora con los minutos, una sola vez', JSON.stringify(await ev()) === JSON.stringify(['5 minutos sin actividad']), JSON.stringify(await ev()));
+          await PAR('10');
+          const otra = await pedir(J.frasco, '/api/me'), act = await ACT(J.frasco), ren = await pedir(J.frasco, '/api/auth/refresh', { method: 'POST' });
+          afirmar('6J: cerrada no revive: ni otra acción, ni avisar actividad, ni renovar (aunque el tiempo vuelva a 10)', otra.status === 401 && otra.json.codigo === 'SESION_CERRADA'
+            && act.status === 401 && ren.status === 401 && (await ev()).length === 1, `${otra.json?.codigo} ${act.status} ${ren.status}`);
+          afirmar('6J: solo se cierra la sesión: la cuenta no se bloquea y entra de nuevo con su contraseña', (await entrar(emailJ)).status === 200);
+
+          // Renovar tampoco salta la inactividad (y no cuenta como actividad). | EN: Refreshing never skips inactivity.
+          J = await entrar(emailJ);
+          await quieta(J.frasco, 4);
+          const r1 = await pedir(J.frasco, '/api/auth/refresh', { method: 'POST' }), s2 = await SES(J.frasco);
+          afirmar('6J: renovar conserva la última actividad (con 4 minutos quieta le siguen quedando unos 6)', r1.status === 200 && s2.status === 200 && s2.json.restanteSeg > 350 && s2.json.restanteSeg <= 360, `${r1.status} ${s2.json?.restanteSeg}`);
+          await quieta(J.frasco, 11);
+          const r2 = await pedir(J.frasco, '/api/auth/refresh', { method: 'POST', headers: { 'X-Minutos-Inactividad': '120' } });
+          afirmar('6J: renovar después del plazo -> 401 «por inactividad», quita las cookies y queda en la bitácora; la cabecera del navegador no cambia los minutos',
+            r2.status === 401 && r2.json.codigo === 'SESION_INACTIVA' && !J.frasco.c.has('refresh') && (await ev()).length === 2, JSON.stringify(r2.json));
+
+          // Validada en cada acción: una sesión cerrada o una cuenta desactivada se cortan al instante.
+          // EN: Checked on every action: a closed session or a deactivated account is cut off at once.
+          J = await entrar(emailJ);
+          const vieja = copia(J.frasco);
+          await pedir(J.frasco, '/api/auth/logout', { method: 'POST' });
+          const tras = await pedir(vieja, '/api/me');
+          afirmar('6J: después de «Cerrar sesión», el token anterior ya no sirve (antes duraba hasta 10 minutos)', tras.status === 401 && tras.json.codigo === 'SESION_CERRADA', JSON.stringify(tras.json));
+          J = await entrar(emailJ);
+          afirmar('6J: el token también se comprueba en identidad (Mi perfil: dos pasos)', (await pedir(J.frasco, '/api/mis-dos-pasos')).status === 200);
+          await H(A.frasco, 'PATCH', `/api/admin/usuarios/${idJ}`, { activo: false });
+          const des = await pedir(J.frasco, '/api/me');
+          afirmar('6J: al desactivar la cuenta, su sesión abierta se corta en la siguiente acción', des.status === 401 && des.json.codigo === 'SESION_CERRADA', JSON.stringify(des.json));
+          afirmar('6J: nada se borra: las sesiones cerradas siguen en la base', (await idDb.query('SELECT COUNT(*)::int n FROM "Sesion" WHERE "SesCueId" = $1 AND "SesRev"', [idJ])).rows[0].n >= 5);
+          afirmar('6J: la bitácora lo dice en palabras', require('../src/audit').EVENTOS.sesion_inactiva === 'Sesión cerrada por inactividad');
+        } finally {
+          await PAR('10').catch(() => null);
+          if (idJ) await H(A.frasco, 'PATCH', `/api/admin/usuarios/${idJ}`, { activo: false }).catch(() => null);
         }
       }
       const propios = {}; for (const [rol, frasco] of Object.entries(roles)) propios[rol] = (await H(frasco, 'PATCH', '/api/me', { telefono: '3151112233' })).status;
@@ -2727,7 +2801,10 @@ async function comoApp(c, db, sql) {
 
     console.log('\n── Resiliencia: si identidad se cae ──');
     hijos[0].kill(); await pausa(800);
-    afirmar('con identidad caída, quien ya tiene sesión sigue trabajando (solo se verifica la firma)', (await pedir(G2.frasco, '/api/productos')).status === 200);
+    // 6J: se prefiere la seguridad: sin identidad no se puede comprobar la sesión y se pide entrar de nuevo.
+    // EN: 6J: security first: without identity the session cannot be checked, so log in again.
+    const caida = await pedir(G2.frasco, '/api/productos');
+    afirmar('6J: con identidad caída, la sesión no se puede comprobar: 401 y se pide entrar de nuevo', caida.status === 401 && caida.json?.codigo === 'IDENTIDAD_NO_DISPONIBLE', JSON.stringify(caida.json));
     afirmar('...pero iniciar sesión da un 502 claro, sin colgarse', (await pedir(null, '/api/auth/login', { method: 'POST', body: { email: 'a@b.co', password: 'x' } })).status === 502);
   } catch (e) { console.error('\nNo se pudo ejecutar la prueba:', e.message); fallos++; }
   finally {

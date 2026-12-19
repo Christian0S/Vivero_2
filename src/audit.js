@@ -68,6 +68,7 @@ const EVENTOS = {
   dos_pasos_reiniciada: 'Verificación en dos pasos reiniciada', dos_pasos_ok: 'Completó la verificación en dos pasos',
   dos_pasos_fallido: 'Código de verificación equivocado', dos_pasos_respaldo_usado: 'Entró con un código de respaldo',
   dos_pasos_codigos_nuevos: 'Generó códigos de respaldo nuevos', dos_pasos_equipos_olvidados: 'Olvidó sus equipos de confianza',
+  sesion_inactiva: 'Sesión cerrada por inactividad',
 };
 
 // Nombre de cada campo del detalle. | EN: Name of each detail field.

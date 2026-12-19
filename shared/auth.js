@@ -2,14 +2,30 @@
 // EN: Authentication and permission middleware shared by both services.
 const { verificar } = require('./jwt');
 
+// 6J: cada servicio dice cómo comprobar que la sesión del token sigue viva (identidad, en su base; el negocio,
+// preguntándole a identidad). Devuelve { ok: true, ... } o { ok: false, status, error, codigo }.
+// EN: 6J: each service says how to check that the token's session is still alive. Returns { ok, ... }.
+let comprobar = null;
+const alComprobarSesion = fn => { comprobar = fn; };
+
 // opciones.bearer: acepta también «Authorization: Bearer» (llamadas entre servicios).
 // EN: opciones.bearer: also accepts «Authorization: Bearer» (service-to-service calls).
 const exigirSesion = (opciones = {}) => async (req, res, next) => {
+  // Ya comprobada en esta misma petición (un router y su ruta la piden los dos). | EN: Already checked in this request.
+  if (req.usuario && req.sesion) return next();
   let token = req.cookies?.access;
   if (!token && opciones.bearer) { const m = /^Bearer (.+)$/.exec(req.get('authorization') || ''); token = m && m[1]; }
   if (!token) return res.status(401).json({ error: 'No autenticado', codigo: 'SIN_TOKEN' });
-  try { req.usuario = await verificar(token); next(); }
-  catch (e) { res.status(401).json({ error: 'Sesión inválida o vencida', codigo: e.code === 'ERR_JWT_EXPIRED' ? 'TOKEN_EXPIRADO' : 'TOKEN_INVALIDO' }); }
+  try { req.usuario = await verificar(token); }
+  catch (e) { return res.status(401).json({ error: 'Sesión inválida o vencida', codigo: e.code === 'ERR_JWT_EXPIRED' ? 'TOKEN_EXPIRADO' : 'TOKEN_INVALIDO' }); }
+  if (!comprobar) return next();
+  // Una sesión cerrada (por inactividad, al salir o desde Usuarios) o una cuenta desactivada se cortan al instante.
+  // EN: A closed session or a deactivated account is cut off at once.
+  let s;
+  try { s = await comprobar(req, req.usuario, token); }
+  catch { s = { ok: false, status: 401, error: 'No se pudo comprobar tu sesión. Entra de nuevo', codigo: 'SESION_SIN_COMPROBAR' }; }
+  if (!s.ok) return res.status(s.status || 401).json({ error: s.error, codigo: s.codigo });
+  req.sesion = s; next();
 };
 
 // Un rol externo (proveedor) nunca recibe permisos del apartado principal (darían acceso a lo de todos): lo suyo lo
@@ -49,4 +65,4 @@ const verificarOrigen = permitidos => (req, res, next) => {
 // Rutas solo para el personal interno (un rol externo recibe 403).
 // EN: Internal-staff-only routes (external roles get 403).
 const soloInterno = mensaje => (req, res, next) => (req.usuario?.externo ? res.status(403).json({ error: mensaje }) : next());
-module.exports = { exigirSesion, exigirPermiso, exigirEditarODesactivar, verificarOrigen, soloInterno, tiene };
+module.exports = { alComprobarSesion, exigirSesion, exigirPermiso, exigirEditarODesactivar, verificarOrigen, soloInterno, tiene };

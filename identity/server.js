@@ -7,7 +7,10 @@ cfg.exigir(['IDENTIDAD_DB', 'IDENTIDAD_USER', 'IDENTIDAD_PASSWORD']);
 const db = require('./db');
 const { iniciarVerificador } = require('../shared/jwt');
 const { iniciarFirmador } = require('./lib/tokens');
-const { verificarOrigen } = require('../shared/auth');
+const { verificarOrigen, alComprobarSesion } = require('../shared/auth');
+// 6J: cada acción con sesión comprueba en la base que siga viva. | EN: 6J: every action checks the session in the DB.
+const inactividad = require('./lib/inactivity');
+alComprobarSesion((req, u) => inactividad.comprobar(db, req, u));
 
 (async () => {
   await iniciarVerificador(); await iniciarFirmador();

@@ -7,7 +7,11 @@ cfg.exigir(['NEGOCIO_DB', 'NEGOCIO_USER', 'NEGOCIO_PASSWORD']);
 const { negocio, cerrar } = require('./db');
 const db = { negocio };
 const { iniciarVerificador } = require('../shared/jwt');
-const { verificarOrigen } = require('../shared/auth');
+const { verificarOrigen, alComprobarSesion } = require('../shared/auth');
+// 6J: cada acción con sesión le pregunta a identidad si la sesión sigue viva. | EN: 6J: every action asks identity.
+const guardia = require('./session-guard');
+guardia.iniciar(negocio);
+alComprobarSesion((req, u, token) => guardia.comprobar(req, u, token));
 
 (async () => {
   await iniciarVerificador();
@@ -71,6 +75,8 @@ const { verificarOrigen } = require('../shared/auth');
   app.use('/api/mis-preguntas', preguntas.mias);
   // Verificación en dos pasos propia (6I). | EN: Own two-step verification (6I).
   app.use('/api/mis-dos-pasos', require('./routes/two-factor')());
+  // Sesión por inactividad (6J). | EN: Inactivity timeout (6J).
+  app.use('/api/sesion', require('./routes/session')());
   // Mensajes de WhatsApp para proveedores. | EN: WhatsApp messages for suppliers.
   app.use('/api/plantillas', require('./routes/templates')(db));
   // Historial de contacto (interno). | EN: Contact history (internal).

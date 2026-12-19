@@ -40,27 +40,28 @@ async function rolesConPermiso(db, permiso) {
   for (const r of roles) if ((await permisosDe(db, r.nombre)).includes(permiso)) con.push(r.nombre);
   return con;
 }
-// El token lleva el nombre visible del rol y si es externo.
-// EN: The token carries the role's visible name and whether it is external.
-async function emitirAcceso(db, u) {
+// El token lleva el nombre visible del rol, si es externo y su sesión (familia, 6J).
+// EN: The token carries the role's visible name, whether it is external and its session (family, 6J).
+async function emitirAcceso(db, u, familia) {
   const r = await db.get('SELECT "RolEti", "RolExt" FROM "Rol" WHERE "RolNom" = $1', [u.rol]);
   return firmarAcceso({ id: u.id, email: u.email, rol: u.rol, rolNombre: r?.etiqueta || u.rol, externo: !!r?.externo,
-    permisos: await permisosDe(db, u.rol), debeCambiarClave: u.debe_cambiar_clave });
+    permisos: await permisosDe(db, u.rol), debeCambiarClave: u.debe_cambiar_clave, sesion: familia });
 }
+// Devuelve el token de renovación y la familia (la sesión). | EN: Returns the refresh token and the family (the session).
 async function iniciarFamilia(db, cuentaId, req) {
-  const token = nuevoToken();
+  const token = nuevoToken(), familia = crypto.randomUUID();
   await db.run(`INSERT INTO "Sesion"("SesCueId", "SesFam", "SesRefHue", "SesFamIni", "SesExpEn", "SesIp", "SesAge")
     VALUES ($1, $2, $3, now(), now() + ($4 || ' days')::interval, $5, $6)`,
-    [cuentaId, crypto.randomUUID(), huella(token), RENOVACION_DIAS, req.ip, String(req.get('user-agent') || '').slice(0, 200)]);
-  return token;
+    [cuentaId, familia, huella(token), RENOVACION_DIAS, req.ip, String(req.get('user-agent') || '').slice(0, 200)]);
+  return { token, familia };
 }
 const revocarCuenta = (db, cuentaId) => db.run('UPDATE "Sesion" SET "SesRev" = true WHERE "SesCueId" = $1 AND NOT "SesRev"', [cuentaId]);
 // Abre la sesión de quien terminó de entrar (con la contraseña y, si aplica, el segundo paso): cookies, último acceso
 // y «login_ok» en la bitácora. u: { id, email, rol, debe_cambiar_clave }.
 // EN: Opens the session of someone who finished logging in: cookies, last access and «login_ok» in the log.
 async function abrirSesion(db, req, res, u, detalle = null) {
-  const refresh = await iniciarFamilia(db, u.id, req);
-  ponerCookies(res, await emitirAcceso(db, u), refresh);
+  const { token, familia } = await iniciarFamilia(db, u.id, req);
+  ponerCookies(res, await emitirAcceso(db, u, familia), token);
   await db.run('UPDATE "Cuenta" SET "CueUltAcc" = now() WHERE "CueId" = $1', [u.id]);
   await require('./events').evento(db, req, { cuentaId: u.id, email: u.email, tipo: 'login_ok', detalle });
 }

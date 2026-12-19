@@ -8,7 +8,7 @@ async function identidad(req, method, ruta, body, ms = 10000) {
   let r;
   try {
     r = await fetch((process.env.IDENTIDAD_URL || 'http://127.0.0.1:3001') + '/interno' + ruta, {
-      method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${req.cookies.access}` },
+      method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${req.cookies.access}`, ...(await require('./session-guard').cabecera()) },
       body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(ms) });
   } catch { throw new ErrorServicio('El servicio de identidad no está disponible', 502); }
   const datos = await r.json().catch(() => null);

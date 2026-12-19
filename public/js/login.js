@@ -10,10 +10,12 @@ const formulario = document.getElementById('form'), err = document.getElementByI
 const email = document.getElementById('email'), pass = document.getElementById('password');
 
 // 6G: al volver de recuperar la contraseña. | EN: Back from recovering the password.
-if (new URLSearchParams(location.search).get('clave') === 'cambiada') {
-  const aviso = document.getElementById('aviso');
-  aviso.textContent = 'Contraseña cambiada. Entra con la nueva.'; aviso.hidden = false;
-  history.replaceState(null, '', '/login.html');
+// 6J: la sesión se cerró por inactividad. | EN: 6J: the session closed after inactivity.
+{
+  const q = new URLSearchParams(location.search), aviso = document.getElementById('aviso');
+  const texto = q.get('clave') === 'cambiada' ? 'Contraseña cambiada. Entra con la nueva.'
+    : q.get('motivo') === 'inactividad' ? 'Tu sesión se cerró por inactividad. Entra de nuevo para seguir donde ibas.' : '';
+  if (texto) { aviso.textContent = texto; aviso.hidden = false; history.replaceState(null, '', '/login.html'); }
 }
 // El enlace «¿Olvidaste tu contraseña?» lleva el correo ya escrito. | EN: The link carries the typed email.
 document.getElementById('olvide').addEventListener('click', e => {
@@ -35,7 +37,10 @@ function entrarAlSistema(aviso = null) {
     // Un aviso para mostrar al llegar (p. ej. se usó un código de respaldo). | EN: A notice to show on arrival.
     if (aviso) sessionStorage.setItem('aviso:ingreso', aviso);
   } catch {   /* Sin almacenamiento. | EN: No storage. */ }
-  location.replace('/app.html');
+  // 6J: vuelve a la pantalla donde se cerró la sesión. | EN: 6J: back to the screen where the session closed.
+  let volver = '';
+  try { volver = sessionStorage.getItem('volver') || ''; sessionStorage.removeItem('volver'); } catch {   /* Sin almacenamiento. | EN: No storage. */ }
+  location.replace('/app.html' + (/^#\/[\w/?=&%.-]*$/.test(volver) ? volver : ''));
 }
 
 // Un paso a la vez: el ingreso, el código, la configuración o los códigos de respaldo (6I).

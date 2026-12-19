@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { esc, icon, mostrarAviso, dialogo, avatar, BOTON_TEMA, vigilarImagenes, marcarImagenesCargadas, esqIndicadores, esqBloques, esqEncabezado, salirDePagina, salirDePaginaSilencioso, ojosClave } from './ui.js';
 import { aplicarMarca } from './brand.js';
 import { responderPreguntas } from './security-questions.js';
+import { vigilarInactividad } from './inactivity.js';
 
 // El menú lo organiza el administrador (6E, pantalla Menú) y llega del servidor ya filtrado por los permisos y el tipo
 // de cuenta de cada persona: { arriba: [pantalla], grupos: [{ id, nombre, pantallas }] }. Aquí solo se carga cada pantalla.
@@ -248,6 +249,8 @@ async function navegar() {
   try { usuario = await api('/me'); } catch { return; }
   try { await cargarMenu(); } catch (e) { mostrarAviso(e.message, 'error'); }
   shell(); aplicarMarca(); cabecera(); notificaciones(); setInterval(notificaciones, 5 * 60 * 1000);
+  // 6J: la sesión se cierra por inactividad, con aviso un minuto antes. | EN: 6J: inactivity timeout with a warning.
+  vigilarInactividad();
   // 6I: un aviso que dejó el ingreso (p. ej. se entró con un código de respaldo). | EN: A notice left by the login page.
   try { const a = sessionStorage.getItem('aviso:ingreso'); if (a) { sessionStorage.removeItem('aviso:ingreso'); mostrarAviso(a); } } catch {   /* Sin almacenamiento. | EN: No storage. */ }
   // P. ej. tras cambiar la contraseña, el aviso sale enseguida.
@@ -268,6 +271,9 @@ async function navegar() {
   });
   // Cerrar la pestaña o recargar: el navegador solo permite su propio aviso.
   // EN: Closing the tab or reloading: the browser only allows its own prompt.
-  window.addEventListener('beforeunload', e => { if (!salirDePaginaSilencioso()) { e.preventDefault(); e.returnValue = ''; } });
+  // Si la sesión se cerró (6J), se sale sin preguntar. | EN: If the session closed (6J), leave without asking.
+  let sesionCerrada = false;
+  window.addEventListener('sesion:cerrada', () => { sesionCerrada = true; });
+  window.addEventListener('beforeunload', e => { if (!sesionCerrada && !salirDePaginaSilencioso()) { e.preventDefault(); e.returnValue = ''; } });
   navegar();
 })();
