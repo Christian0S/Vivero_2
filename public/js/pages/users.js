@@ -11,7 +11,7 @@ const TIPOS_DOC = ['Cédula', 'Cédula de extranjería', 'NIT', 'Pasaporte', 'Ot
 export async function mostrar(root, { usuario, parametros, vivo }) {
   // Un permiso por acción: cada botón se muestra solo con el suyo. | EN: One permission per action: each button needs its own.
   const puede = p => usuario.permisos.includes(p);
-  const crear = puede('usuarios.crear'), editar = puede('usuarios.editar'), desactivar = puede('usuarios.desactivar'), seguridad = puede('usuarios.seguridad');
+  const crear = puede('usuarios.crear'), editar = puede('usuarios.editar'), desactivar = puede('usuarios.desactivar'), seguridad = puede('usuarios.seguridad'), reiniciar2fa = puede('usuarios.reiniciar_2fa');
   // 6G: quien solo desbloquea (p. ej. el gerente) ve la lista y el botón de desbloquear. | EN: Unlock-only access.
   const ver = puede('usuarios.ver'), desbloquear = seguridad || puede('usuarios.desbloquear');
   const [matriz, inicial, info, empresasIni] = await Promise.all([api('/admin/permisos').catch(() => ({ roles: [] })), api('/admin/usuarios'), api('/catalogo/info').catch(() => ({})),
@@ -38,7 +38,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
   root.innerHTML = `<div class="page-head"><div><h1>Usuarios</h1><p id="count"></p></div>${crear ? '<div class="acts-fila"><button class="btn" id="solicitudes" type="button">Solicitudes <span class="cuentas-n" id="sol-n" hidden></span></button><button class="btn primary" id="nuevo" type="button">Nuevo usuario</button></div>' : ''}</div>
     <div class="toolbar"><input class="input" id="q" type="search" placeholder="Buscar por nombre, cargo, empresa, correo o teléfono…" aria-label="Buscar usuarios">
       <div id="estados"></div></div>
-    <div class="card"><div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th><th>Usuario</th><th>Rol</th><th>Estado</th><th>Preguntas</th><th>Último acceso</th></tr></thead><tbody id="rows"></tbody></table></div></div>`;
+    <div class="card"><div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th><th>Usuario</th><th>Rol</th><th>Estado</th><th>Preguntas</th><th>Dos pasos</th><th>Último acceso</th></tr></thead><tbody id="rows"></tbody></table></div></div>`;
   const cuerpoTabla = root.querySelector('#rows'), q = root.querySelector('#q'), contador = root.querySelector('#count');
   // Las cuentas no se borran (queda la traza): se desactivan. Por defecto se ven las activas.
   // Estado como lista desplegable (Activas / Inactivas / Todas), igual que en las demás pantallas.
@@ -47,13 +47,18 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
   // Acciones de UNA cuenta (íconos a la izquierda): se usan en la lista y en «Cuentas de la empresa».
   // EN: Actions for ONE account (icons on the left): used in the list and in «Cuentas de la empresa».
   const accionesCuenta = u => `${editar ? botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar a ${u.nombreCorto}`) : ''}${
-    seguridad ? botonIcono('key', 'Restablecer clave', 'data-acc="reset"', `Restablecer la clave de ${u.nombreCorto}`) : ''}${seguridad && u.preguntasCompletas ? botonIcono('shield', 'Reiniciar preguntas', 'data-acc="preguntas"', `Reiniciar las preguntas de seguridad de ${u.nombreCorto}`) : ''}${u.externo || !ver ? '' : botonIcono('file', 'Documentos', 'data-acc="docs"', `Documentos de ${u.nombreCorto}`)}${u.empresa?.tipo === 'contacto' && editar ? botonIcono('users', 'Cambiar personal', 'data-acc="contacto"', `Cambiar el personal de ${u.empresa.nombre}`) : ''}${(u.bloqueadaHasta || u.recuperacionBloqueada) && desbloquear ? botonIcono('unlock', 'Desbloquear', 'data-acc="desbloquear"', `Desbloquear la cuenta de ${u.nombreCorto}`) : ''}${u.id === usuario.id || !desactivar ? ''
+    seguridad ? botonIcono('key', 'Restablecer clave', 'data-acc="reset"', `Restablecer la clave de ${u.nombreCorto}`) : ''}${seguridad && u.preguntasCompletas ? botonIcono('shield', 'Reiniciar preguntas', 'data-acc="preguntas"', `Reiniciar las preguntas de seguridad de ${u.nombreCorto}`) : ''}${reiniciar2fa && u.dosPasos === 'activa' && u.id !== usuario.id ? botonIcono('movil', 'Reiniciar dos pasos', 'data-acc="dos-pasos"', `Reiniciar la verificación en dos pasos de ${u.nombreCorto}`) : ''}${u.externo || !ver ? '' : botonIcono('file', 'Documentos', 'data-acc="docs"', `Documentos de ${u.nombreCorto}`)}${u.empresa?.tipo === 'contacto' && editar ? botonIcono('users', 'Cambiar personal', 'data-acc="contacto"', `Cambiar el personal de ${u.empresa.nombre}`) : ''}${(u.bloqueadaHasta || u.recuperacionBloqueada) && desbloquear ? botonIcono('unlock', 'Desbloquear', 'data-acc="desbloquear"', `Desbloquear la cuenta de ${u.nombreCorto}`) : ''}${u.id === usuario.id || !desactivar ? ''
     : u.activo ? botonIcono('eyeOff', 'Desactivar', 'data-acc="estado" data-peligro', `Desactivar la cuenta de ${u.nombreCorto}`)
     : botonIcono('eye', 'Activar', 'data-acc="estado"', `Activar la cuenta de ${u.nombreCorto}`)}`;
   const estadoCuenta = u => `<span class="badge ${u.activo ? 'ok' : 'danger'}">${u.activo ? 'Activo' : 'Inactivo'}</span> ${u.debeCambiarClave ? '<span class="badge warn">Clave pendiente</span>' : ''}${u.bloqueadaHasta ? ` <span class="badge danger" title="Demasiados intentos fallidos al entrar">Bloqueada hasta las ${esc(hora(u.bloqueadaHasta))}</span>` : ''}${u.recuperacionBloqueada ? ' <span class="badge danger" title="5 intentos fallidos de recuperar la contraseña: se desbloquea aquí">Recuperación bloqueada</span>' : ''}`;
   // 6F: si ya respondió sus 5 preguntas de seguridad. | EN: 6F: whether the 5 security questions are answered.
   const preguntasCuenta = u => (u.preguntasCompletas ? '<span class="badge ok">Completas</span>'
     : '<span class="badge warn" title="Las responderá en su próximo ingreso">Pendientes</span>');
+  // 6I: verificación en dos pasos: activa, pendiente (su rol la exige y aún no la configura) o no.
+  // EN: 6I: two-step verification: active, pending (required, not set up) or none.
+  const dosPasosCuenta = u => (u.dosPasos === 'activa' ? '<span class="badge ok">Activa</span>'
+    : u.dosPasos === 'pendiente' ? '<span class="badge warn" title="Su rol la exige: la configurará en su próximo ingreso">Pendiente</span>'
+    : '<span class="badge" title="Opcional para su rol">No</span>');
   const PAPEL = { titular: 'Titular', contacto: 'Personal' };
   const nombreDe = u => esc(`${u.nombre} ${u.apellidos}`.trim());
 
@@ -87,9 +92,9 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
       <td><div class="prod">${avatar(f.u.nombreCorto, f.u.fotoUrl)}<div><strong>${nombreDe(f.u)}</strong><small>${esc(f.u.email)}</small>
         <small>${[f.u.cargo, f.u.telefono ? formatoTel(f.u.telefono) : ''].filter(Boolean).map(esc).join(' · ') || '<span class="muted">Sin cargo ni teléfono</span>'}</small></div></div></td>
       <td><span class="badge info">${esc(f.u.rolNombre || nombreRol(f.u.rol))}</span>${f.u.externo && !f.u.empresa ? ' <span class="badge warn" title="Edítala y elige su empresa proveedora">Sin empresa</span>' : ''}</td>
-      <td>${estadoCuenta(f.u)}</td><td data-et="Preguntas">${preguntasCuenta(f.u)}</td><td>${esc(fechaHora(f.u.ultimoAcceso))}</td></tr>`
+      <td>${estadoCuenta(f.u)}</td><td data-et="Preguntas">${preguntasCuenta(f.u)}</td><td data-et="Dos pasos">${dosPasosCuenta(f.u)}</td><td>${esc(fechaHora(f.u.ultimoAcceso))}</td></tr>`
       : filaEmpresa(f)).join('')
-      || `<tr><td colspan="6" class="empty">${fEstado.valor() === 'inactivos' && !t ? 'No hay cuentas inactivas.' : 'Sin resultados.'}</td></tr>`;
+      || `<tr><td colspan="7" class="empty">${fEstado.valor() === 'inactivos' && !t ? 'No hay cuentas inactivas.' : 'Sin resultados.'}</td></tr>`;
     if (abierta?.d.open) pintarEmpresa();
   }
   function filaEmpresa(g) {
@@ -101,6 +106,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
       <td><span class="badge info">Proveedor</span></td>
       <td><span class="badge ${inact === n ? 'danger' : 'ok'}">${inact === n ? 'Inactivas' : inact ? `${n - inact} activa(s)` : 'Activas'}</span>${g.cuentas.some(c => c.debeCambiarClave) ? ' <span class="badge warn">Clave pendiente</span>' : ''}${g.cuentas.some(c => c.bloqueadaHasta) ? ' <span class="badge danger">Bloqueada</span>' : ''}${g.cuentas.some(c => c.recuperacionBloqueada) ? ' <span class="badge danger">Recuperación bloqueada</span>' : ''}</td>
       <td>${g.cuentas.every(c => c.preguntasCompletas) ? '<span class="badge ok">Completas</span>' : '<span class="badge warn">Pendientes</span>'}</td>
+      <td>${dosPasosCuenta({ dosPasos: g.cuentas.some(c => c.dosPasos === 'pendiente') ? 'pendiente' : g.cuentas.every(c => c.dosPasos === 'activa') ? 'activa' : 'no' })}</td>
       <td>${esc(fechaHora(ultimo))}</td></tr>`;
   }
 
@@ -300,6 +306,17 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
           await api(`/admin/usuarios/${u.id}`, { method: 'PATCH', body: { activo: !u.activo } });
           mostrarAviso(u.activo ? 'Cuenta desactivada. Sus sesiones abiertas se cerraron.' : 'Cuenta activada'); await recargar();
         } catch (ex) { mostrarAviso(ex.message, 'error'); }
+      })();
+      return;
+    }
+    if (b.dataset.acc === 'dos-pasos') {
+      (async () => {
+        const ok = await confirmar(`Su aplicación y sus códigos de respaldo dejan de servir, se olvidan sus equipos de confianza y se cierran sus sesiones. Si su rol la exige, la configurará de nuevo al entrar. Hazlo solo si confirmaste que es la persona quien perdió el celular.`,
+          { titulo: `¿Reiniciar la verificación en dos pasos de ${u.nombreCorto}?`, aceptar: 'Reiniciar', peligro: true });
+        if (!ok) return;
+        try { await api(`/admin/usuarios/${u.id}/reiniciar-dos-pasos`, { method: 'POST' }); mostrarAviso('Verificación en dos pasos reiniciada. Sus sesiones se cerraron.'); }
+        catch (ex) { mostrarAviso(ex.message, 'error'); }
+        await recargar();
       })();
       return;
     }

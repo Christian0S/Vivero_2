@@ -38,6 +38,9 @@ const ins = async (cl, sql, p) => Object.values((await cl.query(sql + ' RETURNIN
     await idc.query('BEGIN'); await neg.query('BEGIN');
     await neg.query('UPDATE "Repositorio" SET "RepUbi" = $1', [process.env.ARCHIVOS_PRUEBAS_DIR]);
     await idc.query('TRUNCATE "BitacoraSeguridad", "Sesion", "Cuenta" RESTART IDENTITY CASCADE');
+    // 6I: en las pruebas ningún rol exige la verificación en dos pasos (las cuentas de demostración entran solo con la
+    // contraseña); las pruebas de la 6I la exigen cuando la necesitan. | EN: Tests start with no role requiring 2FA.
+    await idc.query('UPDATE "Rol" SET "RolExiDosPas" = false');
     // Las categorías se conservan; los usuarios no. | EN: Categories are kept; users are not.
     await neg.query('UPDATE "Categoria" SET "CatActPor" = NULL');
     // Perfil (se vacía con DELETE) referencia a Archivo: primero se sueltan las referencias a archivos y luego se vacía

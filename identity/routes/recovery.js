@@ -93,8 +93,11 @@ r.post('/recuperacion/completar', async (req, res) => {
     return true;
   });
   if (!usado) return res.status(400).json(ENLACE_MALO);
-  // Cierra todas sus sesiones: entra de nuevo con la contraseña nueva. | EN: Closes all sessions.
+  // Cierra todas sus sesiones: entra de nuevo con la contraseña nueva. Los equipos de confianza (6I) se olvidan; la
+  // verificación en dos pasos sigue: recuperar la contraseña no la salta.
+  // EN: Closes all sessions and forgets trusted devices (6I); two-step verification stays.
   await S.revocarCuenta(db, x.cuenta_id);
+  await require('../lib/two-factor').olvidarEquipos(db, x.cuenta_id);
   await evento(db, req, { cuentaId: x.cuenta_id, email: x.email, tipo: 'recuperacion_completada' });
   res.json({ ok: true });
   avisos.claveCambiada(x.email).catch(() => null);

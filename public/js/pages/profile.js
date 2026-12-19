@@ -1,8 +1,9 @@
 import { api } from '../api.js';
-import { esc, avatar, mostrarAviso, formatoTel, botonIcono, marcarPaginaConCambios, marcarPaginaGuardada, ojosClave, guardarSoloConCambios } from '../ui.js';
+import { esc, avatar, mostrarAviso, confirmar, formatoTel, botonIcono, marcarPaginaConCambios, marcarPaginaGuardada, ojosClave, guardarSoloConCambios } from '../ui.js';
 import { seccionDocumentos } from '../documents.js';
 import { reducirImagen } from '../image.js';
 import { responderPreguntas } from '../security-questions.js';
+import { abrirActivar, abrirCodigosNuevos, abrirDesactivar } from '../two-factor.js';
 // La cuenta de un proveedor es la de su EMPRESA; su «perfil» es el de la persona que hoy la atiende.
 // EN: A supplier account belongs to its COMPANY; its «profile» is the person currently using it.
 export const titulo = u => (!u?.externo ? 'Mi perfil' : u?.empresa?.tipo === 'titular' ? 'Titular' : 'Personal');
@@ -70,11 +71,17 @@ export async function mostrar(root, { usuario, vivo }) {
         <button class="btn" type="button" id="preg-cambiar">Cambiar</button></div>
       <ol class="preg-perfil" id="preg-lista"><li class="muted">Cargando…</li></ol>
     </section>
+    <section class="card card-pad" id="dos-pasos">
+      <h2 style="margin-bottom:.4rem">Verificación en dos pasos</h2>
+      <p class="muted" style="font-size:.9rem">Al entrar, además de la contraseña, se pide un código de 6 dígitos de una aplicación de tu celular.</p>
+      <div class="dp-estado" id="dp-estado"><p class="muted">Cargando…</p></div>
+    </section>
       </div>
     </div>
     ${puedeSubir ? '<section class="card card-pad" style="margin-top:1rem"><h2 style="margin-bottom:.4rem">Mis documentos</h2><div id="docs"></div></section>' : ''}`;
     enlazar();
     cargarPreguntas();
+    cargarDosPasos();
     if (puedeSubir) seccionDocumentos(root.querySelector('#docs'), yo.id);
   };
 
@@ -94,6 +101,34 @@ export async function mostrar(root, { usuario, vivo }) {
     root.querySelector('#preg-cambiar').onclick = async () => {
       try { if (await responderPreguntas({ actuales })) cargarPreguntas(); } catch (ex) { mostrarAviso(ex.message, 'error'); }
     };
+  }
+
+  // 6I: la verificación en dos pasos propia: activarla, códigos de respaldo nuevos, olvidar los equipos de confianza y
+  // desactivarla (si el rol no la exige). | EN: 6I: own two-step verification.
+  async function cargarDosPasos(e = null) {
+    const caja = root.querySelector('#dp-estado');
+    try { e ??= await api('/mis-dos-pasos'); } catch (ex) { caja.innerHTML = `<p class="muted">${esc(ex.message)}</p>`; return; }
+    if (!vivo() || !caja.isConnected) return;
+    const fecha = e.activadaEn ? new Date(e.activadaEn).toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+    caja.innerHTML = e.activa ? `<p><span class="badge ok">Activa</span> <span class="muted">desde el ${esc(fecha)}</span></p>
+        <ul class="dp-datos"><li id="dp-restantes">${e.codigosRestantes === 0 ? '<span class="badge danger">Sin códigos de respaldo</span> Genera otros.'
+          : `Te ${e.codigosRestantes === 1 ? 'queda 1 código' : `quedan ${e.codigosRestantes} códigos`} de respaldo${e.codigosRestantes <= 3 ? ' <span class="badge warn">Quedan pocos</span>' : ''}.`}</li>
+          <li id="dp-equipos">${e.equipos ? `${e.equipos === 1 ? '1 equipo de confianza' : `${e.equipos} equipos de confianza`} (no piden el código por ${e.diasEquipo} días).` : 'Ningún equipo de confianza.'}</li></ul>
+        ${e.exigida ? '<p class="hint">Tu rol la exige: no se puede desactivar.</p>' : ''}
+        <div class="dp-acciones"><button class="btn" type="button" id="dp-codigos">Códigos de respaldo nuevos</button>${e.equipos ? '<button class="btn" type="button" id="dp-olvidar">Olvidar equipos</button>' : ''}${e.exigida ? '' : '<button class="btn danger" type="button" id="dp-desactivar">Desactivar</button>'}</div>`
+      : `<p><span class="badge">No activa</span></p>
+        <p class="muted">${e.exigida ? 'Tu rol la exige: actívala ahora (si no, se te pedirá al entrar).' : 'Es opcional para tu rol, pero protege tu cuenta aunque alguien conozca tu contraseña.'}</p>
+        <div class="dp-acciones"><button class="btn primary" type="button" id="dp-activar">Activar</button></div>`;
+    const accion = (id, fn) => root.querySelector(id)?.addEventListener('click', async () => {
+      try { const r = await fn(); if (r) { if (r.activa !== undefined) cargarDosPasos(r); else cargarDosPasos(); } } catch (ex) { mostrarAviso(ex.message, 'error'); }
+    });
+    accion('#dp-activar', async () => { const r = await abrirActivar(yo.email); if (r) mostrarAviso('Verificación en dos pasos activada'); return r; });
+    accion('#dp-codigos', async () => { const r = await abrirCodigosNuevos(yo.email); if (r) mostrarAviso('Códigos de respaldo nuevos listos'); return r; });
+    accion('#dp-desactivar', async () => { const r = await abrirDesactivar(); if (r) mostrarAviso('Verificación en dos pasos desactivada'); return r; });
+    accion('#dp-olvidar', async () => {
+      if (!(await confirmar('En esos equipos se volverá a pedir el código al entrar.', { titulo: '¿Olvidar tus equipos de confianza?', aceptar: 'Olvidar' }))) return null;
+      const r = await api('/mis-dos-pasos/olvidar-equipos', { method: 'POST' }); mostrarAviso('Equipos de confianza olvidados'); return r;
+    });
   }
 
   let fotoPendiente = null, quitarFoto = false;

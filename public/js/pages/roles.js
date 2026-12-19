@@ -127,7 +127,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
 
     $('#detalle').innerHTML = `<div class="rol-cab">
         <div><h2>${esc(r.etiqueta)}</h2>
-          <p class="rol-badges"><span class="badge ${r.externo ? 'warn' : 'info'}">${r.externo ? 'Externo' : 'Interno'}</span>${r.base ? '<span class="badge">De base</span>' : ''}${r.activo ? '' : '<span class="badge danger">Desactivado</span>'}</p></div>
+          <p class="rol-badges"><span class="badge ${r.externo ? 'warn' : 'info'}">${r.externo ? 'Externo' : 'Interno'}</span>${r.base ? '<span class="badge">De base</span>' : ''}${r.exige_dos_pasos ? '<span class="badge ok">Exige dos pasos</span>' : ''}${r.activo ? '' : '<span class="badge danger">Desactivado</span>'}</p></div>
         ${P.desactivar && !r.base ? `<div class="rol-acciones"><button class="btn ${r.activo ? 'danger' : ''}" type="button" id="estado-rol" ${bloqueo ? `disabled title="${esc(bloqueo)}"` : ''}>${r.activo ? 'Desactivar rol' : 'Activar rol'}</button></div>` : ''}
       </div>
       ${bloqueo && P.desactivar && !r.base ? `<p class="hint muted" id="por-que">${esc(bloqueo)}.</p>` : ''}
@@ -142,6 +142,8 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
         </div>
         <div class="field"><label for="d-des">Descripción</label><textarea class="input" id="d-des" maxlength="200" rows="2" ${editable ? '' : 'disabled'}>${esc(r.descripcion || '')}</textarea></div>
         ${campoTipo(r.externo, editable ? { motivo: tipoFijo } : { fijo: true })}
+        ${r.nombre === EXTERNO ? '' : `<div class="field"><label class="check"><input type="checkbox" id="d-2p" ${r.exige_dos_pasos ? 'checked' : ''} ${editable ? '' : 'disabled'}> Exige verificación en dos pasos</label>
+          <span class="hint">Al entrar, además de la contraseña, pide un código del celular. Quien aún no la tenga la configura en su próximo ingreso.</span></div>`}
         <dl class="rol-datos"><div><dt>Nivel en la jerarquía</dt><dd>${r.nivel}${padre ? ` (bajo ${esc(padre.etiqueta)})` : ''}</dd></div>
           <div><dt>Cuentas activas</dt><dd>${r.nombre === EXTERNO ? 'No se asigna a cuentas' : r.cuentas}</dd></div>
           <div><dt>Identificador</dt><dd><code>${esc(r.nombre)}</code></dd></div></dl>
@@ -178,7 +180,9 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
       e.preventDefault();
       const cuerpo = { etiqueta: f.querySelector('#d-eti').value.trim(), descripcion: f.querySelector('#d-des').value.trim(), externo: tipo() };
       if (r.nombre !== ADMIN) cuerpo.padre = f.querySelector('#d-pad').value || null;
-      const antes = { etiqueta: r.etiqueta, descripcion: r.descripcion || '', externo: r.externo, padre: r.padre ?? null };
+      // 6I: si el rol exige la verificación en dos pasos. | EN: 6I: whether the role requires two-step verification.
+      if (f.querySelector('#d-2p')) cuerpo.exige_dos_pasos = f.querySelector('#d-2p').checked;
+      const antes = { etiqueta: r.etiqueta, descripcion: r.descripcion || '', externo: r.externo, padre: r.padre ?? null, exige_dos_pasos: !!r.exige_dos_pasos };
       for (const k of Object.keys(cuerpo)) if (cuerpo[k] === antes[k]) delete cuerpo[k];
       if (!Object.keys(cuerpo).length) return;
       const boton = $('#guardar-datos'); boton.disabled = true;

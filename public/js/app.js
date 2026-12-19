@@ -248,6 +248,8 @@ async function navegar() {
   try { usuario = await api('/me'); } catch { return; }
   try { await cargarMenu(); } catch (e) { mostrarAviso(e.message, 'error'); }
   shell(); aplicarMarca(); cabecera(); notificaciones(); setInterval(notificaciones, 5 * 60 * 1000);
+  // 6I: un aviso que dejó el ingreso (p. ej. se entró con un código de respaldo). | EN: A notice left by the login page.
+  try { const a = sessionStorage.getItem('aviso:ingreso'); if (a) { sessionStorage.removeItem('aviso:ingreso'); mostrarAviso(a); } } catch {   /* Sin almacenamiento. | EN: No storage. */ }
   // P. ej. tras cambiar la contraseña, el aviso sale enseguida.
   // EN: E.g. after a password change, the notice shows at once.
   window.addEventListener('notificaciones:cambio', notificaciones);

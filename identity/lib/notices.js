@@ -355,5 +355,37 @@ const registroRechazado = (email, nombre, motivo, hasta) => enviar(email, 'tu so
   texto: `Hola, ${nombre}:\n\nRevisaron tu solicitud de cuenta y no fue aprobada.\nMotivo: ${motivo}\nPuedes pedirla de nuevo desde el ${fechaLarga(hasta)}.`,
 }));
 
+// ── Verificación en dos pasos (6I) ── | EN: ── Two-step verification (6I) ──
+const NO_FUISTE = ['¿No fuiste tú?', 'Avísale de inmediato al administrador: alguien podría estar usando tu contraseña.', 'alerta'];
+// cambio: activada, desactivada o reiniciada (por otra persona). | EN: activated, deactivated or reset (by someone else).
+const dosPasos = (email, cambio) => {
+  const cuando = ahora();
+  const t = {
+    activada: ['activaste la verificación en dos pasos', 'Verificación en dos pasos activada', 'Desde ahora, al entrar te pediremos también el código de tu aplicación del celular.'],
+    desactivada: ['desactivaste la verificación en dos pasos', 'Verificación en dos pasos desactivada', 'Desde ahora, para entrar solo se pide tu contraseña.'],
+    reiniciada: ['tu verificación en dos pasos fue reiniciada', 'Tu verificación en dos pasos fue reiniciada', 'El administrador la reinició: tus códigos anteriores ya no sirven y se cerraron tus sesiones. Si tu rol la exige, la configurarás de nuevo al entrar.'],
+  }[cambio];
+  return enviar(email, t[0], () => ({
+    titulo: t[1], resumen: t[2],
+    bloques: [B.parrafo('Hola,'), B.parrafo(t[2]), B.datos([['Cuenta', email], ['Fecha y hora', cuando]]),
+      ...(cambio === 'reiniciada' ? [] : [B.aviso(...NO_FUISTE)]), B.boton('Ingresar al sistema', enlace())],
+    texto: `Hola,\n\n${t[2]}\nCuenta: ${email}\nFecha y hora: ${cuando}\n\n${cambio === 'reiniciada' ? '' : `${NO_FUISTE[0]} ${NO_FUISTE[1]}`}`,
+  }));
+};
+// Se usó un código de respaldo: quedan «restantes». | EN: A backup code was used.
+const respaldoUsado = (email, restantes) => {
+  const cuando = ahora();
+  const quedan = restantes === 0 ? 'Ya no te quedan códigos de respaldo: genera otros en Mi perfil.' : `Te quedan ${restantes} ${restantes === 1 ? 'código' : 'códigos'} de respaldo.`;
+  return enviar(email, 'usaste un código de respaldo', () => ({
+    titulo: 'Usaste un código de respaldo',
+    resumen: `Entraste con un código de respaldo el ${cuando}.`,
+    bloques: [B.parrafo('Hola,'), B.parrafo(`Entraste a tu cuenta con uno de tus códigos de respaldo. Ese código ya no sirve. ${quedan}`),
+      B.datos([['Cuenta', email], ['Fecha y hora', cuando]]),
+      B.parrafo('Si perdiste el celular, entra a Mi perfil y configura de nuevo la verificación en dos pasos.'), B.aviso(...NO_FUISTE)],
+    texto: `Hola,\n\nEntraste a tu cuenta (${email}) con uno de tus códigos de respaldo el ${cuando}. Ese código ya no sirve. ${quedan}\n`
+      + `Si perdiste el celular, entra a Mi perfil y configura de nuevo la verificación en dos pasos.\n\n${NO_FUISTE[0]} ${NO_FUISTE[1]}`,
+  }));
+};
+
 module.exports = { claveTemporal, claveCambiada, prueba, contactoNuevo, contactoCambiado, solicitudPermiso, solicitudRespondida, enlaceRecuperacion, recuperacionConAyuda, recuperacionAdminBloqueada,
-  registroConfirmar, registroCuentaExistente, registroNoPosible, registroRecibido, registroNuevo, registroAprobado, registroRechazado };
+  registroConfirmar, registroCuentaExistente, registroNoPosible, registroRecibido, registroNuevo, registroAprobado, registroRechazado, dosPasos, respaldoUsado };

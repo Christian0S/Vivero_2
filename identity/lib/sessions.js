@@ -55,5 +55,14 @@ async function iniciarFamilia(db, cuentaId, req) {
   return token;
 }
 const revocarCuenta = (db, cuentaId) => db.run('UPDATE "Sesion" SET "SesRev" = true WHERE "SesCueId" = $1 AND NOT "SesRev"', [cuentaId]);
+// Abre la sesión de quien terminó de entrar (con la contraseña y, si aplica, el segundo paso): cookies, último acceso
+// y «login_ok» en la bitácora. u: { id, email, rol, debe_cambiar_clave }.
+// EN: Opens the session of someone who finished logging in: cookies, last access and «login_ok» in the log.
+async function abrirSesion(db, req, res, u, detalle = null) {
+  const refresh = await iniciarFamilia(db, u.id, req);
+  ponerCookies(res, await emitirAcceso(db, u), refresh);
+  await db.run('UPDATE "Cuenta" SET "CueUltAcc" = now() WHERE "CueId" = $1', [u.id]);
+  await require('./events').evento(db, req, { cuentaId: u.id, email: u.email, tipo: 'login_ok', detalle });
+}
 
-module.exports = { huella, nuevoToken, ponerCookies, quitarCookies, permisosDe, rolesConPermiso, emitirAcceso, iniciarFamilia, revocarCuenta, RENOVACION_DIAS, FAMILIA_MAX_DIAS, GRACIA_SEG };
+module.exports = { huella, nuevoToken, ponerCookies, quitarCookies, permisosDe, rolesConPermiso, emitirAcceso, iniciarFamilia, revocarCuenta, abrirSesion, RENOVACION_DIAS, FAMILIA_MAX_DIAS, GRACIA_SEG };

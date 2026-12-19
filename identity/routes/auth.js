@@ -8,6 +8,7 @@ const { evento } = require('../lib/events');
 const avisos = require('../lib/notices');
 const { bloqueadoHasta } = require('../lib/lockout');
 const { exigirSesion } = require('../../shared/auth');
+const D = require('../lib/two-factor');
 
 // Se verifica aunque el correo no exista: mismo tiempo de respuesta.
 // EN: Verified even if the email does not exist: same response time.
@@ -36,10 +37,18 @@ r.post('/login', async (req, res) => {
     await evento(db, req, { cuentaId: u?.id ?? null, email, tipo: 'login_fallido' });
     return res.status(401).json({ error: 'Correo o contraseña incorrectos' });
   }
-  const refresh = await S.iniciarFamilia(db, u.id, req);
-  S.ponerCookies(res, await S.emitirAcceso(db, u), refresh);
-  await db.run('UPDATE "Cuenta" SET "CueUltAcc" = now() WHERE "CueId" = $1', [u.id]);
-  await evento(db, req, { cuentaId: u.id, email, tipo: 'login_ok' });
+  // 6I: con la verificación en dos pasos activa (o exigida por su rol) falta el segundo paso, salvo en un equipo de
+  // confianza. La sesión no se abre todavía: queda un paso pendiente (cookie «desafio»).
+  // EN: 6I: with two-step verification active (or required by the role) a second step is needed, except on a trusted
+  // device. No session yet: a pending challenge is set instead.
+  const v = await D.activa(db, u.id);
+  let detalle = null;
+  if (v && await D.equipoDeConfianza(db, u.id, req)) detalle = 'equipo de confianza';
+  else if (v || await D.exigida(db, u.rol)) {
+    await D.nuevoDesafio(db, u.id, v ? 'codigo' : 'configurar', req, res);
+    return res.json({ ok: true, dosPasos: v ? 'codigo' : 'configurar' });
+  }
+  await S.abrirSesion(db, req, res, u, detalle);
   res.json({ ok: true, debeCambiarClave: u.debe_cambiar_clave });
 });
 
@@ -93,8 +102,10 @@ r.post('/cambiar-clave', exigirSesion(), async (req, res) => {
   if (problema) return res.status(400).json({ error: problema });
   if (nueva === actual) return res.status(400).json({ error: 'La nueva contraseña debe ser distinta de la actual' });
   await db.run('UPDATE "Cuenta" SET "CuePas" = $1, "CueDebCamCla" = false WHERE "CueId" = $2', [await hash(nueva), u.id]);
-  // Cierra todas las sesiones abiertas (otros dispositivos). | EN: Closes every open session (other devices).
+  // Cierra todas las sesiones abiertas (otros dispositivos) y olvida los equipos de confianza (6I).
+  // EN: Closes every open session (other devices) and forgets trusted devices (6I).
   await S.revocarCuenta(db, u.id);
+  await D.olvidarEquipos(db, u.id);
   // Y abre una nueva para quien acaba de cambiarla. | EN: And opens a new one for whoever just changed it.
   const refresh = await S.iniciarFamilia(db, u.id, req);
   S.ponerCookies(res, await S.emitirAcceso(db, { ...u, debe_cambiar_clave: false }), refresh);
@@ -108,5 +119,7 @@ r.post('/cambiar-clave', exigirSesion(), async (req, res) => {
 r.use(require('./recovery'));
 // Registro de empleados desde el ingreso (6H). | EN: Employee sign-up from the login page (6H).
 r.use(require('./register'));
+// Verificación en dos pasos (6I): el segundo paso al entrar y la propia en Mi perfil. | EN: Two-step verification (6I).
+r.use(require('./two-factor').publico);
 
 module.exports = r;

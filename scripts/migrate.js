@@ -9,7 +9,7 @@ const BASES = [
   { nombre: 'identidad', c: cfg.identidad, dir: 'migrations/identity', soloInsercion: ['BitacoraSeguridad', 'Permiso'],
     // Roles: se crean, se editan y se desactivan; un permiso quitado queda inactivo. Nada se borra.
     // EN: Roles: created, edited and deactivated; a removed grant stays inactive. Nothing is deleted.
-    soloColumnas: { Rol: ['RolEti', 'RolDes', 'RolPadNom', 'RolExt', 'RolAct', 'RolActEn', 'RolActPor'], RolPermiso: ['RolPrmAct', 'RolPrmActEn', 'RolPrmActPor'],
+    soloColumnas: { Rol: ['RolEti', 'RolDes', 'RolPadNom', 'RolExt', 'RolAct', 'RolActEn', 'RolActPor', 'RolExiDosPas'], RolPermiso: ['RolPrmAct', 'RolPrmActEn', 'RolPrmActPor'],
       // Solicitudes de permisos (6B): solo se responden o se retiran. | EN: Permission requests: only answered or withdrawn.
       SolicitudPermiso: ['SolPrmEst', 'SolPrmResPor', 'SolPrmResEn', 'SolPrmMot'],
       // Servidor de correo (6C): se edita, nunca se borra. | EN: Mail server (6C): edited, never deleted.
@@ -19,7 +19,11 @@ const BASES = [
       PreguntaSeguridad: ['PreSegTex', 'PreSegAct', 'PreSegActEn', 'PreSegActPor'], CuentaPregunta: ['CuePreAct', 'CuePreDesEn', 'CuePreDesPor'],
       RecuperacionClave: ['RecClaUsaEn', 'RecClaAnuEn'],
       // Solicitudes de cuenta (6H): solo se confirman, se responden o se anulan. | EN: Sign-up requests: only confirmed, answered or voided.
-      SolicitudCuenta: ['SolCueConEn', 'SolCueEst', 'SolCueResPor', 'SolCueResEn', 'SolCueRolNom', 'SolCueCueId', 'SolCueMot'] } },
+      SolicitudCuenta: ['SolCueConEn', 'SolCueEst', 'SolCueResPor', 'SolCueResEn', 'SolCueRolNom', 'SolCueCueId', 'SolCueMot'],
+      // Verificación en dos pasos (6I): la clave secreta y las huellas nunca cambian; solo se activan, se usan o se
+      // retiran. | EN: Two-step verification (6I): secrets and hashes never change; only activated, used or retired.
+      VerificacionDosPasos: ['VerDosActEn', 'VerDosUltPas', 'VerDosRetEn', 'VerDosRetPor', 'VerDosRetMot'], CodigoRespaldo: ['CodResUsaEn', 'CodResRetEn'],
+      DesafioIngreso: ['DesIngInt', 'DesIngUsaEn', 'DesIngAnuEn'], EquipoConfianza: ['EquConRetEn'] } },
   // Archivo: la app puede insertar y leer, y solo marcar como eliminado (nunca borrar ni cambiar la huella)
   // ProductoFoto: igual, y además puede cambiar cuál es la foto principal
   { nombre: 'negocio', c: cfg.negocio, dir: 'migrations/business', soloInsercion: ['Auditoria', 'NotificacionQuitada', 'ProveedorArticuloPrecio'],

@@ -69,6 +69,8 @@ const { verificarOrigen } = require('../shared/auth');
   const preguntas = require('./routes/questions')(db);
   app.use('/api/preguntas', preguntas.banco);
   app.use('/api/mis-preguntas', preguntas.mias);
+  // Verificación en dos pasos propia (6I). | EN: Own two-step verification (6I).
+  app.use('/api/mis-dos-pasos', require('./routes/two-factor')());
   // Mensajes de WhatsApp para proveedores. | EN: WhatsApp messages for suppliers.
   app.use('/api/plantillas', require('./routes/templates')(db));
   // Historial de contacto (interno). | EN: Contact history (internal).

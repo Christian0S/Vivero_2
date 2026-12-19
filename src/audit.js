@@ -45,6 +45,7 @@ const ACCIONES = {
   preguntas_reiniciadas: 'Reinició las preguntas de seguridad de un usuario',
   personal_clave_restablecida: 'Restableció la contraseña del personal de',
   solicitud_cuenta_aprobada: 'Aprobó una solicitud de cuenta', solicitud_cuenta_rechazada: 'Rechazó una solicitud de cuenta',
+  dos_pasos_reiniciada: 'Reinició la verificación en dos pasos de un usuario',
 };
 
 // Eventos de la bitácora de seguridad. | EN: Security log events.
@@ -63,6 +64,10 @@ const EVENTOS = {
   recuperacion_desbloqueada: 'Recuperación de contraseña desbloqueada',
   registro_pedido: 'Pidió una cuenta desde el ingreso', registro_confirmado: 'Confirmó el correo de su solicitud de cuenta',
   registro_aprobado: 'Solicitud de cuenta aprobada', registro_rechazado: 'Solicitud de cuenta rechazada',
+  dos_pasos_activada: 'Activó la verificación en dos pasos', dos_pasos_desactivada: 'Desactivó la verificación en dos pasos',
+  dos_pasos_reiniciada: 'Verificación en dos pasos reiniciada', dos_pasos_ok: 'Completó la verificación en dos pasos',
+  dos_pasos_fallido: 'Código de verificación equivocado', dos_pasos_respaldo_usado: 'Entró con un código de respaldo',
+  dos_pasos_codigos_nuevos: 'Generó códigos de respaldo nuevos', dos_pasos_equipos_olvidados: 'Olvidó sus equipos de confianza',
 };
 
 // Nombre de cada campo del detalle. | EN: Name of each detail field.

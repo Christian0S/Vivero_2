@@ -1774,6 +1774,184 @@ async function comoApp(c, db, sql) {
           await idDb.query('DELETE FROM "ServidorCorreo"'); await srv.cerrar();
         }
       }
+      // ── 6I: verificación en dos pasos ── | EN: ── 6I: two-step verification ──
+      {
+        const T = require('../identity/lib/two-factor');
+        const SEC = require('../identity/lib/secret');
+        const srv = await servidorSmtpFalso({ clave: 'k' });
+        await idDb.query(`INSERT INTO "ServidorCorreo" ("SerCorHos", "SerCorPue", "SerCorUsu", "SerCorCla", "SerCorRem") VALUES ('localhost', $1, 'avisos@vivero.test', $2, '')
+          ON CONFLICT ("SerCorId") DO UPDATE SET "SerCorHos" = 'localhost', "SerCorPue" = EXCLUDED."SerCorPue", "SerCorCla" = EXCLUDED."SerCorCla"`, [srv.puerto, SEC.cifrar('k')]);
+        const emailD = `test-2p-${sufijo}@vivero.test`;
+        let idD = null, rolPrueba = null;
+        try {
+          const correos = para => srv.recibidos.filter(m => m.para.includes(para));
+          const asuntoDe = m => { const s = /^Subject: (.*)$/mi.exec(m?.datos || '')?.[1] || ''; return /=\?utf-8\?B\?/i.test(s) ? s.replace(/=\?utf-8\?B\?([^?]+)\?=/gi, (_, b) => Buffer.from(b, 'base64').toString('utf8')).replace(/\s+/g, ' ') : s; };
+          const esperarCorreo = async (para, re) => { for (let i = 0; i < 60; i++) { if (correos(para).some(m => re.test(asuntoDe(m)))) return true; await pausa(100); } return false; };
+          const cod = (secreto, d = 0) => T.codigoEn(secreto, T.pasoActual() + d);
+          // Un código de la aplicación no sirve dos veces: las pruebas sueltan el último intervalo antes de usar otro.
+          // EN: An app code never works twice: tests release the last step before using another one.
+          const soltar = () => idDb.query('UPDATE "VerificacionDosPasos" SET "VerDosUltPas" = NULL WHERE "VerDosCueId" = $1', [idD]);
+          const copia = f => { const c = new Frasco(); c.c = new Map(f.c); return c; };
+          const VER = (f, codigo, recordar = false) => pedir(f, '/api/auth/dos-pasos/verificar', { method: 'POST', body: { codigo, recordar } });
+          const ev = async tipo => (await idDb.query('SELECT "BitSegDet" FROM "BitacoraSeguridad" WHERE "BitSegCueId" = $1 AND "BitSegTip" = $2 ORDER BY "BitSegId"', [idD, tipo])).rows.map(x => x.detalle);
+
+          // Cuenta de prueba (empleado: la verificación es opcional). | EN: Test account (employee: optional).
+          const nueva = await H(A.frasco, 'POST', '/api/admin/usuarios', { email: emailD, rol: 'empleado', nombre: 'Dora', apellidos: 'Dos Pasos' });
+          idD = nueva.json.id;
+          await idDb.query('UPDATE "Cuenta" SET "CuePas" = (SELECT "CuePas" FROM "Cuenta" WHERE "CueEma" = $1), "CueDebCamCla" = false WHERE "CueId" = $2', ['empleado@vivero.com', idD]);
+          let D = await entrar(emailD);
+          afirmar('6I: sin la verificación activa (y opcional para su rol) entra solo con la contraseña', D.status === 200 && !D.json.dosPasos && D.frasco.c.has('access'));
+          const e0 = (await H(D.frasco, 'GET', '/api/mis-dos-pasos')).json;
+          afirmar('6I: Mi perfil la muestra inactiva y opcional', e0.activa === false && e0.exigida === false && e0.codigosRestantes === 0, JSON.stringify(e0));
+
+          // Activarla desde Mi perfil. | EN: Turn it on from My profile.
+          const ini = (await H(D.frasco, 'POST', '/api/mis-dos-pasos/iniciar')).json;
+          const secreto = String(ini.secreto || '').replace(/\s/g, '');
+          const fila = (await idDb.query('SELECT "VerDosSec", "VerDosActEn" FROM "VerificacionDosPasos" WHERE "VerDosCueId" = $1 ORDER BY "VerDosId" DESC LIMIT 1', [idD])).rows[0];
+          afirmar('6I: activar entrega el QR (SVG), la clave y el enlace para la aplicación; en la base la clave va cifrada y sin activar',
+            /^<svg/.test(ini.qr) && /^[A-Z2-7]{32}$/.test(secreto) && ini.enlace.startsWith('otpauth://totp/') && ini.enlace.includes(encodeURIComponent(emailD)) && ini.enlace.includes(`secret=${secreto}`)
+            && fila.secreto.startsWith('v1:') && !fila.secreto.includes(secreto) && SEC.descifrar(fila.secreto) === secreto && fila.activada_en === null, JSON.stringify({ ...ini, qr: ini.qr?.slice(0, 20) }));
+          const malA = await H(D.frasco, 'POST', '/api/mis-dos-pasos/activar', { codigo: '000000' === cod(secreto) ? '111111' : '000000' });
+          afirmar('6I: con un código equivocado no se activa (400, marca el código) y queda en la bitácora', malA.status === 400 && malA.json.campo === 'codigo' && (await ev('dos_pasos_fallido')).length === 1);
+          const act = await H(D.frasco, 'POST', '/api/mis-dos-pasos/activar', { codigo: cod(secreto) });
+          const codigos = act.json?.codigos || [];
+          const huellas = (await idDb.query('SELECT c."CodResHue" FROM "CodigoRespaldo" c JOIN "VerificacionDosPasos" v ON v."VerDosId" = c."CodResVerDosId" WHERE v."VerDosCueId" = $1', [idD])).rows.map(x => x.huella);
+          afirmar('6I: con el código correcto queda activa y entrega 10 códigos de respaldo; en la base solo sus huellas',
+            act.status === 200 && act.json.activa && codigos.length === 10 && codigos.every(c => /^[a-z2-9]{4}-[a-z2-9]{4}$/.test(c)) && new Set(codigos).size === 10
+            && huellas.length === 10 && !huellas.some(h => codigos.some(c => h.includes(c.replace('-', '')))) && act.json.codigosRestantes === 10, JSON.stringify(act.json));
+          afirmar('6I: le llega «activaste la verificación en dos pasos» y no se puede iniciar otra mientras esté activa',
+            await esperarCorreo(emailD, /activaste la verificación en dos pasos/) && (await H(D.frasco, 'POST', '/api/mis-dos-pasos/iniciar')).status === 409);
+
+          // Al entrar: el segundo paso. | EN: At login: the second step.
+          D = await entrar(emailD);
+          afirmar('6I: con la verificación activa, la contraseña sola no abre la sesión: pide el código (sin cookies de sesión)',
+            D.status === 200 && D.json.dosPasos === 'codigo' && !D.frasco.c.has('access') && !D.frasco.c.has('refresh') && D.frasco.c.has('desafio')
+            && (await H(D.frasco, 'GET', '/api/me')).status === 401);
+          afirmar('6I: un código ya usado (el de la activación) no sirve otra vez', (await VER(D.frasco, cod(secreto))).status === 400);
+          await soltar();
+          const antes = copia(D.frasco);
+          const ok1 = await VER(D.frasco, cod(secreto), true);
+          afirmar('6I: el código correcto abre la sesión y, si lo pide, recuerda el equipo 30 días; queda en la bitácora',
+            ok1.status === 200 && D.frasco.c.has('access') && D.frasco.c.has('equipo') && !D.frasco.c.has('desafio') && (await H(D.frasco, 'GET', '/api/me')).status === 200
+            && (await ev('dos_pasos_ok')).some(x => /aplicación; equipo recordado 30 días/.test(x)) && (await ev('login_ok')).some(x => x === 'con código de la aplicación'), JSON.stringify(ok1.json));
+          await soltar();
+          afirmar('6I: el paso pendiente ya usado no sirve otra vez (hay que volver a la contraseña)', (await VER(antes, cod(secreto))).json?.codigo === 'DESAFIO');
+          const conEquipo = new Frasco(); conEquipo.c.set('equipo', D.frasco.c.get('equipo'));
+          const rEq = await pedir(conEquipo, '/api/auth/login', { method: 'POST', body: { email: emailD, password: CLAVE } });
+          afirmar('6I: en el equipo de confianza entra sin el código; en otro equipo lo pide', rEq.status === 200 && !rEq.json.dosPasos && conEquipo.c.has('access')
+            && (await ev('login_ok')).includes('equipo de confianza') && (await entrar(emailD)).json.dosPasos === 'codigo');
+
+          // Cinco códigos equivocados: de vuelta a la contraseña. | EN: Five wrong codes: back to the password.
+          D = await entrar(emailD);
+          const malos = []; for (let i = 0; i < 5; i++) malos.push((await VER(D.frasco, '12345' + i)).status);
+          await soltar();
+          afirmar('6I: al quinto código equivocado el paso se anula y ni el correcto sirve: hay que escribir de nuevo la contraseña',
+            malos.slice(0, 4).every(s => s === 400) && malos[4] === 401 && (await VER(D.frasco, cod(secreto))).json?.codigo === 'DESAFIO', JSON.stringify(malos));
+
+          // Códigos de respaldo. | EN: Backup codes.
+          D = await entrar(emailD);
+          const rRes = await VER(D.frasco, codigos[0].toUpperCase());
+          afirmar('6I: un código de respaldo también sirve (sin importar mayúsculas), dice cuántos quedan y llega el aviso por correo',
+            rRes.status === 200 && rRes.json.respaldoRestantes === 9 && await esperarCorreo(emailD, /usaste un código de respaldo/) && (await ev('dos_pasos_respaldo_usado')).includes('quedan 9'), JSON.stringify(rRes.json));
+          D = await entrar(emailD);
+          afirmar('6I: un código de respaldo ya usado no sirve otra vez', (await VER(D.frasco, codigos[0])).status === 400);
+          await soltar(); await VER(D.frasco, cod(secreto)); await soltar();
+          const nuevosMal = await H(D.frasco, 'POST', '/api/mis-dos-pasos/codigos', { codigo: codigos[1] });
+          const nuevos = await H(D.frasco, 'POST', '/api/mis-dos-pasos/codigos', { codigo: cod(secreto) });
+          await soltar();
+          // Los fallos de arriba ya suman 10 (frenarían la cuenta): se vuelven antiguos. | EN: Age earlier failures.
+          await idDb.query(`UPDATE "BitacoraSeguridad" SET "BitSegCreEn" = now() - interval '1 hour' WHERE "BitSegCueId" = $1 AND "BitSegTip" = 'dos_pasos_fallido'`, [idD]);
+          const D2 = await entrar(emailD);
+          afirmar('6I: códigos nuevos piden un código de la aplicación (no uno de respaldo); los anteriores dejan de servir',
+            nuevosMal.status === 400 && nuevos.status === 200 && nuevos.json.codigos.length === 10 && nuevos.json.codigosRestantes === 10
+            && (await VER(D2.frasco, codigos[2])).status === 400 && (await VER(D2.frasco, nuevos.json.codigos[0])).status === 200, JSON.stringify([nuevosMal.status, nuevos.status]));
+          await soltar();
+
+          // Freno por cuenta: 10 códigos equivocados en 15 minutos. | EN: Per-account brake.
+          await idDb.query(`INSERT INTO "BitacoraSeguridad" ("BitSegCueId", "BitSegTip") SELECT $1, 'dos_pasos_fallido' FROM generate_series(1, 10)`, [idD]);
+          D = await entrar(emailD);
+          const frenada = await VER(D.frasco, cod(secreto));
+          await idDb.query(`UPDATE "BitacoraSeguridad" SET "BitSegCreEn" = now() - interval '1 hour' WHERE "BitSegCueId" = $1 AND "BitSegTip" = 'dos_pasos_fallido'`, [idD]);
+          afirmar('6I: con 10 códigos equivocados en 15 minutos la cuenta se frena (429), aunque el código sea correcto', frenada.status === 429, JSON.stringify(frenada.json));
+
+          // Olvidar equipos y cambiar la contraseña olvidan los equipos de confianza. | EN: Forgetting trusted devices.
+          D = await entrar(emailD); await soltar(); await VER(D.frasco, cod(secreto), true); await soltar();
+          const eqAntes = (await H(D.frasco, 'GET', '/api/mis-dos-pasos')).json.equipos;
+          const olv = await H(D.frasco, 'POST', '/api/mis-dos-pasos/olvidar-equipos');
+          D = await entrar(emailD); await VER(D.frasco, cod(secreto), true); await soltar();
+          const cambio = await H(D.frasco, 'POST', '/api/auth/cambiar-clave', { actual: CLAVE, nueva: 'OtraClaveSegura2026!' });
+          const vivos = (await idDb.query('SELECT count(*)::int n FROM "EquipoConfianza" WHERE "EquConCueId" = $1 AND "EquConRetEn" IS NULL', [idD])).rows[0].n;
+          await idDb.query('UPDATE "Cuenta" SET "CuePas" = (SELECT "CuePas" FROM "Cuenta" WHERE "CueEma" = $1) WHERE "CueId" = $2', ['empleado@vivero.com', idD]);
+          afirmar('6I: «Olvidar equipos» y cambiar la contraseña dejan sin efecto los equipos de confianza', eqAntes >= 1 && olv.json.equipos === 0 && cambio.status === 200 && vivos === 0, JSON.stringify([eqAntes, olv.json, cambio.status, vivos]));
+
+          // Desactivarla (opcional para su rol). | EN: Turn it off (optional for the role).
+          D = await entrar(emailD); await VER(D.frasco, cod(secreto)); await soltar();
+          const desMal = await H(D.frasco, 'POST', '/api/mis-dos-pasos/desactivar', { clave: 'equivocada' });
+          const des = await H(D.frasco, 'POST', '/api/mis-dos-pasos/desactivar', { clave: CLAVE });
+          const sinD = await entrar(emailD);
+          afirmar('6I: desactivarla pide la contraseña; después entra solo con la contraseña y le llega el aviso',
+            desMal.status === 400 && desMal.json.campo === 'clave' && des.status === 200 && des.json.activa === false && !sinD.json.dosPasos && sinD.frasco.c.has('access')
+            && await esperarCorreo(emailD, /desactivaste la verificación en dos pasos/), JSON.stringify([desMal.json, des.json]));
+
+          // Un rol que la exige. | EN: A role that requires it.
+          const rolN = await H(A.frasco, 'POST', '/api/admin/roles', { etiqueta: `Prueba 2P ${String(sufijo).slice(-5)}`, externo: false });
+          rolPrueba = rolN.json.nombre;
+          const sinPermiso = await H(E.frasco, 'PATCH', `/api/admin/roles/${rolPrueba}`, { exige_dos_pasos: true });
+          const exige = await H(A.frasco, 'PATCH', `/api/admin/roles/${rolPrueba}`, { exige_dos_pasos: true });
+          const externo = await H(A.frasco, 'PATCH', '/api/admin/roles/externo', { exige_dos_pasos: true });
+          const lista = (await H(A.frasco, 'GET', '/api/admin/roles')).json;
+          afirmar('6I: el rol dice si la exige; lo cambia quien edita roles (no Externo, que solo agrupa) y queda en la bitácora',
+            sinPermiso.status === 403 && exige.status === 200 && exige.json.exige_dos_pasos === true && externo.status === 400
+            && lista.find(r => r.nombre === rolPrueba).exige_dos_pasos === true && lista.find(r => r.nombre === 'empleado').exige_dos_pasos === false
+            && (await idDb.query(`SELECT 1 FROM "BitacoraSeguridad" WHERE "BitSegTip" = 'rol_modificado' AND "BitSegDet" LIKE $1`, [`${rolPrueba}: verificación en dos pasos exigida%`])).rowCount === 1,
+            JSON.stringify([sinPermiso.status, exige.status, externo.status]));
+          await H(A.frasco, 'PATCH', `/api/admin/usuarios/${idD}`, { rol: rolPrueba });
+          const dosPasosDe = async () => (await H(A.frasco, 'GET', '/api/admin/usuarios')).json.find(u => u.id === idD)?.dosPasos;
+          afirmar('6I: la lista de usuarios la muestra «pendiente» si su rol la exige y aún no la configura', await dosPasosDe() === 'pendiente'
+            && (await H(A.frasco, 'GET', '/api/admin/usuarios')).json.find(u => u.email === 'empleado@vivero.com').dosPasos === 'no');
+          D = await entrar(emailD);
+          afirmar('6I: si su rol la exige y no la tiene, debe configurarla antes de entrar (sin sesión; el paso de «código» no sirve)',
+            D.json.dosPasos === 'configurar' && !D.frasco.c.has('access') && (await VER(D.frasco, '123456')).json?.codigo === 'DESAFIO');
+          D = await entrar(emailD);
+          const cfgI = (await pedir(D.frasco, '/api/auth/dos-pasos/configurar/iniciar', { method: 'POST' })).json;
+          const sec2 = String(cfgI.secreto || '').replace(/\s/g, '');
+          const cfgMal = await pedir(D.frasco, '/api/auth/dos-pasos/configurar/confirmar', { method: 'POST', body: { codigo: cod(sec2) === '000000' ? '111111' : '000000' } });
+          const cfgOk = await pedir(D.frasco, '/api/auth/dos-pasos/configurar/confirmar', { method: 'POST', body: { codigo: cod(sec2) } });
+          afirmar('6I: la configura al entrar (QR, primer código) y entra con sus 10 códigos de respaldo; queda «activa» en la lista',
+            /^<svg/.test(cfgI.qr) && cfgI.email === emailD && cfgMal.status === 400 && cfgOk.status === 200 && cfgOk.json.codigos.length === 10
+            && (await H(D.frasco, 'GET', '/api/me')).status === 200 && (await ev('dos_pasos_activada')).includes('al entrar (la exige su rol)') && await dosPasosDe() === 'activa', JSON.stringify(cfgOk.json));
+          const desX = await H(D.frasco, 'POST', '/api/mis-dos-pasos/desactivar', { clave: CLAVE });
+          afirmar('6I: si su rol la exige no se puede desactivar', desX.status === 409 && (await H(D.frasco, 'GET', '/api/mis-dos-pasos')).json.exigida === true);
+
+          // Reiniciar la de otra persona. | EN: Reset someone else's.
+          const sesionesAntes = (await idDb.query('SELECT count(*)::int n FROM "Sesion" WHERE "SesCueId" = $1 AND NOT "SesRev"', [idD])).rows[0].n;
+          const rE = await H(E.frasco, 'POST', `/api/admin/usuarios/${idD}/reiniciar-dos-pasos`);
+          const rPropia = await H(A.frasco, 'POST', `/api/admin/usuarios/${A.json?.id || (await H(A.frasco, 'GET', '/api/me')).json.id}/reiniciar-dos-pasos`);
+          const rOk = await H(A.frasco, 'POST', `/api/admin/usuarios/${idD}/reiniciar-dos-pasos`);
+          const vR = (await idDb.query('SELECT "VerDosRetMot", "VerDosRetPor" FROM "VerificacionDosPasos" WHERE "VerDosCueId" = $1 AND "VerDosActEn" IS NOT NULL ORDER BY "VerDosId" DESC LIMIT 1', [idD])).rows[0];
+          const sesionesDespues = (await idDb.query('SELECT count(*)::int n FROM "Sesion" WHERE "SesCueId" = $1 AND NOT "SesRev"', [idD])).rows[0].n;
+          afirmar('6I: reiniciarla pide el permiso usuarios.reiniciar_2fa y nunca la propia', rE.status === 403 && rPropia.status === 403, JSON.stringify([rE.status, rPropia.status, rPropia.json]));
+          afirmar('6I: reiniciada: la configuración queda retirada (no se borra) con quién lo hizo, se cierran sus sesiones, se avisa y queda en la auditoría',
+            rOk.status === 200 && vR.motivo === 'reiniciada' && !!vR.retirada_por && sesionesAntes > 0 && sesionesDespues === 0 && await esperarCorreo(emailD, /tu verificación en dos pasos fue reiniciada/)
+            && (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'dos_pasos_reiniciada'`)).rowCount >= 1 && await dosPasosDe() === 'pendiente'
+            && (await H(A.frasco, 'POST', `/api/admin/usuarios/${idD}/reiniciar-dos-pasos`)).status === 409, JSON.stringify([rOk.json, vR, sesionesAntes, sesionesDespues]));
+          afirmar('6I: tras el reinicio, como su rol la exige, la configura de nuevo al entrar', (await entrar(emailD)).json.dosPasos === 'configurar');
+
+          afirmar('6I: nada se borra: la app no puede borrar configuraciones ni códigos, ni cambiar la clave secreta o una huella',
+            !(await comoApp(cfg.identidad, cfg.identidad.database, 'DELETE FROM "VerificacionDosPasos"')).ok && !(await comoApp(cfg.identidad, cfg.identidad.database, 'DELETE FROM "CodigoRespaldo"')).ok
+            && !(await comoApp(cfg.identidad, cfg.identidad.database, `UPDATE "VerificacionDosPasos" SET "VerDosSec" = 'x'`)).ok && !(await comoApp(cfg.identidad, cfg.identidad.database, `UPDATE "CodigoRespaldo" SET "CodResHue" = 'x'`)).ok
+            && !(await comoApp(cfg.identidad, cfg.identidad.database, `UPDATE "EquipoConfianza" SET "EquConHue" = 'x'`)).ok);
+          const seg = (await H(A.frasco, 'GET', '/api/auditoria/seguridad?limite=300')).json.filas;
+          afirmar('6I: la bitácora se lee en palabras', ['Activó la verificación en dos pasos', 'Completó la verificación en dos pasos', 'Código de verificación equivocado', 'Entró con un código de respaldo',
+            'Generó códigos de respaldo nuevos', 'Desactivó la verificación en dos pasos', 'Verificación en dos pasos reiniciada', 'Olvidó sus equipos de confianza']
+            .every(t => seg.some(f => f.accion_texto === t)), JSON.stringify([...new Set(seg.map(f => f.accion_texto))]));
+        } finally {
+          // La cuenta y el rol de prueba no quedan activos. | EN: The test account and role are deactivated.
+          if (idD) await H(A.frasco, 'PATCH', `/api/admin/usuarios/${idD}`, { activo: false });
+          if (rolPrueba) await H(A.frasco, 'PATCH', `/api/admin/roles/${rolPrueba}`, { activo: false });
+          await idDb.query('DELETE FROM "ServidorCorreo"'); await srv.cerrar();
+        }
+      }
       const propios = {}; for (const [rol, frasco] of Object.entries(roles)) propios[rol] = (await H(frasco, 'PATCH', '/api/me', { telefono: '3151112233' })).status;
       afirmar('todos los roles actualizan su propio perfil', Object.values(propios).every(s => s === 200), JSON.stringify(propios));
       for (const frasco of Object.values(roles)) await H(frasco, 'PATCH', '/api/me', { telefono: '' });

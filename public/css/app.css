@@ -915,3 +915,28 @@ label.radio input { width: 1.1rem; height: 1.1rem; accent-color: var(--brand-600
 .sol-aviso { justify-self: start; white-space: normal; margin: 0; }
 .sol-hist { margin: 0; font-size: .85rem; }
 .sol-vacia { padding: .8rem 0; }
+/* 6I: verificación en dos pasos (ingreso, Mi perfil y ventanas). | EN: 6I: two-step verification. */
+.auth-form .check, .dlg-dp .check, .rol-form .check { display: flex; align-items: center; gap: .5rem; font-size: .9rem; font-weight: 500; cursor: pointer; }
+.auth-form button.back, button.link { justify-self: start; background: none; border: 0; padding: 0; font: inherit; color: var(--brand-600); cursor: pointer; }
+.auth-form button.back { font-size: .9rem; font-weight: 600; }
+button.link { font-weight: 600; text-align: center; }
+button.link:hover, .auth-form button.back:hover { text-decoration: underline; }
+.dp-input { font-size: 1.25rem; letter-spacing: .25em; text-align: center; font-variant-numeric: tabular-nums; }
+.dp-pasos { margin: 0; padding-left: 1.2rem; display: grid; gap: .3rem; font-size: .9rem; }
+.dp-qr { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin: .8rem 0; }
+.dp-qr-img { flex: none; width: 176px; height: 176px; padding: 8px; background: #fff; border-radius: 12px; border: 1px solid var(--border); }
+.dp-qr-img svg { display: block; width: 100%; height: 100%; }
+.dp-qr-txt { flex: 1 1 180px; min-width: 0; display: grid; gap: .4rem; }
+.dp-qr-txt p { margin: 0; font-size: .88rem; }
+.dp-clave code { display: inline-block; padding: .3rem .5rem; border-radius: 8px; background: var(--surface-2); font-size: .95rem; letter-spacing: .06em; word-break: normal; overflow-wrap: normal; }
+.dp-qr-acc { display: flex; flex-wrap: wrap; gap: .4rem; }
+.dp-codigos { margin: .6rem 0; padding: .8rem 1rem .8rem 2.2rem; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem 1.6rem; border-radius: 12px; background: var(--surface-2); }
+.dp-codigos code { font-size: 1rem; letter-spacing: .05em; }
+.dp-codigos-acc { display: flex; gap: .5rem; margin: 0; }
+.dp-estado { display: grid; gap: .6rem; margin-top: .8rem; }
+.dp-estado p { margin: 0; }
+.dp-datos { margin: 0; padding-left: 1.1rem; display: grid; gap: .25rem; font-size: .9rem; }
+.dp-acciones { display: flex; flex-wrap: wrap; gap: .5rem; }
+.dlg.dlg-dp { width: min(560px, calc(100vw - 2rem)); }
+.dlg-dp form { display: grid; gap: 1rem; }
+@media (max-width: 420px) { .dp-codigos { grid-template-columns: minmax(0, 1fr); } .dp-qr { justify-content: center; } }

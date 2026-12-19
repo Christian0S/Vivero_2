@@ -24,7 +24,7 @@ const texto = (v, max) => String(v ?? '').trim().replace(/\s+/g, ' ').slice(0, m
 const LISTA = `WITH RECURSIVE cadena AS (
     SELECT "RolNom" AS n, 1 AS nivel FROM "Rol" WHERE "RolPadNom" IS NULL
     UNION ALL SELECT x."RolNom", c.nivel + 1 FROM "Rol" x JOIN cadena c ON x."RolPadNom" = c.n)
-  SELECT r."RolNom", r."RolEti", r."RolDes", r."RolPadNom", r."RolExt", r."RolBas", r."RolAct", c.nivel,
+  SELECT r."RolNom", r."RolEti", r."RolDes", r."RolPadNom", r."RolExt", r."RolBas", r."RolAct", r."RolExiDosPas", c.nivel,
     (SELECT COUNT(*)::int FROM "Cuenta" k WHERE k."CueRolNom" = r."RolNom" AND k."CueAct") AS cuentas,
     (SELECT COUNT(*)::int FROM "Rol" h WHERE h."RolPadNom" = r."RolNom" AND h."RolAct") AS hijos
   FROM "Rol" r JOIN cadena c ON c.n = r."RolNom"`;
@@ -100,7 +100,7 @@ r.patch('/roles/:nombre', exigirPermiso('roles.editar', 'roles.desactivar'), asy
   const actual = await uno(req.params.nombre);
   if (!actual) return res.status(404).json({ error: 'El rol no existe' });
   const b = req.body || {}, cambios = {}, detalle = [];
-  if (['etiqueta', 'descripcion', 'padre', 'externo'].some(k => k in b) && !tiene(req.usuario, 'roles.editar')) return res.status(403).json({ error: 'No tienes permiso para editar roles' });
+  if (['etiqueta', 'descripcion', 'padre', 'externo', 'exige_dos_pasos'].some(k => k in b) && !tiene(req.usuario, 'roles.editar')) return res.status(403).json({ error: 'No tienes permiso para editar roles' });
   if ('activo' in b && !tiene(req.usuario, 'roles.desactivar')) return res.status(403).json({ error: 'No tienes permiso para desactivar o activar roles' });
   if ('etiqueta' in b) {
     const etiqueta = texto(b.etiqueta, 41), mal = await revisarEtiqueta(etiqueta, actual.nombre);
@@ -111,6 +111,13 @@ r.patch('/roles/:nombre', exigirPermiso('roles.editar', 'roles.desactivar'), asy
     const d = texto(b.descripcion, 201);
     if (d.length > 200) return res.status(400).json({ error: 'La descripción admite hasta 200 caracteres' });
     if (d !== actual.descripcion) { cambios.RolDes = d; detalle.push('descripción'); }
+  }
+  // 6I: si el rol exige la verificación en dos pasos. Rige en el próximo ingreso de cada persona con ese rol.
+  // EN: 6I: whether the role requires two-step verification; applies at each person's next login.
+  if ('exige_dos_pasos' in b && b.exige_dos_pasos !== actual.exige_dos_pasos) {
+    if (typeof b.exige_dos_pasos !== 'boolean') return res.status(400).json({ error: 'Indica si el rol exige la verificación en dos pasos' });
+    if (actual.nombre === ROL_BASE.EXTERNO) return res.status(400).json({ error: 'Externo solo agrupa a los roles externos: no se asigna a cuentas' });
+    cambios.RolExiDosPas = b.exige_dos_pasos; detalle.push(`verificación en dos pasos ${b.exige_dos_pasos ? 'exigida' : 'opcional'}`);
   }
   let externo = actual.externo;
   if ('externo' in b && b.externo !== actual.externo) {

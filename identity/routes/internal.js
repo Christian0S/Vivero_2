@@ -27,6 +27,8 @@ r.use(require('./audit'));
 r.use(require('./questions'));
 // Solicitudes de cuenta desde el ingreso (6H). | EN: Sign-up requests from the login page (6H).
 r.use(require('./account-requests'));
+// Reiniciar la verificación en dos pasos de otra persona (6I). | EN: Reset someone's two-step verification (6I).
+r.use(require('./two-factor').interno);
 // Menú (6E): los roles activos con sus permisos efectivos, para la vista previa. Externo no se asigna (solo agrupa).
 // EN: Menu (6E): active roles with their effective permissions, for the preview. Externo only groups roles.
 r.get('/menu/roles', exigirPermiso('menu.organizar'), async (req, res) => {
@@ -86,7 +88,10 @@ r.get('/cuentas', exigirPermiso('usuarios.ver', 'usuarios.desbloquear'), async (
       (SELECT count(*) FROM "CuentaPregunta" q JOIN "PreguntaSeguridad" p ON p."PreSegId" = q."CuePrePreId" AND p."PreSegAct"
         WHERE q."CuePreCueId" = c."CueId" AND q."CuePreAct") = 5 AS "preguntasCompletas",
       -- 6G: su recuperación de contraseña quedó detenida tras 5 fallos. | EN: Recovery stopped after 5 failures.
-      ${R.bloqueadaSql('c."CueId"')} AS "recuperacionBloqueada"
+      ${R.bloqueadaSql('c."CueId"')} AS "recuperacionBloqueada",
+      -- 6I: activa, pendiente (su rol la exige y aún no la configura) o no. | EN: active, pending (required) or none.
+      CASE WHEN EXISTS (SELECT 1 FROM "VerificacionDosPasos" v WHERE v."VerDosCueId" = c."CueId" AND v."VerDosActEn" IS NOT NULL AND v."VerDosRetEn" IS NULL) THEN 'activa'
+        WHEN r."RolExiDosPas" THEN 'pendiente' ELSE 'no' END AS "dosPasos"
     FROM "Cuenta" c JOIN "Rol" r ON r."RolNom" = c."CueRolNom" ORDER BY lower("CueEma")`)));
 
 // Quita el bloqueo por intentos fallidos sin esperar los 15 minutos y, desde la 6G, también reabre la recuperación de
