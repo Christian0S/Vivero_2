@@ -13,7 +13,7 @@ const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const MODULOS = {
   producto: 'Inventario', proveedor: 'Proveedores', categoria: 'Categorías', usuario: 'Usuarios', perfil: 'Perfil',
   parametro: 'Parámetros y empresa', repositorio: 'Repositorios', unidad_medida: 'Unidades de medida', plantilla: 'Mensajes de WhatsApp', menu: 'Menú',
-  pregunta_seguridad: 'Preguntas de seguridad', rol: 'Roles y permisos',
+  pregunta_seguridad: 'Preguntas de seguridad', rol: 'Roles y permisos', orden: 'Órdenes de compra',
   sistema: 'Sistema', auditoria: 'Auditoría', '': 'Sin módulo (datos anteriores)',
 };
 
@@ -34,6 +34,7 @@ const ACCIONES = {
   permiso_rechazada: 'Rechazó una solicitud de permiso', solicitud_permiso: 'Pidió permisos', solicitud_respondida: 'Respondió una solicitud de permiso',
   documento_subido: 'Subió un documento de un usuario', documento_quitado: 'Quitó un documento de un usuario',
   perfil_actualizado: 'Actualizó su perfil', foto_actualizada: 'Cambió su foto de perfil', foto_eliminada: 'Quitó su foto de perfil',
+  orden_creada: 'Creó un pedido (borrador)', orden_modificada: 'Modificó un pedido en borrador', orden_anulada: 'Anuló un pedido',
   parametro_modificado: 'Cambió un parámetro', imagen_cambiada: 'Cambió una imagen de la empresa', redes_sociales: 'Cambió las redes sociales de la empresa', correo_configurado: 'Configuró el servidor de correo',
   repositorio_creado: 'Creó un repositorio de archivos', repositorio_modificado: 'Modificó un repositorio de archivos',
   repositorio_eliminado: 'Eliminó un repositorio de archivos', repositorio_restaurado: 'Restauró un repositorio de archivos',
@@ -88,7 +89,8 @@ const CAMPOS = {
   formato: 'Formato', pestana: 'Pestaña', filtros: 'Filtros', filas: 'Filas', huella: 'Huella SHA-256', archivo: 'Archivo', cambios: 'Cambios',
   opciones: 'Opciones', orden: 'Orden', publico: 'En el catálogo', valor: 'Valor', clave: 'Parámetro', solicitud: 'Solicitud', servidor: 'Servidor',
   puerto: 'Puerto', remitente: 'Remitente', principal: 'Principal', foto: 'Foto', nueva_principal: 'Nueva foto principal', reemplaza: 'Reemplaza',
-  pregunta: 'Pregunta', imagen: 'Imagen', cambio: 'Cambio', otorgar: 'Agregó', pedidos: 'Pedidos para aprobar', solicitados: 'Pedidos para aprobar',
+  pregunta: 'Pregunta', imagen: 'Imagen', cambio: 'Cambio', numero: 'Número', productos: 'Productos', total: 'Total', fecha_entrega: 'Entrega deseada',
+  precios_cambiados: 'Con precio cambiado', agregados: 'Productos agregados', quitados: 'Productos quitados', estado: 'Estado', otorgar: 'Agregó', pedidos: 'Pedidos para aprobar', solicitados: 'Pedidos para aprobar',
 };
 // Campos internos que no aportan a quien lee (ids técnicos, rutas de archivo).
 // EN: Internal fields hidden from readers.
@@ -101,7 +103,7 @@ const eventoTexto = t => EVENTOS[t] || humano(t);
 // Un valor para leer: números con separador de miles, sí/no, listas, personas por su nombre.
 // EN: A readable value: thousands separators, yes/no, lists, people by name.
 // Listas que no son un cambio [antes, después] aunque tengan dos elementos. | EN: Lists that are not [before, after].
-const LISTAS = new Set(['proveedores', 'categorias', 'permisos', 'quitar', 'agregar', 'otorgar', 'pedidos', 'solicitados', 'carpetas', 'grupos_creados', 'grupos_renombrados', 'grupos_desactivados',
+const LISTAS = new Set(['proveedores', 'categorias', 'permisos', 'quitar', 'agregar', 'otorgar', 'pedidos', 'solicitados', 'productos', 'precios_cambiados', 'agregados', 'quitados', 'carpetas', 'grupos_creados', 'grupos_renombrados', 'grupos_desactivados',
   'grupos_activados', 'pantallas_movidas', 'grupos_reordenados']);
 // Valores guardados como clave que se muestran en palabras. | EN: Values stored as keys, shown as words.
 const VALORES = { pestana: { cambios: 'Cambios', seguridad: 'Seguridad' }, formato: { excel: 'Excel', pdf: 'PDF' } };
@@ -209,7 +211,7 @@ function registroTexto(f, nombres) {
   if (n) return n;
   try {
     const d = JSON.parse(f.detalle);
-    if (d && typeof d === 'object') return d.nombre && !Array.isArray(d.nombre) ? String(d.nombre) : d.empresa ? String(d.empresa) : d.titulo ? String(d.titulo) : d.codigo ? String(d.codigo) : d.rol ? String(d.rol) : d.pregunta ? String(d.pregunta) : '';
+    if (d && typeof d === 'object') return d.nombre && !Array.isArray(d.nombre) ? String(d.nombre) : d.numero && d.proveedor ? `${d.numero} · ${d.proveedor}` : d.empresa ? String(d.empresa) : d.titulo ? String(d.titulo) : d.codigo ? String(d.codigo) : d.rol ? String(d.rol) : d.pregunta ? String(d.pregunta) : '';
   } catch { /* texto libre | EN: free text */ }
   return '';
 }

@@ -802,7 +802,7 @@ label.radio input { width: 1.1rem; height: 1.1rem; accent-color: var(--brand-600
 .perm-cab { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin: 1.6rem 0 .75rem; padding-top: 1.2rem; border-top: 1px solid var(--border); }
 .perm-titulo { margin: 0; font-size: 1.05rem; }
 .perm-tabla td small { display: block; margin-top: .2rem; }
-/* El nombre del permiso necesita ancho: celdas más compactas y la primera columna con mínimo. | EN: Room for the permission name. */
+/* El nombre del permiso necesita ancho: celdas compactas y la primera columna con mínimo. | EN: Room for the name. */
 .perm-tabla :is(th, td) { padding-inline: .7rem; }
 .perm-tabla td:first-child { min-width: 12rem; }
 /* Pedidos que esperan aprobación y contador de la pestaña. | EN: requests awaiting approval and tab counter. */
@@ -985,3 +985,22 @@ button.link:hover, .auth-form button.back:hover { text-decoration: underline; }
 /* Catálogo: aviso sin conexión y «Ver más» en el celular. | EN: Catalog: offline notice and «Ver más» on phones. */
 .aviso-conexion { position: sticky; top: 0; z-index: 50; padding: .7rem 1rem; text-align: center; font-weight: 600; background: var(--warn-bg); color: var(--warn); border-bottom: 1px solid var(--warn); }
 .ver-mas { grid-column: 1 / -1; display: flex; justify-content: center; padding: .5rem 0 1rem; }
+
+/* Órdenes de compra: armado del pedido, resultados de búsqueda y totales. | EN: Purchase orders. */
+.dlg.wide.pedido-dlg { width: min(1080px, calc(100vw - 2rem)); }
+.pedido-buscar { display: grid; gap: .35rem; margin-bottom: 1rem; }
+.pedido-buscar > label { font-weight: 600; font-size: .9rem; }
+.pedido-resultados { display: grid; gap: .4rem; max-height: 17rem; overflow-y: auto; padding-right: .2rem; }
+.pedido-resultados:empty { display: none; }
+.pedido-sugeridos { margin: .2rem 0 0; font-size: .85rem; }
+.pedido-opcion { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: 10px; }
+.pedido-editor-tabla :is(th, td) { padding-inline: .6rem; vertical-align: top; }
+.pedido-editor-tabla select.input { min-width: 12rem; }
+.pedido-editor-tabla .pd-num { width: 8rem; }
+.pedido-editor-tabla .pd-cat { display: block; margin-top: .25rem; font-size: .78rem; }
+.pedido-resumen h3 { margin: 1rem 0 .4rem; font-size: 1rem; }
+.pedido-resumen ul { margin: 0; padding-left: 1.2rem; display: grid; gap: .25rem; }
+.pedido-totales { display: grid; grid-template-columns: auto auto; justify-content: end; gap: .25rem 1.5rem; margin: 1rem 0 0; }
+.pedidos-tabla td:first-child { min-width: 7.5rem; } .pedidos-tabla td:first-child strong { white-space: nowrap; }
+.pedidos-tabla td:nth-child(2) { min-width: 9rem; }
+.pedido-totales dt { color: var(--muted); } .pedido-totales dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }

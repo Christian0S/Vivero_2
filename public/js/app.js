@@ -18,6 +18,7 @@ const PANTALLAS = {
   parametros: () => import('./pages/settings.js'),
   empresa: () => import('./pages/company.js'),
   unidades: () => import('./pages/units.js'),
+  ordenes: () => import('./pages/orders.js'),
   correo: () => import('./pages/mail.js'),
   repositorios: () => import('./pages/repositories.js'),
   auditoria: () => import('./pages/audit.js'),

@@ -63,6 +63,11 @@ const COLUMNAS = {
     orden_item: { id: 'OrdComDetId', orden_id: 'OrdComDetOrdComId', producto_id: 'OrdComDetProId', descripcion: 'OrdComDetDes', cantidad: 'OrdComDetCan', valor_unitario: 'OrdComDetValUni' },
     calificacion: { id: 'CalPrvId', orden_id: 'CalPrvOrdComId', proveedor_id: 'CalPrvPrvId', puntaje: 'CalPrvPun', puntualidad: 'CalPrvPnt', calidad: 'CalPrvCal', comentario: 'CalPrvCom', calificado_por: 'CalPrvCalPor', creada_en: 'CalPrvCreEn' },
     proveedor_desempeno: { proveedor_id: 'PrvDesPrvId', promedio: 'PrvDesPro', n: 'PrvDesCan' },
+    // Pedidos (órdenes de compra). | EN: Purchase orders.
+    pedido: { id: 'PedId', numero: 'PedNum', prefijo: 'PedPre', proveedor_id: 'PedPrvId', estado: 'PedEst', fecha_entrega: 'PedFecEnt', nota: 'PedNot', creado_en: 'PedCreEn',
+      creado_por: 'PedCrePor', actualizado_en: 'PedActEn', actualizado_por: 'PedActPor', anulado_en: 'PedAnuEn', anulado_por: 'PedAnuPor', anulado_motivo: 'PedAnuMot' },
+    pedido_detalle: { id: 'PedDetId', pedido_id: 'PedDetPedId', producto_id: 'PedDetProId', articulo_id: 'PedDetPrvArtId', cantidad: 'PedDetCan', precio: 'PedDetPreUni',
+      precio_catalogo: 'PedDetPreCat', pct_iva: 'PedDetPctIva', orden: 'PedDetOrd' },
   },
 };
 

@@ -50,7 +50,7 @@ const ins = async (cl, sql, p) => Object.values((await cl.query(sql + ' RETURNIN
     await neg.query('TRUNCATE "ProductoFoto", "UsuarioDocumento"');
     await neg.query('UPDATE "Perfil" SET "PerFotId" = NULL');
     await neg.query('DELETE FROM "Archivo"');
-    await neg.query('TRUNCATE "ContactoProveedor", "SolicitudCategoria", "Auditoria", "NotificacionQuitada", "CalificacionProveedor", "OrdenCompraDetalle", "OrdenCompra", "ProductoCaracteristica", "ProductoFoto", "UsuarioDocumento", "Abastecimiento", "Producto", "ProveedorArticuloPrecio", "ProveedorArticulo", "ProveedorCategoria", "ProveedorContacto", "Proveedor" RESTART IDENTITY');
+    await neg.query('TRUNCATE "PedidoDetalle", "Pedido", "ContactoProveedor", "SolicitudCategoria", "Auditoria", "NotificacionQuitada", "CalificacionProveedor", "OrdenCompraDetalle", "OrdenCompra", "ProductoCaracteristica", "ProductoFoto", "UsuarioDocumento", "Abastecimiento", "Producto", "ProveedorArticuloPrecio", "ProveedorArticulo", "ProveedorCategoria", "ProveedorContacto", "Proveedor" RESTART IDENTITY');
     // Archivo (no se vacía con TRUNCATE) lo referencia. | EN: Archivo (not emptied with TRUNCATE) references it.
     await neg.query('DELETE FROM "Perfil"');
     // Logo, fondo y banner: sus archivos se acaban de vaciar.

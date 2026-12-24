@@ -54,6 +54,7 @@ alComprobarSesion((req, u, token) => guardia.comprobar(req, u, token));
   // Pantallas que salieron de Parámetros. | EN: Screens split out of Settings.
   app.use('/api/empresa', require('./routes/company')(db));
   app.use('/api/unidades', require('./routes/units')(db));
+  app.use('/api/ordenes', require('./routes/orders')(db));
   app.use('/api/notificaciones', require('./routes/notifications')(db));
   app.use('/api/admin', require('./routes/admin')(db));
   app.use('/api/catalogo', require('./routes/catalog')(db));   // Público. | EN: Public.

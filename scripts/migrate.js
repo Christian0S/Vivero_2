@@ -45,6 +45,9 @@ const BASES = [
       // Unidades de medida: se crean y se editan; no se desactivan ni se borran.
       // EN: Units of measure: created and edited; never deactivated or deleted.
       UnidadMedida: ['UniMedNom', 'UniMedAbr', 'UniMedActEn', 'UniMedActPor'],
+      // Pedidos: no se borran; número, prefijo y proveedor no cambian. Las líneas de un borrador sí se editan.
+      // EN: Orders are never deleted; number, prefix and supplier never change. Draft lines can be edited.
+      Pedido: ['PedEst', 'PedFecEnt', 'PedNot', 'PedActEn', 'PedActPor', 'PedAnuEn', 'PedAnuPor', 'PedAnuMot'],
       ProveedorArticulo: ['PrvArtCatId', 'PrvArtNom', 'PrvArtDes', 'PrvArtUniMedId', 'PrvArtPreUni', 'PrvArtImaArc', 'PrvArtAct', 'PrvArtActEn', 'PrvArtActPor'],
       ProveedorContacto: ['PrvConHas', 'PrvConFinPor', 'PrvConNom', 'PrvConApe', 'PrvConTel', 'PrvConEma', 'PrvConTipDoc', 'PrvConNumDoc', 'PrvConCar', 'PrvConCiu', 'PrvConDir'] },
     avisos: [{ titulo: 'Productos con un proveedor que no es de su categoría (edítalos desde Inventario)',

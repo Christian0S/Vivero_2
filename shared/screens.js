@@ -11,7 +11,7 @@ const PANTALLAS = [
   { ruta: 'dashboard', titulo: 'Inicio', icono: 'home', permiso: 'dashboard.ver', grupo: null },
   { ruta: 'inventario', titulo: 'Inventario', icono: 'box', permiso: 'inventario.ver', grupo: 'op' },
   { ruta: 'proveedores', titulo: 'Proveedores', icono: 'truck', permiso: 'proveedores.ver', grupo: 'op' },
-  { ruta: 'ordenes', titulo: 'Órdenes de compra', icono: 'cart', permiso: 'ordenes.ver', grupo: 'op', pronto: true },
+  { ruta: 'ordenes', titulo: 'Órdenes de compra', icono: 'cart', permiso: 'ordenes.ver', grupo: 'op' },
   { ruta: 'recepcion', titulo: 'Recepción de pedidos', icono: 'cart', permiso: 'recepcion.ver', grupo: 'op', pronto: true },
   { ruta: 'usuarios', titulo: 'Usuarios', icono: 'users', permiso: ['usuarios.ver', 'usuarios.desbloquear'], grupo: 'personal' },
   { ruta: 'categorias', titulo: 'Categorías', icono: 'tag', permiso: 'categorias.ver', grupo: 'config' },

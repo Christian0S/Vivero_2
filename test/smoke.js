@@ -1451,7 +1451,7 @@ async function comoApp(c, db, sql) {
           mA.grupos.find(g => g.nombre === 'Configuración')?.pantallas.some(p => p.ruta === 'menu' && p.titulo === 'Menú') && !rutas(mG).includes('menu') && rutas(mG).includes('inventario')
           && mP.grupos.length === 1 && mP.grupos[0].nombre === 'Mi empresa' && ['mi-empresa', 'perfil'].every(r => rutas(mP).includes(r)) && !rutas(mP).includes('inventario')
           && !rutas(mA).includes('mi-empresa'), JSON.stringify(mP));
-        afirmar('6E: las que vienen después llegan marcadas «Pronto»', mA.grupos.flatMap(g => g.pantallas).find(p => p.ruta === 'ordenes')?.pronto === true);
+        afirmar('6E: las que vienen después llegan marcadas «Pronto»', mA.grupos.flatMap(g => g.pantallas).find(p => p.ruta === 'recepcion')?.pronto === true && mA.grupos.flatMap(g => g.pantallas).find(p => p.ruta === 'ordenes')?.pronto !== true);
         const cfg0 = (await MN(A.frasco, 'GET', '/configuracion')).json;
         const gid = n => cfg0.grupos.find(g => g.nombre === n).id;
         afirmar('6E: la configuración trae el menú de hoy (Inicio arriba y 5 grupos), las pantallas con su permiso y los roles con sus permisos efectivos',
@@ -2983,6 +2983,86 @@ async function comoApp(c, db, sql) {
       afirmar('5D: la base exige el texto en los WhatsApp y la nota en lo anotado a mano', !(await comoApp(cfg.negocio, cfg.negocio.database, `INSERT INTO "ContactoProveedor" ("ConPrvPrvId", "ConPrvMed") VALUES (${prv.id}, 'llamada')`)).ok);
     }
 
+    console.log('\n── 7A: órdenes de compra ──');
+    {
+      const OR = (frasco, metodo, ruta = '', body) => pedir(frasco, `/api/ordenes${ruta}`, { method: metodo, body });
+      afirmar('7A: el empleado no ve las órdenes de compra ni sus opciones (403); el gerente sí', (await OR(E.frasco, 'GET')).status === 403
+        && (await OR(E.frasco, 'GET', '/opciones')).status === 403 && (await OR(G2.frasco, 'GET')).status === 200);
+      const menuG = (await pedir(G2.frasco, '/api/menu')).json;
+      afirmar('7A: «Órdenes de compra» ya no dice «Pronto»', menuG.grupos.flatMap(g => g.pantallas).some(p => p.ruta === 'ordenes' && !p.pronto));
+      const opc = (await OR(G2.frasco, 'GET', '/opciones')).json;
+      const primerArriba = opc.findIndex(p => !p.bajo_minimo);
+      afirmar('7A: las opciones traen primero los productos bajo su mínimo', primerArriba === -1 || opc.slice(primerArriba).every(p => !p.bajo_minimo));
+      const pA = opc.find(p => p.nombre === 'Prueba Planta A');
+      afirmar('7A: «Planta A» trae sus dos proveedores activos con el precio de su catálogo', pA?.proveedores.length === 2 && pA.proveedores.every(v => v.precio > 0 && v.unidad), JSON.stringify(pA?.proveedores));
+      const [V1, V2] = pA.proveedores;
+      // Otro producto de un proveedor distinto al primero. | EN: Another product from a supplier other than the first.
+      const otro = opc.find(p => p.id !== pA.id && p.proveedores.some(v => v.id !== V1.id));
+      const Vb = otro.proveedores.find(v => v.id !== V1.id);
+      const creado = await OR(G2.frasco, 'POST', '', { fecha_entrega: '', nota: 'Entregar en la mañana', lineas: [
+        { producto_id: pA.id, proveedor_id: V1.id, cantidad: 3, precio: Math.round(V1.precio) },
+        { producto_id: otro.id, proveedor_id: Vb.id, cantidad: 2, precio: 5000 }] });
+      const [o1, o2] = creado.json?.pedidos || [];
+      afirmar('7A: productos de dos proveedores crean dos pedidos en borrador, con números seguidos', creado.status === 201 && creado.json.pedidos.length === 2
+        && o1.estado === 'borrador' && o2.estado === 'borrador' && o2.numero === o1.numero + 1 && /^PED-\d{4}$/.test(o1.codigo) && o1.proveedor.id === V1.id && o2.proveedor.id === Vb.id,
+        JSON.stringify(creado.json).slice(0, 300));
+      const l1 = o1.lineas[0], esperadoIva = Math.round(3 * l1.precio * l1.pct_iva / 100);
+      afirmar('7A: el total suma subtotal e IVA de cada producto', o1.subtotal === 3 * l1.precio && o1.iva === esperadoIva && o1.total === o1.subtotal + o1.iva && !l1.precio_cambiado,
+        JSON.stringify({ s: o1.subtotal, i: o1.iva, t: o1.total }));
+      const l2 = o2.lineas[0];
+      afirmar('7A: un precio distinto al del catálogo queda marcado «precio cambiado» (sin catálogo, no se marca)', l2.precio === 5000
+        && l2.precio_cambiado === (l2.precio_catalogo !== null && Math.round(l2.precio_catalogo) !== 5000), JSON.stringify(l2));
+      afirmar('7A: la nota llega a cada pedido', o1.nota === 'Entregar en la mañana' && o2.nota === 'Entregar en la mañana');
+      afirmar('7A: las opciones dicen cuántas unidades ya están pedidas', (await OR(G2.frasco, 'GET', '/opciones')).json.find(p => p.id === pA.id).en_pedidos === pA.en_pedidos + 3);
+      // Lo que no se acepta. | EN: What is refused.
+      const malo = async (body, nombre, re) => { const r = await OR(G2.frasco, 'POST', '', body); afirmar(`7A: ${nombre} -> 400`, r.status === 400 && (!re || re.test(r.json?.error)), r.json?.error); };
+      const linea = x => ({ producto_id: pA.id, proveedor_id: V1.id, cantidad: 1, precio: 1000, ...x });
+      await malo({ lineas: [] }, 'sin productos', /al menos un producto/);
+      await malo({ lineas: [linea({ cantidad: 0 })] }, 'cantidad 0', /cantidad/);
+      await malo({ lineas: [linea({ cantidad: 1.5 })] }, 'cantidad con decimales', /enteras/);
+      await malo({ lineas: [linea({ precio: 1000.5 })] }, 'precio con centavos', /entero de pesos/);
+      await malo({ lineas: [linea(), linea()] }, 'el mismo producto dos veces al mismo proveedor', /dos veces/);
+      const ajeno = opc.find(p => !p.proveedores.some(v => v.id === V1.id));
+      if (ajeno) await malo({ lineas: [linea({ producto_id: ajeno.id })] }, 'un producto que ese proveedor no suministra', /no suministra/);
+      await malo({ fecha_entrega: '2020-01-01', lineas: [linea()] }, 'fecha de entrega en el pasado', /anterior a hoy/);
+      await malo({ nota: '<b>x</b>', lineas: [linea()] }, 'nota con < >', /< ni >/);
+      await ngDb.query('UPDATE "Proveedor" SET "PrvAct" = false WHERE "PrvId" = $1', [V1.id]);
+      await malo({ lineas: [linea()] }, 'un proveedor inactivo', /inactivo/);
+      afirmar('7A: un proveedor inactivo no sale en las opciones', !(await OR(G2.frasco, 'GET', '/opciones')).json.find(p => p.id === pA.id).proveedores.some(v => v.id === V1.id));
+      await ngDb.query('UPDATE "Proveedor" SET "PrvAct" = true WHERE "PrvId" = $1', [V1.id]);
+      afirmar('7A: el empleado no crea pedidos (403)', (await OR(E.frasco, 'POST', '', { lineas: [linea()] })).status === 403);
+      // Editar el borrador. | EN: Edit the draft.
+      const ed = await OR(G2.frasco, 'PUT', `/${o1.id}`, { fecha_entrega: '', nota: 'Entregar en la mañana', lineas: [{ producto_id: pA.id, cantidad: 5, precio: 8800 }] });
+      afirmar('7A: editar el borrador cambia cantidad y precio (el proveedor no cambia)', ed.status === 200 && ed.json.lineas[0].cantidad === 5 && ed.json.lineas[0].precio === 8800
+        && ed.json.lineas[0].precio_cambiado === true && ed.json.proveedor.id === V1.id, JSON.stringify(ed.json).slice(0, 200));
+      const mismo = await OR(G2.frasco, 'PUT', `/${o1.id}`, { fecha_entrega: '', nota: 'Entregar en la mañana', lineas: [{ producto_id: pA.id, cantidad: 5, precio: 8800 }] });
+      const audMod = await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'orden_modificada' AND "AudEntId" = $1`, [o1.id]);
+      afirmar('7A: la modificación queda en la auditoría con «antes → después»; guardar igual no deja otra línea', mismo.status === 200 && audMod.rowCount === 1
+        && JSON.stringify(JSON.parse(audMod.rows[0].detalle).cambios['cantidad de Prueba Planta A']) === '[3,5]', audMod.rows[0]?.detalle);
+      if (ajeno) afirmar('7A: al editar no se agrega un producto que su proveedor no suministra (400)', (await OR(G2.frasco, 'PUT', `/${o1.id}`, { lineas: [{ producto_id: ajeno.id, cantidad: 1, precio: 100 }] })).status === 400);
+      // Anular. | EN: Cancel.
+      afirmar('7A: anular pide un motivo (400) y el empleado no anula (403)', (await OR(G2.frasco, 'POST', `/${o2.id}/anular`, { motivo: 'no' })).status === 400
+        && (await OR(E.frasco, 'POST', `/${o2.id}/anular`, { motivo: 'Ya no se necesita' })).status === 403);
+      const an = await OR(G2.frasco, 'POST', `/${o2.id}/anular`, { motivo: 'El proveedor ya no tiene el producto' });
+      afirmar('7A: anulado: queda con el motivo, quién y cuándo (no se borra)', an.status === 200 && an.json.estado === 'anulada' && an.json.anulado_motivo === 'El proveedor ya no tiene el producto'
+        && !!an.json.anulado_en && (await OR(G2.frasco, 'GET')).json.some(x => x.id === o2.id), JSON.stringify(an.json).slice(0, 200));
+      afirmar('7A: un pedido anulado no se edita ni se anula otra vez (409)', (await OR(G2.frasco, 'PUT', `/${o2.id}`, { lineas: [{ producto_id: otro.id, cantidad: 1, precio: 100 }] })).status === 409
+        && (await OR(G2.frasco, 'POST', `/${o2.id}/anular`, { motivo: 'Otra vez por error' })).status === 409);
+      const audO = (await pedir(A.frasco, `/api/auditoria/cambios?modulo=orden&limite=10`)).json?.filas || [];
+      const fAn = audO.find(x => x.accion === 'orden_anulada');
+      afirmar('7A: en la auditoría, módulo «Órdenes de compra», el pedido por su número y el estado en palabras', fAn?.modulo === 'Órdenes de compra' && fAn.registro === `${o2.codigo} · ${o2.proveedor.nombre}`
+        && fAn.detalle.includes('Estado: Borrador → Anulada') && audO.some(x => x.accion_texto === 'Creó un pedido (borrador)'), JSON.stringify(fAn));
+      // El prefijo sale de Parámetros. | EN: The prefix comes from Parámetros.
+      await pedir(A.frasco, '/api/parametros/pedidos.prefijo', { method: 'PUT', body: { valor: 'OC' } });
+      const conOC = await OR(G2.frasco, 'POST', '', { lineas: [linea()] });
+      afirmar('7A: el número lleva el prefijo de Parámetros y sigue el consecutivo', conOC.status === 201 && conOC.json.pedidos[0].codigo === `OC-${String(o2.numero + 1).padStart(4, '0')}`, conOC.json?.pedidos?.[0]?.codigo);
+      await pedir(A.frasco, '/api/parametros/pedidos.prefijo', { method: 'PUT', body: { valor: 'PED' } });
+      // La base protege los pedidos. | EN: The database protects orders.
+      afirmar('7A: la app no puede borrar pedidos ni cambiarles el número o el proveedor (permisos de la base)', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "Pedido"')).ok
+        && !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE "Pedido" SET "PedNum" = 999`)).ok && !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE "Pedido" SET "PedPrvId" = ${V2.id}`)).ok);
+      afirmar('7A: la base exige el motivo de un pedido anulado', !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE "Pedido" SET "PedEst" = 'anulada' WHERE "PedId" = ${o1.id}`)).ok);
+    }
+
     console.log('\n── Resiliencia: si identidad se cae ──');
     hijos[0].kill(); await pausa(800);
     // Se prefiere la seguridad: sin identidad no se puede comprobar la sesión y se pide entrar de nuevo.
@@ -3018,6 +3098,7 @@ async function comoApp(c, db, sql) {
         await ngDb.query(`DELETE FROM "ProductoCaracteristica" WHERE "ProCarProId" IN (SELECT "ProId" FROM "Producto" WHERE "ProNom" LIKE 'Prueba %') OR "ProCarCarId" IN (SELECT "CarId" FROM "Caracteristica" WHERE "CarNom" LIKE 'Prueba %')`);
         await ngDb.query('DELETE FROM "UsuarioDocumento" WHERE "UsuDocCreEn" >= $1', [inicio]);
         await ngDb.query('DELETE FROM "ProductoFoto" WHERE "ProFotCreEn" >= $1', [inicio]);
+        await ngDb.query('DELETE FROM "PedidoDetalle"'); await ngDb.query('DELETE FROM "Pedido"');
         await ngDb.query(`DELETE FROM "Abastecimiento" WHERE "AbaProId" IN (SELECT "ProId" FROM "Producto" WHERE "ProNom" LIKE 'Prueba %')`);
         await ngDb.query(`DELETE FROM "Producto" WHERE "ProNom" LIKE 'Prueba %'`);
         await ngDb.query(`DELETE FROM "ProveedorArticuloPrecio" WHERE "PrvArtPrePrvArtId" IN (SELECT "PrvArtId" FROM "ProveedorArticulo" WHERE "PrvArtNom" LIKE 'Prueba %')`);
