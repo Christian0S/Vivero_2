@@ -9,8 +9,9 @@ const V = require('../../shared/validation');
 const { col } = require('../../shared/columns');
 const { registrarWhatsapp } = require('./supplier-contacts');
 
-// Datos que se llenan solos; «producto: true» = solo existen al escribir desde un producto del Inventario.
-// EN: Auto-filled data; «producto: true» = only exists when writing from an Inventory product.
+// Datos que se llenan solos; «producto: true» = solo existen al escribir desde un producto del Inventario;
+// «pedido: true» = solo existen al enviar un pedido (Órdenes de compra).
+// EN: Auto-filled data; «producto»: only from an Inventory product; «pedido»: only when sending an order.
 const VARIABLES = [
   { clave: 'proveedor', descripcion: 'Nombre de la empresa proveedora' },
   { clave: 'contacto', descripcion: 'Quien atiende en el proveedor (su Personal o, si no hay, el Titular); si no hay nadie, el nombre de la empresa' },
@@ -19,10 +20,14 @@ const VARIABLES = [
   { clave: 'fecha', descripcion: 'La fecha de hoy' },
   { clave: 'producto', descripcion: 'El producto del Inventario', producto: true },
   { clave: 'articulo', descripcion: 'Cómo se llama ese producto en el catálogo del proveedor (o el nombre del producto si no está enlazado)', producto: true },
+  { clave: 'productos', descripcion: 'La lista del pedido: cantidad, unidad y producto, uno por línea (sin precios)', pedido: true },
+  { clave: 'lugar', descripcion: 'Dónde se entrega un pedido urgente (por defecto, la dirección de la empresa)', pedido: true },
+  { clave: 'nota', descripcion: 'La nota del pedido para el proveedor (si no tiene, la línea donde va se quita)', pedido: true },
 ];
 const USOS = [
   { clave: 'saludo', nombre: 'Saludo' }, { clave: 'disponibilidad', nombre: 'Disponibilidad' }, { clave: 'cotizacion', nombre: 'Cotización' },
-  { clave: 'seguimiento', nombre: 'Seguimiento' }, { clave: 'otro', nombre: 'Otro' },
+  { clave: 'urgente', nombre: 'Pedido urgente' }, { clave: 'pedido', nombre: 'Confirmación de pedido' }, { clave: 'seguimiento', nombre: 'Seguimiento' },
+  { clave: 'otro', nombre: 'Otro' },
 ];
 // El mensaje final (lleno y ajustado) va en el enlace de WhatsApp.
 // EN: The final message (filled and edited) goes in the WhatsApp link.

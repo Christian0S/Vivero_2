@@ -22,6 +22,7 @@ export const formatoWhatsapp = t => esc(t)
 // EN: Replaces {dato} with its value; missing ones stay as is (visible and fixable).
 export const llenar = (texto, datos) => texto.replace(/\{(\w+)\}/g, (m, k) => (datos[k] != null && datos[k] !== '' ? datos[k] : m));
 export const usaProducto = (texto, variables) => variables.filter(v => v.producto).some(v => texto.includes(`{${v.clave}}`));
+export const usaPedido = (texto, variables) => variables.filter(v => v.pedido).some(v => texto.includes(`{${v.clave}}`));
 export const fechaHoy = () => new Date().toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' });
 const primerNombre = s => String(s || '').trim().split(/\s+/)[0] || '';
 
@@ -39,9 +40,10 @@ export async function escribirWhatsapp({ proveedor, producto = null, usuario }) 
     mi_nombre: usuario?.nombreCorto || usuario?.nombre || '', fecha: fechaHoy(),
     producto: producto?.nombre || '', articulo: producto?.articulo || producto?.nombre || '',
   };
-  // Sin producto no se ofrecen las plantillas que lo necesitan (quedaría «{producto}» sin llenar).
-  // EN: Without a product, templates that need one are hidden («{producto}» would stay unfilled).
-  const usables = plantillas.filter(p => producto || !usaProducto(p.texto, variables));
+  // Sin producto no se ofrecen las plantillas que lo necesitan (quedaría «{producto}» sin llenar); las de un pedido se
+  // usan al enviarlo desde Órdenes de compra.
+  // EN: Without a product, templates needing one are hidden; order templates are used from Purchase orders.
+  const usables = plantillas.filter(p => (producto || !usaProducto(p.texto, variables)) && !usaPedido(p.texto, variables));
   const inicial = (producto && usables.find(p => p.uso === 'disponibilidad')) || usables.find(p => p.uso === 'saludo') || usables[0];
   const d = dialogo(`<h2>Escribir a ${esc(proveedor.nombre)}</h2>
     <p class="muted" style="margin:.2rem 0 .8rem">WhatsApp ${esc(formatoTel(proveedor.whatsapp))}${producto ? ` · sobre <strong>${esc(producto.nombre)}</strong>` : ''}</p>

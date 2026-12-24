@@ -30,7 +30,8 @@ module.exports = ({ negocio }) => {
   const anotar = [exigirPermiso('proveedores.contactar'), interno];
 
   const FILAS = `SELECT c."ConPrvId", c."ConPrvPrvId", c."ConPrvMed", c."ConPrvFec", c."ConPrvPrvConId", c."ConPrvNot", c."ConPrvPla", c."ConPrvPro", c."ConPrvTex",
-      c."ConPrvCreEn", c."ConPrvCrePor", c."ConPrvAnuEn", c."ConPrvAnuMot",
+      c."ConPrvCreEn", c."ConPrvCrePor", c."ConPrvAnuEn", c."ConPrvAnuMot", c."ConPrvPedId",
+      (SELECT o."PedCod" FROM "Pedido" o WHERE o."PedId" = c."ConPrvPedId") AS pedido,
       NULLIF(btrim(concat_ws(' ', pc."PrvConNom", pc."PrvConApe")), '') AS persona, pc."PrvConTip" AS persona_tipo,
       NULLIF(btrim(concat_ws(' ', pq."PerNom", pq."PerApe")), '') AS quien,
       NULLIF(btrim(concat_ws(' ', pa."PerNom", pa."PerApe")), '') AS anulado_quien,
@@ -39,9 +40,9 @@ module.exports = ({ negocio }) => {
     LEFT JOIN "ProveedorContacto" pc ON pc."PrvConId" = c."ConPrvPrvConId"
     LEFT JOIN "Perfil" pq ON pq."PerCueId" = c."ConPrvCrePor"
     LEFT JOIN "Perfil" pa ON pa."PerCueId" = c."ConPrvAnuPor"`;
-  // Puede anular: no es WhatsApp, no está anulada y (tiene el permiso o la anotó él hoy).
-  // EN: Can void: not WhatsApp, not voided, and (has the permission or wrote it today).
-  const conPermisos = (req, f) => ({ ...f, puede_anular: f.medio !== 'whatsapp' && !f.anulado_en
+  // Puede anular: no es WhatsApp ni el envío de un pedido, no está anulada y (tiene el permiso o la anotó él hoy).
+  // EN: Can void: not WhatsApp nor an order send, not voided, and (has the permission or wrote it today).
+  const conPermisos = (req, f) => ({ ...f, puede_anular: f.medio !== 'whatsapp' && !f.pedido_id && !f.anulado_en
     && (tiene(req.usuario, 'contactos.anular') || (f.creado_por === req.usuario.id && f.de_hoy)) });
   const una = id => negocio.get(`${FILAS} WHERE c."ConPrvId" = $1`, [id]);
 
@@ -117,6 +118,11 @@ module.exports = ({ negocio }) => {
 
 // «Abrir WhatsApp» también deja su fila en el historial (misma transacción que la auditoría).
 // EN: «Abrir WhatsApp» also adds a history row (same transaction as the audit).
-module.exports.registrarWhatsapp = (t, req, { proveedorId, plantilla, producto, texto }) => t.run(`INSERT INTO "ContactoProveedor"
-  ("ConPrvPrvId", "ConPrvMed", "ConPrvPlaMenId", "ConPrvPla", "ConPrvProId", "ConPrvPro", "ConPrvTex", "ConPrvCrePor") VALUES ($1, 'whatsapp', $2, $3, $4, $5, $6, $7)`,
-[proveedorId, plantilla?.id ?? null, plantilla?.nombre ?? null, producto?.id ?? null, producto?.nombre ?? null, texto, req.usuario.id]);
+module.exports.registrarWhatsapp = (t, req, { proveedorId, plantilla, producto, texto, pedidoId = null }) => t.run(`INSERT INTO "ContactoProveedor"
+  ("ConPrvPrvId", "ConPrvMed", "ConPrvPlaMenId", "ConPrvPla", "ConPrvProId", "ConPrvPro", "ConPrvTex", "ConPrvPedId", "ConPrvCrePor") VALUES ($1, 'whatsapp', $2, $3, $4, $5, $6, $7, $8)`,
+[proveedorId, plantilla?.id ?? null, plantilla?.nombre ?? null, producto?.id ?? null, producto?.nombre ?? null, texto, pedidoId, req.usuario.id]);
+// Un pedido enviado por correo: la nota dice a quién; el texto es el del correo.
+// EN: An order sent by email: the note says to whom; the text is the email body.
+module.exports.registrarCorreo = (t, req, { proveedorId, plantilla, texto, nota, pedidoId }) => t.run(`INSERT INTO "ContactoProveedor"
+  ("ConPrvPrvId", "ConPrvMed", "ConPrvPlaMenId", "ConPrvPla", "ConPrvNot", "ConPrvTex", "ConPrvPedId", "ConPrvCrePor") VALUES ($1, 'correo', $2, $3, $4, $5, $6, $7)`,
+[proveedorId, plantilla?.id ?? null, plantilla?.nombre ?? null, nota, texto, pedidoId, req.usuario.id]);

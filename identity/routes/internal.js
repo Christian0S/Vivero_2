@@ -175,6 +175,33 @@ r.post('/correo/prueba', exigirPermiso('correo.probar'), async (req, res) => {
   res.json({ estado: r2.estado, para, mensaje: correo.explicar(r2) });
 });
 
+// Pedido a un proveedor (Órdenes de compra), con el PDF adjunto. El negocio ya comprobó el pedido y que el correo
+// sea el del proveedor. Uno cada 10 s por persona. Las respuestas van al correo de la empresa o al de quien lo envía.
+// Copia oculta para quien lo envía y para los gerentes activos (el proveedor no las ve).
+// EN: Order email with the PDF attached; one every 10 s. Blind copies go to the sender and the active managers.
+const ultimoPedido = new Map();
+const MAX_PDF = 2 * 1024 * 1024;
+r.post('/correo/pedido', exigirPermiso('ordenes.crear'), async (req, res) => {
+  const b = req.body || {};
+  const para = String(b.para || '').trim().toLowerCase(), codigo = String(b.codigo || ''), texto = typeof b.texto === 'string' ? b.texto.replace(/\r\n?/g, '\n').trim() : '';
+  if (!EMAIL.test(para) || para.length > 120) return res.status(400).json({ error: 'El correo del proveedor no es válido' });
+  if (!['cotizacion', 'urgente', 'pedido'].includes(b.tipo)) return res.status(400).json({ error: 'El tipo de envío no es válido' });
+  if (!/^[A-Za-z0-9_-]{10,72}$/.test(codigo)) return res.status(400).json({ error: 'El código del pedido no es válido' });
+  if (!texto || texto.length > 2000) return res.status(400).json({ error: 'El mensaje debe tener entre 1 y 2000 caracteres' });
+  const pdf = typeof b.pdf === 'string' && /^[A-Za-z0-9+/=]+$/.test(b.pdf) ? Buffer.from(b.pdf, 'base64') : null;
+  if (!pdf || pdf.length > MAX_PDF || pdf.subarray(0, 5).toString('latin1') !== '%PDF-') return res.status(400).json({ error: 'El PDF del pedido no es válido' });
+  const espera = 10000 - (Date.now() - (ultimoPedido.get(req.usuario.id) || 0));
+  if (espera > 0) return res.status(429).json({ error: `Espera ${Math.ceil(espera / 1000)} s antes de enviar otro pedido por correo` });
+  ultimoPedido.set(req.usuario.id, Date.now());
+  const propio = (await db.get('SELECT "CueEma" FROM "Cuenta" WHERE "CueId" = $1', [req.usuario.id]))?.email;
+  const responder = [String(b.responder || '').trim().toLowerCase(), propio].find(x => x && EMAIL.test(x) && x.length <= 120) || null;
+  const gerentes = (await db.all('SELECT "CueEma" FROM "Cuenta" WHERE "CueAct" AND "CueRolNom" = $1', [ROL_BASE.GERENTE])).map(c => c.email);
+  const copias = [...new Set([propio, ...gerentes].filter(Boolean).map(c => c.toLowerCase()))].filter(c => EMAIL.test(c) && c !== para);
+  const r2 = await avisos.pedido({ para, responder, tipo: b.tipo, texto, pdf, nombrePdf: `${codigo}.pdf`, copias });
+  if (r2.estado !== 'enviado') ultimoPedido.delete(req.usuario.id);
+  res.json({ estado: r2.estado, para, responder, copias: copias.length, mensaje: correo.explicar(r2) });
+});
+
 r.post('/cuentas', exigirPermiso('usuarios.crear'), async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase(), rol = String(req.body?.rol || '');
   if (!EMAIL.test(email) || email.length > 120) return res.status(400).json({ error: 'El correo no es válido' });

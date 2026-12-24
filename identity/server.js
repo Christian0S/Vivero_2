@@ -29,6 +29,8 @@ alComprobarSesion((req, u) => inactividad.comprobar(db, req, u));
   // EN: The real IP arrives in X-Forwarded-For from the local proxy.
   app.set('trust proxy', 'loopback');
   app.use((req, res, next) => { res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' }); next(); });
+  // El pedido por correo trae su PDF (en base64): solo esa ruta admite más. | EN: Only the order email carries a PDF.
+  app.use('/interno/correo/pedido', express.json({ limit: '3mb' }));
   app.use(express.json({ limit: '20kb' }));
   app.use(cookieParser());
   app.use(verificarOrigen(origenes));

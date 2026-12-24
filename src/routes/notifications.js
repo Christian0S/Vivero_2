@@ -111,6 +111,25 @@ module.exports = ({ negocio }) => {
           detalle: `${desactivado ? `Motivo: ${String(d.motivo).replace(/\.$/, '')}. ` : ''}Lo hizo ${c.quien || 'otra persona'} el ${cuando}.`.replace(/\.\.$/, '.'), enlace: `#/proveedores?detalle=${c.entidad_id}`, descartable: true });
       }
     }
+    // Pedidos enviados al proveedor (7 días): a cotizar, urgentes o cotizaciones que pasaron a pedido. Lo ven todos los
+    // usuarios internos, salvo quien lo hizo. Quien ve las órdenes sabe el código y el proveedor; los demás, el tipo y
+    // cuántos productos. Se puede quitar.
+    // EN: Orders sent to suppliers (7 days), for every internal user except the author; details only with ordenes.ver.
+    if (!req.usuario.externo) {
+      const envios = await negocio.all(`SELECT a."AudId", a."AudAcc", a."AudDet", a."AudCreEn",
+          nullif(trim(coalesce(f."PerNom", '') || ' ' || coalesce(f."PerApe", '')), '') AS quien
+        FROM "Auditoria" a LEFT JOIN "Perfil" f ON f."PerCueId" = a."AudCueId"
+        WHERE a."AudAcc" IN ('orden_cotizacion', 'orden_urgente', 'orden_pedida') AND a."AudEnt" = 'orden'
+          AND a."AudCreEn" > now() - interval '7 days' AND a."AudCueId" IS DISTINCT FROM $1 ORDER BY a."AudId" DESC LIMIT 20`, [req.usuario.id]);
+      const ve = tiene(req.usuario, 'ordenes.ver');
+      const TITULO = { orden_cotizacion: 'Se pidió una cotización', orden_urgente: 'Se hizo un pedido urgente', orden_pedida: 'Una cotización pasó a pedido' };
+      for (const c of envios) {
+        let d; try { d = JSON.parse(c.detalle); } catch { continue; }
+        const n = Number(d.productos) || 0, cuantos = `${n} producto${n === 1 ? '' : 's'}`;
+        avisos.push({ id: `pedido_enviado:${c.id}`, tipo: 'pedido_enviado', titulo: TITULO[c.accion], descartable: true, enlace: ve ? '#/ordenes' : null,
+          detalle: `${ve ? `${d.numero} · ${d.proveedor} · ${cuantos}` : cuantos}. Lo hizo ${c.quien || 'otra persona'} el ${fechaCorta(c.creado_en)}.` });
+      }
+    }
     // Permisos: solicitudes que puedo responder (no se quitan: salen hasta responderlas), respuestas a las mías y
     // accesos nuevos que otros dieron a un rol (para quien aprueba permisos).
     // EN: Permissions: requests I may answer (not dismissible), answers to mine, and new access given to a role.
@@ -175,7 +194,7 @@ module.exports = ({ negocio }) => {
   // EN: Dismiss a notice (only dismissible ones); repeating it is harmless.
   r.post('/quitar', exigirSesion(), async (req, res) => {
     const id = typeof req.body?.id === 'string' ? req.body.id : '';
-    if (!/^(clave_cambiada:[0-9A-Za-z:.-]{1,60}|(contacto_cambiado|catalogo|proveedor_estado|solicitud_respondida|acceso_nuevo|categoria_respondida):[1-9][0-9]{0,18})$/.test(id)) return res.status(400).json({ error: 'Ese aviso no se puede quitar' });
+    if (!/^(clave_cambiada:[0-9A-Za-z:.-]{1,60}|(contacto_cambiado|catalogo|proveedor_estado|solicitud_respondida|acceso_nuevo|categoria_respondida|pedido_enviado):[1-9][0-9]{0,18})$/.test(id)) return res.status(400).json({ error: 'Ese aviso no se puede quitar' });
     await negocio.run('INSERT INTO "NotificacionQuitada" ("NotQuiCueId", "NotQuiAvi") VALUES ($1, $2) ON CONFLICT DO NOTHING', [req.usuario.id, id]);
     res.json({ quitado: id });
   });

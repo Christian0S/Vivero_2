@@ -3,7 +3,7 @@
 import { api } from '../api.js';
 import { filtroEstado } from '../filters.js';
 import { esc, norm, conPausa, dialogo, mostrarAviso, botonIcono, fechaDia, guardarSoloConCambios } from '../ui.js';
-import { formatoWhatsapp, llenar, fechaHoy, olvidarPlantillas, usaProducto } from '../whatsapp.js';
+import { formatoWhatsapp, llenar, fechaHoy, olvidarPlantillas, usaProducto, usaPedido } from '../whatsapp.js';
 export const titulo = 'Mensajes de WhatsApp';
 
 export async function mostrar(root, { usuario, vivo }) {
@@ -18,7 +18,8 @@ export async function mostrar(root, { usuario, vivo }) {
   // Datos de ejemplo para la vista previa (al escribir de verdad se usan los del proveedor y el producto).
   // EN: Sample data for the preview (real messages use the supplier's and product's data).
   const ejemplo = { proveedor: 'Plantas y Flores S.A.', contacto: 'Gustavo', empresa: info.nombre || 'nuestra empresa', mi_nombre: usuario.nombreCorto || usuario.nombre || '',
-    fecha: fechaHoy(), producto: 'Abono orgánico', articulo: 'Abono orgánico x 5 kg' };
+    fecha: fechaHoy(), producto: 'Abono orgánico', articulo: 'Abono orgánico x 5 kg',
+    productos: '• 10 und · Abono orgánico x 5 kg\n• 4 und · Matera de barro', lugar: 'Calle 10 # 5-20, Bogotá', nota: 'Entregar en la mañana' };
   const st = { q: '' };
   root.innerHTML = `<div class="page-head"><div><h1>Mensajes de WhatsApp</h1>
       <p>Plantillas para escribir a los proveedores. Al usarlas, los datos entre llaves se llenan solos y el mensaje se puede ajustar antes de enviarlo.</p></div>
@@ -34,7 +35,7 @@ export async function mostrar(root, { usuario, vivo }) {
     const filas = lista.filter(p => fEstado.coincide(p.activo) && (!q || norm(`${p.nombre} ${p.texto}`).includes(q)));
     caja.innerHTML = filas.map(p => `<article class="card pla-card ${p.activo ? '' : 'row-off'}" data-id="${p.id}">
         <header><div><h2>${esc(p.nombre)} ${p.activo ? '' : '<span class="badge">Inactiva</span>'}</h2>
-          <p class="muted"><span class="badge">${esc(nombreUso(p.uso))}</span>${usaProducto(p.texto, variables) ? ' <span class="badge info" title="Usa datos del producto: se ofrece al escribir desde el Inventario">Desde un producto</span>' : ''}
+          <p class="muted"><span class="badge">${esc(nombreUso(p.uso))}</span>${usaProducto(p.texto, variables) ? ' <span class="badge info" title="Usa datos del producto: se ofrece al escribir desde el Inventario">Desde un producto</span>' : ''}${usaPedido(p.texto, variables) ? ' <span class="badge info" title="Usa datos del pedido: se ofrece al enviarlo desde Órdenes de compra">Al enviar un pedido</span>' : ''}
 </p>
           <small class="muted pla-fecha">Actualizada el ${esc(fechaDia(p.actualizado_en))}</small></div>
           <div class="acts">${editar ? botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar la plantilla ${p.nombre}`) : ''}${
@@ -61,7 +62,7 @@ export async function mostrar(root, { usuario, vivo }) {
           </div>
           <textarea class="input" id="p-tex" rows="7" maxlength="${maximo}" required>${esc(p?.texto || '')}</textarea>
           <small class="hint" id="p-cuenta"></small><p class="notice warn" id="p-malas" hidden></p>
-          <small class="hint">Los datos entre llaves se llenan solos al escribir. <code>{producto}</code> y <code>{articulo}</code> solo existen al escribir desde un producto del Inventario.</small></div>
+          <small class="hint">Los datos entre llaves se llenan solos al escribir. <code>{producto}</code> y <code>{articulo}</code> solo existen al escribir desde un producto del Inventario; <code>{productos}</code>, <code>{lugar}</code> y <code>{nota}</code>, al enviar un pedido.</small></div>
         <div class="wa-previa"><span class="wa-previa-tit">Vista previa (con un proveedor de ejemplo)</span><div class="wa-burbuja" id="p-previa"></div></div>
         <div class="dlg-actions"><button class="btn" type="button" data-cancel>Cancelar</button><button class="btn primary" type="submit">${p ? 'Guardar cambios' : 'Crear plantilla'}</button></div>
       </form>`, { clase: 'wide' });

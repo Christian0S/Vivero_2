@@ -114,6 +114,7 @@ const P = {
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 011-1h10"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  send: '<path d="M21 3L3 10.5l7.5 3L21 3z"/><path d="M21 3l-7.5 18-3-7.5"/>',
   upload: '<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>',
   // Carpeta (Repositorios: no tenía ícono). | EN: Folder (Repositories had no icon).
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -157,7 +158,13 @@ function ladoDelGlobo(e) {
   if (!b) return;
   b.removeAttribute('data-tip-izq');
   if (getComputedStyle(b, '::after').left === 'auto') return;
-  const espacio = document.documentElement.clientWidth - b.getBoundingClientRect().right;
+  // El borde que cuenta es el de la caja con barra propia (p. ej. una tabla), si la hay.
+  // EN: The edge that counts is the nearest scrolling box (e.g. a table), if any.
+  let borde = document.documentElement.clientWidth;
+  for (let p = b.parentElement; p && p !== document.body; p = p.parentElement) {
+    if (/(auto|scroll|hidden)/.test(getComputedStyle(p).overflowX)) { borde = Math.min(borde, p.getBoundingClientRect().right); break; }
+  }
+  const espacio = borde - b.getBoundingClientRect().right;
   if (espacio < b.dataset.tip.length * 7 + 30) b.setAttribute('data-tip-izq', '');
 }
 if (typeof document !== 'undefined') { document.addEventListener('pointerover', ladoDelGlobo); document.addEventListener('focusin', ladoDelGlobo); }

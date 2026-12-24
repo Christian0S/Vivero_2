@@ -92,9 +92,12 @@ function sesion(socket) {
 // Arma el mensaje MIME. Con html: texto y HTML como alternativas (cada programa de correo muestra el que pueda);
 // con imágenes en línea (logo): van dentro del correo y el HTML las nombra con cid:, así se ven sin depender de un
 // servidor.
-// Es un aviso automático: los encabezados piden que no se respondan ni se generen respuestas automáticas.
+// Sin responderA es un aviso automático: los encabezados piden que no se responda ni se generen respuestas solas.
 const bloque64 = buf => buf.toString('base64').replace(/.{1,76}/g, '$&\r\n');
-function armarMensaje({ remitente, deCorreo, para, asunto, texto, html, enLinea = [] }) {
+// adjuntos: [{ nombre, tipo, contenido }] como archivos; responderA: a dónde van las respuestas (un pedido sí se
+// responde: entonces no se marca como aviso automático).
+// EN: adjuntos: file attachments; responderA: Reply-To (orders are answered, so no auto-generated headers).
+function armarMensaje({ remitente, deCorreo, para, asunto, texto, html, enLinea = [], adjuntos = [], responderA = null }) {
   const id = () => `=_srm_${crypto.randomBytes(12).toString('hex')}`;
   const parte = (tipo, contenido, extra = []) => [`Content-Type: ${tipo}`, 'Content-Transfer-Encoding: base64', ...extra, '', bloque64(contenido)].join('\r\n');
   const multiparte = (subtipo, partes) => { const b = id(); return [`Content-Type: multipart/${subtipo}; boundary="${b}"`, '', ...partes.map(p => `--${b}\r\n${p}`), `--${b}--`, ''].join('\r\n'); };
@@ -104,25 +107,34 @@ function armarMensaje({ remitente, deCorreo, para, asunto, texto, html, enLinea 
     if (enLinea.length) cuerpo = multiparte('related', [cuerpo, ...enLinea.map(a =>
       parte(`${a.tipo}; name="${a.nombre}"`, a.contenido, [`Content-ID: <${a.cid}>`, `Content-Disposition: inline; filename="${a.nombre}"`]))]);
   }
+  if (adjuntos.length) cuerpo = multiparte('mixed', [cuerpo, ...adjuntos.map(a =>
+    parte(`${a.tipo}; name="${a.nombre}"`, a.contenido, [`Content-Disposition: attachment; filename="${a.nombre}"`]))]);
   return [`From: ${remitente}`, `To: <${para}>`, `Subject: ${encabezado(asunto)}`, `Date: ${new Date().toUTCString()}`,
     `Message-ID: <${crypto.randomUUID()}@${deCorreo.split('@')[1]}>`, 'MIME-Version: 1.0',
-    'Auto-Submitted: auto-generated', 'X-Auto-Response-Suppress: All', cuerpo].join('\r\n');
+    ...(responderA ? [`Reply-To: <${responderA}>`] : ['Auto-Submitted: auto-generated', 'X-Auto-Response-Suppress: All']), cuerpo].join('\r\n');
 }
 
-async function enviarCorreo(cfg, { para, asunto, texto, html, enLinea }) {
+// copiasOcultas: reciben el correo sin salir en los encabezados (el proveedor no las ve).
+// EN: copiasOcultas: blind copies, never written in the headers.
+async function enviarCorreo(cfg, { para, asunto, texto, html, enLinea, adjuntos, responderA, copiasOcultas = [] }) {
   if (!configurado(cfg)) return { estado: 'no_configurado' };
   if (!EMAIL.test(para || '')) return { estado: 'fallo', detalle: 'correo de destino no válido' };
   const { remitente, deCorreo } = armarRemitente(cfg);
   if (!deCorreo) return { estado: 'fallo', detalle: 'remitente no válido' };
   if (/[\r\n]/.test(asunto + remitente)) return { estado: 'fallo', detalle: 'encabezado no válido' };
+  if (responderA && !EMAIL.test(responderA)) return { estado: 'fallo', detalle: 'correo de respuesta no válido' };
+  const ocultas = [...new Set(copiasOcultas.map(c => String(c).toLowerCase()))].filter(c => c !== para.toLowerCase());
+  if (ocultas.length > 20 || ocultas.some(c => !EMAIL.test(c))) return { estado: 'fallo', detalle: 'copia no válida' };
+  if ((adjuntos || []).some(a => !/^[\w.-]{1,80}$/.test(a.nombre) || !/^[\w.+-]+\/[\w.+-]+$/.test(a.tipo))) return { estado: 'fallo', detalle: 'adjunto no válido' };
   let socket;
   try {
     const c = await conectar(cfg); socket = c.socket;
     const { sm } = c;
     await sm.enviar(`MAIL FROM:<${deCorreo}>`, [250]);
     await sm.enviar(`RCPT TO:<${para}>`, [250, 251]);
+    for (const c of ocultas) await sm.enviar(`RCPT TO:<${c}>`, [250, 251]);
     await sm.enviar('DATA', [354]);
-    await sm.enviar(`${armarMensaje({ remitente, deCorreo, para, asunto, texto, html, enLinea })}\r\n.`, [250]);
+    await sm.enviar(`${armarMensaje({ remitente, deCorreo, para, asunto, texto, html, enLinea, adjuntos, responderA })}\r\n.`, [250]);
     await sm.enviar('QUIT', [221]).catch(() => {});
     return { estado: 'enviado' };
   } catch (e) {

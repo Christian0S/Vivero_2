@@ -33,7 +33,9 @@ const B = {
 };
 
 // Página completa del correo | EN: Full email page
-function pagina({ empresa, conLogo, titulo, resumen, bloques, enlace }) {
+// responder: el correo al que se contesta (un pedido); sin él, el pie dice que no se responda.
+// EN: responder: the address to reply to (an order); without it, the footer says not to reply.
+function pagina({ empresa, conLogo, titulo, resumen, bloques, enlace, responder = null }) {
   const anio = new Date().getFullYear();
   return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light"><title>${esc(titulo)}</title></head>
@@ -56,10 +58,12 @@ function pagina({ empresa, conLogo, titulo, resumen, bloques, enlace }) {
         <a href="${esc(enlace)}" style="color:${VERDE};word-break:break-all">${esc(enlace)}</a></p>
     </td></tr>` : ''}
     <tr><td style="background:#f6f8f7;border-top:1px solid #e3ebe6;padding:16px 26px;${fuente};font-size:11px;line-height:1.55;color:${SUAVE}">
-      <strong style="color:${TEXTO}">Este es un mensaje automático, por favor no lo respondas.</strong> Nadie revisa este buzón.
+      ${responder ? `<strong style="color:${TEXTO}">Para responder, contesta este correo</strong> o escribe a ${esc(responder)}.<br><br>
+      Recibes este correo porque eres proveedor de ${esc(empresa)}.<br><br>`
+    : `<strong style="color:${TEXTO}">Este es un mensaje automático, por favor no lo respondas.</strong> Nadie revisa este buzón.
       Si necesitas ayuda, comunícate con el administrador.<br><br>
       ${esc(empresa)} nunca te pedirá tu contraseña por correo, teléfono ni WhatsApp.<br>
-      Recibes este correo porque tienes una cuenta en el sistema de ${esc(empresa)}.<br><br>
+      Recibes este correo porque tienes una cuenta en el sistema de ${esc(empresa)}.<br><br>`}
       © ${anio} ${esc(empresa)}
     </td></tr>
   </table>
@@ -68,7 +72,9 @@ function pagina({ empresa, conLogo, titulo, resumen, bloques, enlace }) {
 }
 
 // Pie del texto plano (mismo contenido que el del HTML) | EN: Plain-text footer (same content as the HTML one)
-const pieTexto = empresa => '\n\n— — —\nEste es un mensaje automático, por favor no lo respondas: nadie revisa este buzón.\n'
+const pieTexto = (empresa, responder = null) => responder
+  ? `\n\n— — —\nPara responder, contesta este correo o escribe a ${responder}.\nRecibes este correo porque eres proveedor de ${empresa}.\n© ${new Date().getFullYear()} ${empresa}`
+  : '\n\n— — —\nEste es un mensaje automático, por favor no lo respondas: nadie revisa este buzón.\n'
   + 'Si necesitas ayuda, comunícate con el administrador.\n'
   + `${empresa} nunca te pedirá tu contraseña por correo, teléfono ni WhatsApp.\n© ${new Date().getFullYear()} ${empresa}`;
 

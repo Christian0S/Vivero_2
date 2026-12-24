@@ -48,21 +48,22 @@ export function panelContactos(caja, { proveedor, personas = [], datos, alCambia
   medioSel.addEventListener('change', () => pintar());
 
   const fila = c => {
-    const titulo = c.medio === 'whatsapp' ? `WhatsApp${c.plantilla ? ` · ${esc(c.plantilla)}` : ' · sin plantilla'}${c.producto ? ` · ${esc(c.producto)}` : ''}`
-      : `${NOMBRE[c.medio] || esc(c.medio)}${c.persona ? ` · con ${esc(c.persona)}` : ''}`;
+    const pedido = c.pedido ? ` · pedido ${esc(c.pedido)}` : '';
+    const titulo = c.medio === 'whatsapp' ? `WhatsApp${pedido}${c.plantilla ? ` · ${esc(c.plantilla)}` : ' · sin plantilla'}${c.producto ? ` · ${esc(c.producto)}` : ''}`
+      : `${NOMBRE[c.medio] || esc(c.medio)}${pedido}${c.persona ? ` · con ${esc(c.persona)}` : ''}`;
     // Si se anotó bastante después de que pasó, se dice cuándo se anotó.
     // EN: If recorded well after it happened, show when it was recorded.
     const tarde = Math.abs(new Date(c.creado_en) - new Date(c.fecha)) > 3600e3;
     const cuerpo = c.medio === 'whatsapp'
       ? `<details class="hc-msg"><summary>Ver el mensaje</summary><div class="wa-burbuja">${formatoWhatsapp(c.texto || '')}</div></details>`
-      : `<p class="hc-nota">${esc(c.nota || '').replace(/\n/g, '<br>')}</p>`;
+      : `<p class="hc-nota">${esc(c.nota || '').replace(/\n/g, '<br>')}</p>${c.texto ? `<details class="hc-msg"><summary>Ver el mensaje</summary><div class="wa-burbuja">${formatoWhatsapp(c.texto)}</div></details>` : ''}`;
     return `<li class="hc-item${c.anulado_en ? ' anulado' : ''}" data-id="${c.id}">
       <span class="hc-ico ${c.medio}" aria-hidden="true">${icon(ICONO[c.medio] || 'clipboard')}</span>
       <div class="hc-cuerpo">
         <div class="hc-cab"><strong>${titulo}</strong>${c.anulado_en ? ' <span class="badge danger">Anulada</span>' : ''}
           <time datetime="${esc(c.fecha)}">${esc(fechaHora(c.fecha))}</time></div>
         ${cuerpo}
-        <small class="muted">${c.medio === 'whatsapp' ? 'Lo abrió' : 'Lo anotó'} ${esc(c.quien || 'alguien')}${tarde ? ` el ${esc(fechaHora(c.creado_en))}` : ''}${c.medio === 'whatsapp' ? ' (WhatsApp no informa si se envió)' : ''}</small>
+        <small class="muted">${c.medio === 'whatsapp' ? 'Lo abrió' : c.pedido_id ? 'Lo envió' : 'Lo anotó'} ${esc(c.quien || 'alguien')}${tarde ? ` el ${esc(fechaHora(c.creado_en))}` : ''}${c.medio === 'whatsapp' ? ' (WhatsApp no informa si se envió)' : ''}</small>
         ${c.anulado_en ? `<p class="hc-anulacion">Anulada por ${esc(c.anulado_quien || 'alguien')} el ${esc(fechaHora(c.anulado_en))}. Motivo: ${esc(c.anulado_motivo)}</p>` : ''}
       </div>
       ${c.puede_anular ? `<button class="btn sm" type="button" data-anular="${c.id}" title="Anular esta anotación (sigue visible, tachada)">Anular</button>` : ''}</li>`;

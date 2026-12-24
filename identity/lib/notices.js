@@ -5,7 +5,7 @@
 const { enviarCorreo, configurado } = require('../../shared/mail');
 // El servidor de correo sale de la base (pantalla Correo). | EN: The mail server comes from the DB (Mail screen).
 const ajustes = require('./mail-settings');
-const { B, pagina, pieTexto } = require('./mail-template');
+const { B, pagina, pieTexto, esc } = require('./mail-template');
 const { marca, adjuntoLogo } = require('./brand');
 
 const enlace = () => `${(process.env.APP_ORIGENES || '').split(',')[0].trim() || `http://localhost:${process.env.APP_PORT || 3000}`}/login.html`;
@@ -389,5 +389,27 @@ const respaldoUsado = (email, restantes) => {
   }));
 };
 
+// Pedido a un proveedor (Órdenes de compra): el texto lo arma el negocio con su plantilla y el PDF va adjunto.
+// No es un aviso automático: las respuestas van a «responder» (el correo de la empresa o el de quien lo envía).
+// El asunto no lleva el número: el consecutivo es interno (está en el PDF). Las copias van ocultas.
+// EN: An order to a supplier: the PDF is attached, replies go to «responder» and copies are blind.
+const conFormato = t => esc(t).replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>');
+const TIPOS_PEDIDO = {
+  cotizacion: { asunto: 'solicitud de cotización', titulo: 'Solicitud de cotización', resumen: e => `${e} te pide una cotización.` },
+  urgente: { asunto: 'pedido urgente', titulo: 'Pedido urgente', resumen: e => `${e} te hace un pedido urgente.` },
+  pedido: { asunto: 'confirmación de pedido', titulo: 'Confirmación de pedido', resumen: e => `${e} te confirma un pedido.` },
+};
+async function pedido({ para, responder, tipo, texto, pdf, nombrePdf, copias = [] }) {
+  const cfg = await ajustes.leer();
+  if (!configurado(cfg)) return { estado: 'no_configurado' };
+  const t = TIPOS_PEDIDO[tipo] || TIPOS_PEDIDO.cotizacion;
+  const { nombre: empresa, logo } = await marca();
+  const html = pagina({ empresa, conLogo: !!logo, titulo: t.titulo, resumen: t.resumen(empresa), responder,
+    bloques: [`<p style="margin:0 0 14px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.6;color:#1f2a24;white-space:pre-line">${conFormato(texto)}</p>`,
+      B.aviso('Los productos van adjuntos', `En el PDF «${nombrePdf}» están los productos y las cantidades.`)] });
+  return enviarCorreo(cfg, { para, asunto: `${empresa}: ${t.asunto}`, texto: texto.replace(/\*([^*\n]+)\*/g, '$1') + pieTexto(empresa, responder), html,
+    enLinea: adjuntoLogo(logo), adjuntos: [{ nombre: nombrePdf, tipo: 'application/pdf', contenido: pdf }], responderA: responder, copiasOcultas: copias });
+}
+
 module.exports = { claveTemporal, claveCambiada, prueba, contactoNuevo, contactoCambiado, solicitudPermiso, solicitudRespondida, enlaceRecuperacion, recuperacionConAyuda, recuperacionAdminBloqueada,
-  registroConfirmar, registroCuentaExistente, registroNoPosible, registroRecibido, registroNuevo, registroAprobado, registroRechazado, dosPasos, respaldoUsado };
+  registroConfirmar, registroCuentaExistente, registroNoPosible, registroRecibido, registroNuevo, registroAprobado, registroRechazado, dosPasos, respaldoUsado, pedido };

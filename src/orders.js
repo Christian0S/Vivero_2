@@ -1,25 +1,30 @@
-// Órdenes de compra (pedidos): un pedido es para un solo proveedor. Al armarlo con productos de varios proveedores se
-// crea uno por cada uno, todo o nada. Nace en «borrador», que se puede editar; se anula con motivo y nada se borra.
-// El precio viene del catálogo del proveedor (o del costo del inventario si el producto no tiene artículo de
-// catálogo) y se puede cambiar en el borrador: queda marcado como «precio cambiado». El IVA es el de cada producto.
-// EN: Purchase orders: one supplier per order; mixed carts become one order per supplier (all or nothing).
+// Órdenes de compra. Los pasos: Borrador → Cotización → Pedido → Recibido en parte → Recibido (o Anulado).
+// Un borrador todavía no es un pedido: se arma, se edita y no tiene número. Al enviarlo al proveedor nace el
+// consecutivo, con un código que dice de quién salió y cuándo (PED-Empresa-ddmmaaaa-hhmm-0001):
+//   - «Solicitar cotización» lo deja en Cotización; luego «Pasar a pedido» ajusta los precios y lo confirma.
+//   - «Pedido urgente» lo deja de una vez en Pedido, con el lugar de entrega.
+// Cada pedido es para un solo proveedor: al armarlo con productos de varios proveedores se crea un borrador por cada
+// uno, todo o nada. El precio es el neto del proveedor (ya incluye impuestos): no se calcula IVA. Nada se borra.
+// EN: Purchase orders: Draft → Quotation → Order → Received. The number is born when first sent to the supplier.
 const ZONA = 'America/Bogota';
-const ESTADOS = ['borrador', 'enviada', 'confirmada', 'recibida_parcial', 'recibida', 'anulada'];
+const ESTADOS = ['borrador', 'cotizacion', 'pedido', 'recibida_parcial', 'recibida', 'anulada'];
 // En palabras, para la auditoría. | EN: In words, for the audit.
-const ETIQUETAS = { borrador: 'Borrador', enviada: 'Enviada', confirmada: 'Confirmada', recibida_parcial: 'Recibida en parte', recibida: 'Recibida', anulada: 'Anulada' };
+const ETIQUETAS = { borrador: 'Borrador', cotizacion: 'Cotización', pedido: 'Pedido', recibida_parcial: 'Recibido en parte', recibida: 'Recibido', anulada: 'Anulado' };
 // Abiertos: los que aún esperan mercancía. | EN: Open: still waiting for goods.
-const ABIERTOS = ['borrador', 'enviada', 'confirmada', 'recibida_parcial'];
+const ABIERTOS = ['borrador', 'cotizacion', 'pedido', 'recibida_parcial'];
 const MAX_LINEAS = 200, MAX_CANTIDAD = 100000, MAX_PRECIO = 100000000;
 
 const hoy = () => new Date().toLocaleDateString('en-CA', { timeZone: ZONA });
-const numeroTexto = p => `${p.prefijo}-${String(p.numero).padStart(4, '0')}`;
+// Cómo se nombra en pantallas y registros: el código, o «Borrador #id» si aún no se envía.
+// EN: How it is named: its code, or «Borrador #id» while unsent.
+const referencia = o => o.codigo || `Borrador #${o.id}`;
 const fallo = (status, error, campo) => ({ status, error, ...(campo ? { campo } : {}) });
 
 // Productos que se pueden pedir y sus proveedores activos, con el precio de catálogo. Primero los que están bajo su
 // mínimo. «en_pedidos»: unidades ya pedidas en pedidos abiertos, para no pedir dos veces.
 async function opciones(negocio) {
   const productos = await negocio.all(`SELECT p."ProId" AS id, p."ProNom" AS nombre, p."ProAli" AS alias, p."ProSto" AS stock, p."ProStoMin" AS stock_minimo,
-      p."ProPctIva" AS pct_iva, p."ProPreBas" AS costo, c."CatNom" AS categoria,
+      p."ProPreBas" AS costo, c."CatNom" AS categoria,
       COALESCE((SELECT sum(d."PedDetCan") FROM "PedidoDetalle" d JOIN "Pedido" o ON o."PedId" = d."PedDetPedId"
         WHERE d."PedDetProId" = p."ProId" AND o."PedEst" = ANY($1)), 0)::int AS en_pedidos
     FROM "Producto" p LEFT JOIN "Categoria" c ON c."CatId" = p."ProCatId"
@@ -35,25 +40,26 @@ async function opciones(negocio) {
   return productos.map(p => ({ ...p, bajo_minimo: p.stock < p.stock_minimo, proveedores: por.get(p.id) || [] }));
 }
 
-// Totales con el IVA de cada línea redondeado a pesos. | EN: Totals with each line's VAT rounded to pesos.
-const TOTALES = `COALESCE(sum(d."PedDetCan" * d."PedDetPreUni"), 0)::bigint AS subtotal,
-  COALESCE(sum(round(d."PedDetCan" * d."PedDetPreUni" * d."PedDetPctIva" / 100)), 0)::bigint AS iva, count(d."PedDetId")::int AS productos,
+const TOTALES = `COALESCE(sum(d."PedDetCan" * d."PedDetPreUni"), 0)::bigint AS total, count(d."PedDetId")::int AS productos,
   COALESCE(array_agg(pp."ProNom" ORDER BY d."PedDetOrd", d."PedDetId") FILTER (WHERE pp."ProId" IS NOT NULL), '{}') AS nombres`;
-const CABECERA = `SELECT o."PedId" AS id, o."PedNum" AS numero, o."PedPre" AS prefijo, o."PedEst" AS estado, o."PedFecEnt" AS fecha_entrega, o."PedNot" AS nota,
-    o."PedCreEn" AS creado_en, o."PedActEn" AS actualizado_en, o."PedAnuEn" AS anulado_en, o."PedAnuMot" AS anulado_motivo,
+const persona = a => `NULLIF(btrim(COALESCE(${a}."PerNom", '') || ' ' || COALESCE(${a}."PerApe", '')), '')`;
+const CABECERA = `SELECT o."PedId" AS id, o."PedNum" AS numero, o."PedCod" AS codigo, o."PedEst" AS estado, o."PedTip" AS tipo, o."PedLugEnt" AS lugar_entrega,
+    o."PedNot" AS nota, o."PedCreEn" AS creado_en, o."PedActEn" AS actualizado_en, o."PedAnuEn" AS anulado_en, o."PedAnuMot" AS anulado_motivo,
+    o."PedEnvEn" AS enviado_en, o."PedEnvMed" AS medio_envio, o."PedPedEn" AS pedido_en,
     v."PrvId" AS proveedor_id, v."PrvNom" AS proveedor, v."PrvAct" AS proveedor_activo,
-    NULLIF(btrim(COALESCE(pc."PerNom", '') || ' ' || COALESCE(pc."PerApe", '')), '') AS creado_por,
-    NULLIF(btrim(COALESCE(pa."PerNom", '') || ' ' || COALESCE(pa."PerApe", '')), '') AS anulado_por, ${TOTALES}
+    ${persona('pc')} AS creado_por, ${persona('pa')} AS anulado_por, ${persona('pe')} AS enviado_por, ${persona('pd')} AS pedido_por, ${TOTALES}
   FROM "Pedido" o JOIN "Proveedor" v ON v."PrvId" = o."PedPrvId" LEFT JOIN "PedidoDetalle" d ON d."PedDetPedId" = o."PedId" LEFT JOIN "Producto" pp ON pp."ProId" = d."PedDetProId"
-  LEFT JOIN "Perfil" pc ON pc."PerCueId" = o."PedCrePor" LEFT JOIN "Perfil" pa ON pa."PerCueId" = o."PedAnuPor"`;
-const AGRUPAR = 'GROUP BY o."PedId", v."PrvId", pc."PerCueId", pa."PerCueId"';
+  LEFT JOIN "Perfil" pc ON pc."PerCueId" = o."PedCrePor" LEFT JOIN "Perfil" pa ON pa."PerCueId" = o."PedAnuPor"
+  LEFT JOIN "Perfil" pe ON pe."PerCueId" = o."PedEnvPor" LEFT JOIN "Perfil" pd ON pd."PerCueId" = o."PedPedPor"`;
+const AGRUPAR = 'GROUP BY o."PedId", v."PrvId", pc."PerCueId", pa."PerCueId", pe."PerCueId", pd."PerCueId"';
 const forma = o => {
   const { proveedor_id, proveedor, proveedor_activo, ...resto } = o;
-  return { ...resto, codigo: numeroTexto(o), proveedor: { id: proveedor_id, nombre: proveedor, activo: proveedor_activo }, total: o.subtotal + o.iva };
+  return { ...resto, referencia: referencia(o), proveedor: { id: proveedor_id, nombre: proveedor, activo: proveedor_activo } };
 };
 
+// Primero los borradores (lo que falta enviar), luego por número. | EN: Drafts first, then by number.
 async function listar(negocio) {
-  return (await negocio.all(`${CABECERA} ${AGRUPAR} ORDER BY o."PedNum" DESC`)).map(forma);
+  return (await negocio.all(`${CABECERA} ${AGRUPAR} ORDER BY o."PedNum" DESC NULLS FIRST, o."PedId" DESC`)).map(forma);
 }
 
 async function uno(negocio, id) {
@@ -61,34 +67,27 @@ async function uno(negocio, id) {
   if (!o) return null;
   const lineas = await negocio.all(`SELECT d."PedDetProId" AS producto_id, p."ProNom" AS producto, p."ProAli" AS alias, p."ProSto" AS stock, p."ProStoMin" AS stock_minimo,
       d."PedDetPrvArtId" AS articulo_id, x."PrvArtNom" AS articulo, u."UniMedAbr" AS unidad, d."PedDetCan" AS cantidad, d."PedDetPreUni" AS precio,
-      d."PedDetPreCat" AS precio_catalogo, d."PedDetPctIva" AS pct_iva
+      d."PedDetPreCat" AS precio_catalogo
     FROM "PedidoDetalle" d JOIN "Producto" p ON p."ProId" = d."PedDetProId"
     LEFT JOIN "ProveedorArticulo" x ON x."PrvArtId" = d."PedDetPrvArtId" LEFT JOIN "UnidadMedida" u ON u."UniMedId" = x."PrvArtUniMedId"
     WHERE d."PedDetPedId" = $1 ORDER BY d."PedDetOrd", d."PedDetId"`, [id]);
   return { ...forma(o), lineas: lineas.map(l => ({ ...l, precio_cambiado: l.precio_catalogo !== null && Math.round(l.precio_catalogo) !== l.precio,
-    subtotal: l.cantidad * l.precio, iva: Math.round(l.cantidad * l.precio * l.pct_iva / 100) })) };
+    subtotal: l.cantidad * l.precio })) };
 }
 
-// Fecha y nota del pedido. Devuelve { error } o { fecha_entrega, nota }. | EN: Order date and note.
+// La nota del pedido. Devuelve { error } o { nota }. | EN: The order note.
 function cabecera(b) {
-  let fecha = b.fecha_entrega ?? null;
-  if (fecha === '') fecha = null;
-  if (fecha !== null) {
-    if (typeof fecha !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(fecha) || Number.isNaN(Date.parse(fecha))) return fallo(400, 'La fecha de entrega no es válida', 'fecha_entrega');
-    if (fecha < hoy()) return fallo(400, 'La fecha de entrega no puede ser anterior a hoy', 'fecha_entrega');
-    if (fecha > `${Number(hoy().slice(0, 4)) + 1}${hoy().slice(4)}`) return fallo(400, 'La fecha de entrega puede ser hasta dentro de un año', 'fecha_entrega');
-  }
   let nota = b.nota ?? null;
   if (nota !== null && typeof nota !== 'string') return fallo(400, 'La nota no es válida', 'nota');
   nota = nota?.trim() || null;
   if (nota && nota.length > 500) return fallo(400, 'La nota admite hasta 500 caracteres', 'nota');
   if (nota && /[<>]/.test(nota)) return fallo(400, 'No uses los signos < ni > en la nota', 'nota');
-  return { fecha_entrega: fecha, nota };
+  return { nota };
 }
 
 // Revisa las líneas contra la base: producto activo, proveedor activo que lo suministra, cantidad y precio.
 // proveedorFijo: al editar un borrador, todas las líneas son de su proveedor.
-// Devuelve { error } o { lineas: [{ producto, proveedor, articulo_id, precio_catalogo, pct_iva, cantidad, precio }] }.
+// Devuelve { error } o { lineas: [{ producto, proveedor, articulo_id, precio_catalogo, cantidad, precio }] }.
 async function revisarLineas(t, lineas, proveedorFijo = null) {
   if (!Array.isArray(lineas) || !lineas.length) return fallo(400, 'Agrega al menos un producto al pedido', 'lineas');
   if (lineas.length > MAX_LINEAS) return fallo(400, `Un pedido admite hasta ${MAX_LINEAS} productos`, 'lineas');
@@ -98,7 +97,7 @@ async function revisarLineas(t, lineas, proveedorFijo = null) {
     if (!Number.isInteger(pid) || pid < 1) return fallo(400, 'Hay un producto que no es válido', 'lineas');
     if (!Number.isInteger(vid) || vid < 1) return fallo(400, 'Elige el proveedor de cada producto', 'lineas');
     const llave = `${vid}:${pid}`;
-    const f = await t.get(`SELECT p."ProId" AS id, p."ProNom" AS nombre, p."ProAct" AS activo, p."ProPctIva" AS pct_iva, p."ProPreBas" AS costo,
+    const f = await t.get(`SELECT p."ProId" AS id, p."ProNom" AS nombre, p."ProAct" AS activo, p."ProPreBas" AS costo,
         v."PrvId" AS proveedor_id, v."PrvNom" AS proveedor, v."PrvAct" AS proveedor_activo, a."AbaAct" AS suministra,
         CASE WHEN x."PrvArtAct" THEN x."PrvArtId" END AS articulo_id, CASE WHEN x."PrvArtAct" THEN x."PrvArtPreUni" END AS precio_catalogo
       FROM "Producto" p CROSS JOIN "Proveedor" v
@@ -113,21 +112,22 @@ async function revisarLineas(t, lineas, proveedorFijo = null) {
     vistos.add(llave);
     const cantidad = Number(l.cantidad), precio = Number(l.precio);
     if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > MAX_CANTIDAD) return fallo(400, `La cantidad de «${f.nombre}» va de 1 a ${MAX_CANTIDAD.toLocaleString('es-CO')}, en unidades enteras`, 'lineas');
-    if (!Number.isInteger(precio) || precio < 1 || precio > MAX_PRECIO) return fallo(400, `El precio de «${f.nombre}» es un número entero de pesos, de 1 a ${MAX_PRECIO.toLocaleString('es-CO')}`, 'lineas');
-    salida.push({ producto: f, proveedor: { id: f.proveedor_id, nombre: f.proveedor }, articulo_id: f.articulo_id, precio_catalogo: f.precio_catalogo, pct_iva: f.pct_iva, cantidad, precio });
+    if (!precioValido(precio)) return fallo(400, `El precio de «${f.nombre}» es un número entero de pesos, de 1 a ${MAX_PRECIO.toLocaleString('es-CO')}`, 'lineas');
+    salida.push({ producto: f, proveedor: { id: f.proveedor_id, nombre: f.proveedor }, articulo_id: f.articulo_id, precio_catalogo: f.precio_catalogo, cantidad, precio });
   }
   return { lineas: salida };
 }
+const precioValido = p => Number.isInteger(p) && p >= 1 && p <= MAX_PRECIO;
 
 const insertarLineas = (t, pedidoId, lineas) => Promise.all(lineas.map((l, i) => t.run(`INSERT INTO "PedidoDetalle"
-    ("PedDetPedId", "PedDetProId", "PedDetPrvArtId", "PedDetCan", "PedDetPreUni", "PedDetPreCat", "PedDetPctIva", "PedDetOrd") VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-  [pedidoId, l.producto.id, l.articulo_id, l.cantidad, l.precio, l.precio_catalogo, l.pct_iva, i])));
+    ("PedDetPedId", "PedDetProId", "PedDetPrvArtId", "PedDetCan", "PedDetPreUni", "PedDetPreCat", "PedDetOrd") VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+  [pedidoId, l.producto.id, l.articulo_id, l.cantidad, l.precio, l.precio_catalogo, i])));
 const auditar = (t, req, accion, id, detalle) => t.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudEntId", "AudDet") VALUES ($1, $2, 'orden', $3, $4)`,
   [req.usuario.id, accion, id, JSON.stringify(detalle)]);
-const totalDe = lineas => lineas.reduce((s, l) => s + l.cantidad * l.precio + Math.round(l.cantidad * l.precio * l.pct_iva / 100), 0);
+const totalDe = lineas => lineas.reduce((s, l) => s + l.cantidad * l.precio, 0);
 
-// Crea los borradores: uno por proveedor. Devuelve { error } o { pedidos: [ids] }.
-// EN: Creates the drafts, one per supplier.
+// Crea los borradores: uno por proveedor, sin número. Devuelve { error } o { pedidos: [ids] }.
+// EN: Creates the drafts, one per supplier, with no number yet.
 async function crear(negocio, req, b) {
   const c = cabecera(b || {});
   if (c.error) return c;
@@ -136,40 +136,34 @@ async function crear(negocio, req, b) {
     if (r.error) return r;
     const grupos = new Map();
     for (const l of r.lineas) { if (!grupos.has(l.proveedor.id)) grupos.set(l.proveedor.id, []); grupos.get(l.proveedor.id).push(l); }
-    // El consecutivo no se repite aunque dos personas creen pedidos a la vez. | EN: No repeated numbers.
-    await t.run(`SELECT pg_advisory_xact_lock(hashtext('Pedido_numero'))`);
-    let numero = (await t.get('SELECT COALESCE(max("PedNum"), 0)::int AS n FROM "Pedido"')).n;
-    const prefijo = ((await t.get(`SELECT "ParVal" AS v FROM "Parametro" WHERE "ParCla" = 'pedidos.prefijo'`))?.v || 'PED').trim().slice(0, 10) || 'PED';
     const ids = [];
     for (const [proveedorId, lineas] of grupos) {
-      numero++;
-      const n = await t.get(`INSERT INTO "Pedido" ("PedNum", "PedPre", "PedPrvId", "PedFecEnt", "PedNot", "PedCrePor", "PedActPor") VALUES ($1, $2, $3, $4, $5, $6, $6) RETURNING "PedId" AS id`,
-        [numero, prefijo, proveedorId, c.fecha_entrega, c.nota, req.usuario.id]);
+      const n = await t.get(`INSERT INTO "Pedido" ("PedPrvId", "PedNot", "PedCrePor", "PedActPor") VALUES ($1, $2, $3, $3) RETURNING "PedId" AS id`,
+        [proveedorId, c.nota, req.usuario.id]);
       await insertarLineas(t, n.id, lineas);
-      await auditar(t, req, 'orden_creada', n.id, { numero: numeroTexto({ prefijo, numero }), proveedor: lineas[0].proveedor.nombre, productos: lineas.map(l => l.producto.nombre),
-        total: totalDe(lineas), fecha_entrega: c.fecha_entrega || undefined, ...(lineas.some(l => l.precio_catalogo !== null && Math.round(l.precio_catalogo) !== l.precio)
-          ? { precios_cambiados: lineas.filter(l => l.precio_catalogo !== null && Math.round(l.precio_catalogo) !== l.precio).map(l => l.producto.nombre) } : {}) });
+      const cambiados = lineas.filter(l => l.precio_catalogo !== null && Math.round(l.precio_catalogo) !== l.precio).map(l => l.producto.nombre);
+      await auditar(t, req, 'orden_creada', n.id, { numero: referencia({ id: n.id }), proveedor: lineas[0].proveedor.nombre, productos: lineas.map(l => l.producto.nombre),
+        total: totalDe(lineas), ...(cambiados.length ? { precios_cambiados: cambiados } : {}) });
       ids.push(n.id);
     }
     return { pedidos: ids };
   });
 }
 
-// Edita un borrador: fecha, nota y líneas (el proveedor no cambia). La auditoría dice qué cambió.
-// EN: Edits a draft: date, note and lines (supplier fixed). The audit says what changed.
+// Edita un borrador: nota y líneas (el proveedor no cambia). La auditoría dice qué cambió.
+// EN: Edits a draft: note and lines (supplier fixed). The audit says what changed.
 async function editar(negocio, req, id, b) {
   const c = cabecera(b || {});
   if (c.error) return c;
   return negocio.tx(async t => {
-    const o = await t.get('SELECT "PedId" AS id, "PedNum" AS numero, "PedPre" AS prefijo, "PedPrvId" AS proveedor_id, "PedEst" AS estado, "PedFecEnt" AS fecha_entrega, "PedNot" AS nota FROM "Pedido" WHERE "PedId" = $1 FOR UPDATE', [id]);
+    const o = await t.get('SELECT "PedId" AS id, "PedCod" AS codigo, "PedPrvId" AS proveedor_id, "PedEst" AS estado, "PedNot" AS nota FROM "Pedido" WHERE "PedId" = $1 FOR UPDATE', [id]);
     if (!o) return fallo(404, 'El pedido no existe');
-    if (o.estado !== 'borrador') return fallo(409, 'Solo se edita un pedido en borrador');
+    if (o.estado !== 'borrador') return fallo(409, 'Solo se edita un borrador');
     const r = await revisarLineas(t, b?.lineas, o.proveedor_id);
     if (r.error) return r;
     const antes = await t.all(`SELECT d."PedDetProId" AS id, p."ProNom" AS nombre, d."PedDetCan" AS cantidad, d."PedDetPreUni" AS precio
       FROM "PedidoDetalle" d JOIN "Producto" p ON p."ProId" = d."PedDetProId" WHERE d."PedDetPedId" = $1`, [id]);
     const cambios = {};
-    if ((o.fecha_entrega || null) !== c.fecha_entrega) cambios.fecha_entrega = [o.fecha_entrega || null, c.fecha_entrega];
     if ((o.nota || null) !== c.nota) cambios.nota = [o.nota || null, c.nota];
     const previo = new Map(antes.map(x => [x.id, x])), nuevo = new Map(r.lineas.map(l => [l.producto.id, l]));
     const agregados = r.lineas.filter(l => !previo.has(l.producto.id)).map(l => l.producto.nombre), quitados = antes.filter(x => !nuevo.has(x.id)).map(x => x.nombre);
@@ -184,8 +178,8 @@ async function editar(negocio, req, id, b) {
     if (!Object.keys(cambios).length && !orden) return { id, sinCambios: true };
     await t.run('DELETE FROM "PedidoDetalle" WHERE "PedDetPedId" = $1', [id]);
     await insertarLineas(t, id, r.lineas);
-    await t.run('UPDATE "Pedido" SET "PedFecEnt" = $2, "PedNot" = $3, "PedActEn" = now(), "PedActPor" = $4 WHERE "PedId" = $1', [id, c.fecha_entrega, c.nota, req.usuario.id]);
-    if (Object.keys(cambios).length) await auditar(t, req, 'orden_modificada', id, { numero: numeroTexto(o), cambios });
+    await t.run('UPDATE "Pedido" SET "PedNot" = $2, "PedActEn" = now(), "PedActPor" = $3 WHERE "PedId" = $1', [id, c.nota, req.usuario.id]);
+    if (Object.keys(cambios).length) await auditar(t, req, 'orden_modificada', id, { numero: referencia(o), cambios });
     return { id };
   });
 }
@@ -197,16 +191,221 @@ async function anular(negocio, req, id, b) {
   if (motivo.length < 5 || motivo.length > 300) return fallo(400, 'Escribe el motivo (de 5 a 300 caracteres)', 'motivo');
   if (/[<>]/.test(motivo)) return fallo(400, 'No uses los signos < ni > en el motivo', 'motivo');
   return negocio.tx(async t => {
-    const o = await t.get(`SELECT o."PedId" AS id, o."PedNum" AS numero, o."PedPre" AS prefijo, o."PedEst" AS estado, v."PrvNom" AS proveedor
+    const o = await t.get(`SELECT o."PedId" AS id, o."PedCod" AS codigo, o."PedEst" AS estado, v."PrvNom" AS proveedor
       FROM "Pedido" o JOIN "Proveedor" v ON v."PrvId" = o."PedPrvId" WHERE o."PedId" = $1 FOR UPDATE OF o`, [id]);
     if (!o) return fallo(404, 'El pedido no existe');
     if (o.estado === 'anulada') return fallo(409, 'El pedido ya está anulado');
     if (o.estado === 'recibida' || o.estado === 'recibida_parcial') return fallo(409, 'Un pedido con mercancía recibida no se anula');
     await t.run(`UPDATE "Pedido" SET "PedEst" = 'anulada', "PedAnuEn" = now(), "PedAnuPor" = $2, "PedAnuMot" = $3, "PedActEn" = now(), "PedActPor" = $2 WHERE "PedId" = $1`,
       [id, req.usuario.id, motivo]);
-    await auditar(t, req, 'orden_anulada', id, { numero: numeroTexto(o), proveedor: o.proveedor, estado: [ETIQUETAS[o.estado], ETIQUETAS.anulada], motivo });
+    await auditar(t, req, 'orden_anulada', id, { numero: referencia(o), proveedor: o.proveedor, estado: [ETIQUETAS[o.estado], ETIQUETAS.anulada], motivo });
     return { id };
   });
 }
 
-module.exports = { ESTADOS, ETIQUETAS, ABIERTOS, opciones, listar, uno, crear, editar, anular, numeroTexto };
+// ── Envío al proveedor ── | EN: ── Sending to the supplier ──
+const MAX_ENVIO = 2000;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+// Se reenvía lo que ya está en Cotización o en Pedido. | EN: Quotations and orders can be re-sent.
+const REENVIABLES = ['cotizacion', 'pedido'];
+const TIPOS = { cotizacion: 'Solicitud de cotización', urgente: 'Pedido urgente', pedido: 'Confirmación de pedido' };
+const fechaLarga = f => new Date(`${f}T12:00:00`).toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' });
+const fechaHora = f => new Date(f).toLocaleString('es-CO', { timeZone: ZONA, day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+const primerNombre = s => String(s || '').trim().split(/\s+/)[0] || '';
+const usaDatosDeProducto = t => /\{(producto|articulo)\}/.test(t);
+// «Vivero Las Magnolias» → «ViveroLasMagnolias»: sin tildes, espacios ni signos. | EN: Company name for the code.
+const nombreCodigo = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^A-Za-z0-9]+/).filter(Boolean)
+  .map(w => w[0].toUpperCase() + w.slice(1)).join('').slice(0, 40) || 'Empresa';
+// Qué se envía según el pedido: «cotizacion», «urgente» o «pedido» (la confirmación). | EN: Kind of send.
+const tipoEnvio = o => (o.tipo === 'urgente' ? 'urgente' : o.pedido_en || o.estado === 'pedido' ? 'pedido' : 'cotizacion');
+
+// Todo lo que hace falta para armar el mensaje y el PDF: el pedido, el proveedor (WhatsApp y correos a los que se
+// puede enviar), la empresa, los datos de las plantillas y las plantillas que sirven (sin datos de un solo producto).
+// EN: Everything needed to build the message and the PDF.
+async function datosEnvio(negocio, req, id) {
+  const o = await uno(negocio, id);
+  if (!o) return null;
+  const prv = await negocio.get(`SELECT "PrvNom" AS nombre, "PrvTipDoc" AS tipo_doc, "PrvNumDoc" AS numero_doc, "PrvCiu" AS ciudad, "PrvDir" AS direccion,
+      "PrvTel" AS telefono, "PrvCor" AS correo, "PrvWha" AS whatsapp, "PrvAct" AS activo FROM "Proveedor" WHERE "PrvId" = $1`, [o.proveedor.id]);
+  const personas = await negocio.all(`SELECT "PrvConTip" AS tipo, "PrvConNom" AS nombre, "PrvConApe" AS apellidos, "PrvConEma" AS email
+    FROM "ProveedorContacto" WHERE "PrvConPrvId" = $1 AND "PrvConHas" IS NULL`, [o.proveedor.id]);
+  const quien = personas.find(p => p.tipo === 'contacto') || personas.find(p => p.tipo === 'titular') || null;
+  const par = Object.fromEntries((await negocio.all(`SELECT "ParCla" AS clave, "ParVal" AS valor FROM "Parametro" WHERE "ParCla" LIKE 'empresa.%' OR "ParCla" = 'pedidos.prefijo'`))
+    .map(p => [p.clave, (p.valor || '').trim()]));
+  const yo = await negocio.get('SELECT "PerNom" AS nombre FROM "Perfil" WHERE "PerCueId" = $1', [req.usuario.id]);
+  const correos = [...new Set([prv.correo, quien?.email].map(c => String(c || '').trim().toLowerCase()).filter(c => EMAIL.test(c) && c.length <= 120))];
+  const plantillas = (await negocio.all(`SELECT "PlaMenId" AS id, "PlaMenNom" AS nombre, "PlaMenUso" AS uso, "PlaMenTex" AS texto FROM "PlantillaMensaje"
+    WHERE "PlaMenAct" ORDER BY lower("PlaMenNom")`)).filter(p => !usaDatosDeProducto(p.texto));
+  const empresa = par['empresa.nombre'] || 'nuestra empresa';
+  const lugar = o.lugar_entrega || [par['empresa.direccion'], par['empresa.ciudad']].filter(Boolean).join(', ');
+  return {
+    pedido: o, plantillas, max_envio: MAX_ENVIO, lugar_sugerido: lugar,
+    proveedor: { ...o.proveedor, whatsapp: prv.whatsapp || null, correos, activo: prv.activo },
+    datos: { proveedor: prv.nombre, contacto: primerNombre(quien?.nombre) || prv.nombre, empresa, mi_nombre: primerNombre(yo?.nombre), fecha: fechaLarga(hoy()),
+      lugar, nota: o.nota || '', productos: o.lineas.map(l => `• ${l.cantidad.toLocaleString('es-CO')} ${l.unidad || 'und'} · ${l.articulo || l.producto}`).join('\n') },
+    prefijo: (par['pedidos.prefijo'] || 'PED').replace(/[^A-Za-z0-9]/g, '').slice(0, 10) || 'PED', empresa_codigo: nombreCodigo(par['empresa.nombre']),
+    pdf: { empresa: { nombre: empresa, nit: par['empresa.nit'], direccion: par['empresa.direccion'], ciudad: par['empresa.ciudad'], telefono: par['empresa.telefono'], correo: par['empresa.correo'] },
+      proveedor: { nombre: prv.nombre, documento: prv.numero_doc ? `${prv.tipo_doc || 'Doc.'} ${prv.numero_doc}` : '', ciudad: prv.ciudad, direccion: prv.direccion, telefono: prv.telefono,
+        correo: prv.correo, contacto: quien ? [quien.nombre, quien.apellidos].filter(Boolean).join(' ') : '' },
+      lineas: o.lineas.map(l => ({ articulo: l.articulo, producto: l.producto, cantidad: l.cantidad, unidad: l.unidad })) },
+    responder: EMAIL.test(par['empresa.correo'] || '') ? par['empresa.correo'].toLowerCase() : null,
+  };
+}
+
+// El PDF del pedido tal como quedó (o queda) enviado: título según el tipo, código, cuándo se hizo y, si es urgente,
+// dónde se entrega. Sin precios. | EN: The order PDF as sent: title by kind, code, when it was made; no prices.
+async function pdfDe(negocio, info, o = info.pedido) {
+  const tipo = tipoEnvio(o);
+  const pies = {
+    cotizacion: 'Por favor indícanos la disponibilidad, el precio por unidad y el tiempo de entrega.',
+    urgente: `Necesitamos la entrega lo antes posible en: ${o.lugar_entrega}. Gracias por tu ayuda.`,
+    pedido: 'Por favor confírmanos la fecha de entrega.',
+  };
+  const { pdfPedido } = require('./order-pdf');
+  return pdfPedido({ ...info.pdf, titulo: tipo === 'pedido' ? 'Pedido' : TIPOS[tipo], codigo: o.codigo, realizado: fechaHora(o.enviado_en),
+    pedido: o.pedido_en && tipo === 'pedido' ? fechaHora(o.pedido_en) : null, lugar: tipo === 'urgente' ? o.lugar_entrega : null,
+    nota: o.nota, pie: pies[tipo], logo: await require('./logos').archivoLogo(negocio) });
+}
+
+// Revisa el mensaje que acompaña un envío: medio, texto, plantilla y destino. Devuelve { error } o el envío.
+// EN: Checks the message of a send: medium, text, template and recipient.
+function revisarMensaje(info, b) {
+  if (!['whatsapp', 'correo'].includes(b.medio)) return fallo(400, 'Elige cómo enviarlo: WhatsApp o correo', 'medio');
+  const texto = typeof b.texto === 'string' ? b.texto.replace(/\r\n?/g, '\n').trim() : '';
+  if (!texto || texto.length > MAX_ENVIO) return fallo(400, `El mensaje debe tener entre 1 y ${MAX_ENVIO} caracteres`, 'texto');
+  let plantilla = null;
+  if (b.plantilla_id != null) {
+    plantilla = info.plantillas.find(p => p.id === Number(b.plantilla_id)) || null;
+    if (!plantilla) return fallo(404, 'La plantilla no existe o no está activa', 'plantilla_id');
+  }
+  const nombre = info.pedido.proveedor.nombre;
+  if (b.medio === 'whatsapp') {
+    if (!info.proveedor.whatsapp) return fallo(409, `${nombre} no tiene WhatsApp registrado`);
+    return { medio: b.medio, texto, plantilla, para: info.proveedor.whatsapp };
+  }
+  const para = String(b.para || '').trim().toLowerCase();
+  if (!info.proveedor.correos.includes(para)) return fallo(400, info.proveedor.correos.length ? 'Elige uno de los correos del proveedor' : `${nombre} no tiene correo registrado`, 'para');
+  return { medio: b.medio, texto, plantilla, para };
+}
+
+// Dentro de la transacción: el correo sale con el PDF; si no sale, se lanza el error y nada queda guardado.
+// EN: Inside the transaction: if the email fails, the error rolls everything back.
+async function enviarCorreo(negocio, req, info, o, m) {
+  const { identidad, ErrorServicio } = require('./identity');
+  const pdf = await pdfDe(negocio, info, o);
+  const r = await identidad(req, 'POST', '/correo/pedido', { para: m.para, responder: info.responder, tipo: tipoEnvio(o), codigo: o.codigo, texto: m.texto,
+    pdf: pdf.toString('base64') }, 30000);
+  if (r.estado === 'no_configurado') throw new ErrorServicio('El correo no está configurado: pídele al administrador que lo configure en la pantalla Correo', 409);
+  if (r.estado !== 'enviado') throw new ErrorServicio(`No se pudo enviar el correo: ${r.mensaje}`, 502);
+  return r;
+}
+
+// Historial de contacto con el proveedor. | EN: Supplier contact history.
+async function anotarContacto(t, req, o, m, nota) {
+  const C = require('./routes/supplier-contacts');
+  if (m.medio === 'whatsapp') await C.registrarWhatsapp(t, req, { proveedorId: o.proveedor.id, plantilla: m.plantilla, producto: null, texto: m.texto, pedidoId: o.id });
+  else await C.registrarCorreo(t, req, { proveedorId: o.proveedor.id, plantilla: m.plantilla, texto: m.texto, pedidoId: o.id, nota });
+}
+
+// Envía al proveedor. Un borrador se envía como «cotizacion» (queda en Cotización) o «urgente» (queda en Pedido,
+// con el lugar de entrega): ahí nace el número. Lo que está en Cotización o Pedido se puede reenviar sin cambiar
+// nada. medio: 'whatsapp' (el navegador abre el chat; aquí se registra) o 'correo' (sale con el PDF adjunto).
+// EN: Sends to the supplier. A draft goes out as a quotation request or an urgent order; the number is born here.
+async function enviar(negocio, req, id, b) {
+  b = b || {};
+  const extra = Object.keys(b).filter(k => !['medio', 'tipo', 'lugar', 'texto', 'plantilla_id', 'para'].includes(k));
+  if (extra.length) return fallo(400, `Campo no permitido: ${extra.join(', ')}`);
+  const info = await datosEnvio(negocio, req, id);
+  if (!info) return fallo(404, 'El pedido no existe');
+  const o = info.pedido, primera = o.estado === 'borrador';
+  if (!primera && !REENVIABLES.includes(o.estado)) return fallo(409, `Un pedido ${ETIQUETAS[o.estado].toLowerCase()} ya no se envía`);
+  if (!info.proveedor.activo) return fallo(409, `${o.proveedor.nombre} está inactivo: no recibe pedidos`);
+  let tipo = o.tipo, lugar = o.lugar_entrega;
+  if (primera) {
+    if (!['cotizacion', 'urgente'].includes(b.tipo)) return fallo(400, 'Elige si pides una cotización o haces un pedido urgente', 'tipo');
+    tipo = b.tipo;
+    lugar = null;
+    if (tipo === 'urgente') {
+      lugar = typeof b.lugar === 'string' ? b.lugar.trim().replace(/\s+/g, ' ') : '';
+      if (lugar.length < 3 || lugar.length > 200) return fallo(400, 'Escribe el lugar de entrega (de 3 a 200 caracteres)', 'lugar');
+      if (/[<>]/.test(lugar)) return fallo(400, 'No uses los signos < ni > en el lugar de entrega', 'lugar');
+    }
+  }
+  const m = revisarMensaje(info, b);
+  if (m.error) return m;
+  return negocio.tx(async t => {
+    const actual = await t.get('SELECT "PedEst" AS estado FROM "Pedido" WHERE "PedId" = $1 FOR UPDATE', [id]);
+    if (actual.estado !== o.estado) return fallo(409, 'Otra persona cambió este pedido: vuelve a abrirlo');
+    let envio = o;
+    if (primera) {
+      // El consecutivo no se repite aunque dos personas envíen a la vez. | EN: No repeated numbers.
+      await t.run(`SELECT pg_advisory_xact_lock(hashtext('Pedido_numero'))`);
+      const n = (await t.get('SELECT COALESCE(max("PedNum"), 0)::int + 1 AS n FROM "Pedido"')).n;
+      const ahora = await t.get(`SELECT now() AS en, to_char(now() AT TIME ZONE '${ZONA}', 'DDMMYYYY-HH24MI') AS sello`);
+      const codigo = `${info.prefijo}-${info.empresa_codigo}-${ahora.sello}-${String(n).padStart(4, '0')}`;
+      const estado = tipo === 'urgente' ? 'pedido' : 'cotizacion';
+      await t.run(`UPDATE "Pedido" SET "PedEst" = $2, "PedNum" = $3, "PedPre" = $4, "PedCod" = $5, "PedTip" = $6, "PedLugEnt" = $7, "PedEnvEn" = now(), "PedEnvPor" = $8,
+          "PedEnvMed" = $9, "PedPedEn" = CASE WHEN $6 = 'urgente' THEN now() END, "PedPedPor" = CASE WHEN $6 = 'urgente' THEN $8::uuid END, "PedActEn" = now(), "PedActPor" = $8
+        WHERE "PedId" = $1`, [id, estado, n, info.prefijo, codigo, tipo, lugar, req.usuario.id, m.medio]);
+      envio = { ...o, estado, numero: n, codigo, tipo, lugar_entrega: lugar, enviado_en: ahora.en, pedido_en: tipo === 'urgente' ? ahora.en : null };
+    }
+    const tipoTexto = TIPOS[tipoEnvio(envio)];
+    const r = m.medio === 'correo' ? await enviarCorreo(negocio, req, info, envio, m) : null;
+    await anotarContacto(t, req, envio, m, `${tipoTexto} ${envio.codigo} enviada por correo a ${m.para}, con el PDF adjunto.`);
+    await auditar(t, req, primera ? (tipo === 'urgente' ? 'orden_urgente' : 'orden_cotizacion') : 'orden_reenviada', id, { numero: envio.codigo, proveedor: o.proveedor.nombre,
+      tipo: tipoTexto, medio: m.medio === 'whatsapp' ? 'WhatsApp' : 'Correo', para: m.para, productos: o.lineas.length, ...(lugar && primera ? { lugar } : {}),
+      ...(m.plantilla ? { plantilla: m.plantilla.nombre } : {}), ...(primera ? { estado: [ETIQUETAS.borrador, ETIQUETAS[envio.estado]] } : {}) });
+    return { id, primera, para: m.para, responder: r?.responder ?? null };
+  });
+}
+
+// Pasa una cotización a pedido: con los precios que dio el proveedor (si cambiaron) y, si se quiere, un mensaje de
+// confirmación por WhatsApp o correo. El número no cambia.
+// precios: [{ producto_id, precio }]; medio: 'whatsapp', 'correo' o 'ninguno'.
+// EN: Turns a quotation into an order, with the quoted prices and an optional confirmation. The number is kept.
+async function pedir(negocio, req, id, b) {
+  b = b || {};
+  const extra = Object.keys(b).filter(k => !['precios', 'medio', 'texto', 'plantilla_id', 'para'].includes(k));
+  if (extra.length) return fallo(400, `Campo no permitido: ${extra.join(', ')}`);
+  const info = await datosEnvio(negocio, req, id);
+  if (!info) return fallo(404, 'El pedido no existe');
+  const o = info.pedido;
+  if (o.estado !== 'cotizacion') return fallo(409, 'Solo una cotización pasa a pedido');
+  const precios = b.precios ?? [];
+  if (!Array.isArray(precios) || precios.length > MAX_LINEAS) return fallo(400, 'Los precios no son válidos', 'precios');
+  const nuevos = new Map();
+  for (const p of precios) {
+    const l = o.lineas.find(x => x.producto_id === Number(p?.producto_id));
+    if (!l) return fallo(400, 'Hay un precio de un producto que no está en el pedido', 'precios');
+    if (!precioValido(Number(p.precio))) return fallo(400, `El precio de «${l.producto}» es un número entero de pesos, de 1 a ${MAX_PRECIO.toLocaleString('es-CO')}`, 'precios');
+    if (Number(p.precio) !== l.precio) nuevos.set(l.producto_id, Number(p.precio));
+  }
+  let m = null;
+  if (b.medio !== 'ninguno') {
+    if (!info.proveedor.activo) return fallo(409, `${o.proveedor.nombre} está inactivo: no recibe mensajes`);
+    m = revisarMensaje(info, b);
+    if (m.error) return m;
+  }
+  return negocio.tx(async t => {
+    const actual = await t.get('SELECT "PedEst" AS estado, "PedPedEn" AS pedido_en FROM "Pedido" WHERE "PedId" = $1 FOR UPDATE', [id]);
+    if (actual.estado !== 'cotizacion') return fallo(409, 'Otra persona cambió este pedido: vuelve a abrirlo');
+    const cambios = {};
+    for (const [pid, precio] of nuevos) {
+      const l = o.lineas.find(x => x.producto_id === pid);
+      await t.run('UPDATE "PedidoDetalle" SET "PedDetPreUni" = $3 WHERE "PedDetPedId" = $1 AND "PedDetProId" = $2', [id, pid, precio]);
+      cambios[`precio de ${l.producto}`] = [l.precio, precio];
+    }
+    await t.run(`UPDATE "Pedido" SET "PedEst" = 'pedido', "PedPedEn" = now(), "PedPedPor" = $2, "PedActEn" = now(), "PedActPor" = $2 WHERE "PedId" = $1`, [id, req.usuario.id]);
+    const ahora = (await t.get('SELECT now() AS en')).en;
+    const envio = { ...o, estado: 'pedido', pedido_en: ahora };
+    const r = m?.medio === 'correo' ? await enviarCorreo(negocio, req, info, envio, m) : null;
+    if (m) await anotarContacto(t, req, envio, m, `Confirmación del pedido ${o.codigo} enviada por correo a ${m.para}, con el PDF adjunto.`);
+    const total = o.lineas.reduce((s, l) => s + l.cantidad * (nuevos.get(l.producto_id) ?? l.precio), 0);
+    await auditar(t, req, 'orden_pedida', id, { numero: o.codigo, proveedor: o.proveedor.nombre, estado: [ETIQUETAS.cotizacion, ETIQUETAS.pedido], productos: o.lineas.length, total,
+      ...(Object.keys(cambios).length ? { cambios } : {}), ...(m ? { medio: m.medio === 'whatsapp' ? 'WhatsApp' : 'Correo', para: m.para } : { medio: 'Sin mensaje' }),
+      ...(m?.plantilla ? { plantilla: m.plantilla.nombre } : {}) });
+    return { id, para: m?.para ?? null, responder: r?.responder ?? null };
+  });
+}
+
+module.exports = { ESTADOS, ETIQUETAS, ABIERTOS, opciones, listar, uno, crear, editar, anular, referencia, datosEnvio, pdfDe, enviar, pedir };

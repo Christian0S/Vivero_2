@@ -103,6 +103,16 @@ const deEmpresa = nombre => {
 const empresa = deEmpresa('logo');
 // Público: logo en catálogo, ingreso y correos; fondo en el ingreso; banner en catálogo e Inicio.
 // EN: Public: logo in catalog, login and email; background on login; banner in catalog and Home.
+// El archivo del logo de la empresa en el disco, para el PDF del pedido. Solo PNG o JPEG (el PDF no admite WebP
+// ni SVG); si no hay, null.
+// EN: The company logo file on disk, for the order PDF (PNG or JPEG only); otherwise null.
+async function archivoLogo(negocio) {
+  const e = EMPRESA.logo, sub = await valorDe(negocio, e.clave);
+  // Si la empresa subió un logo, se usa ese o ninguno: nunca el de instalación en su lugar.
+  // EN: If the company uploaded a logo, use it or none: never the installation one instead.
+  const f = sub ? absoluta(sub) : path.join(IMG, e.instalacion.slice('/img/'.length));
+  return /\.(png|jpe?g)$/i.test(f) && fs.existsSync(f) ? f : null;
+}
 async function enviarEmpresa(negocio, req, res, nombre = 'logo') {
   const e = EMPRESA[nombre];
   if (!e) return res.status(404).json({ error: 'Imagen no encontrada' });
@@ -140,4 +150,4 @@ async function enviarCategoria(negocio, req, res, id) {
   return enviar(req, res, { subida: c.imagen_archivo, instalacion: c.imagen_url, generica: 'categoria.svg' }, req.query.base === '1');
 }
 
-module.exports = { cuerpo, guardar, quitar, EMPRESA, deEmpresa, empresa, enviarEmpresa, proveedor, articulo, urlProveedor, categoria, urlCategoria, enviarCategoria, version };
+module.exports = { cuerpo, guardar, quitar, EMPRESA, deEmpresa, empresa, enviarEmpresa, archivoLogo, proveedor, articulo, urlProveedor, categoria, urlCategoria, enviarCategoria, version };

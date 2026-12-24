@@ -54,7 +54,8 @@ const COLUMNAS = {
       creada_por: 'SolCatCrePor', creada_en: 'SolCatCreEn', respondida_por: 'SolCatResPor', respondida_en: 'SolCatResEn', motivo: 'SolCatMot' },
     plantilla_mensaje: { id: 'PlaMenId', nombre: 'PlaMenNom', uso: 'PlaMenUso', texto: 'PlaMenTex', activo: 'PlaMenAct', creado_en: 'PlaMenCreEn', creado_por: 'PlaMenCrePor', actualizado_en: 'PlaMenActEn', actualizado_por: 'PlaMenActPor' },
     contacto_proveedor: { id: 'ConPrvId', proveedor_id: 'ConPrvPrvId', medio: 'ConPrvMed', fecha: 'ConPrvFec', persona_id: 'ConPrvPrvConId', nota: 'ConPrvNot', plantilla_id: 'ConPrvPlaMenId', plantilla: 'ConPrvPla',
-      producto_id: 'ConPrvProId', producto: 'ConPrvPro', texto: 'ConPrvTex', creado_en: 'ConPrvCreEn', creado_por: 'ConPrvCrePor', anulado_en: 'ConPrvAnuEn', anulado_por: 'ConPrvAnuPor', anulado_motivo: 'ConPrvAnuMot' },
+      producto_id: 'ConPrvProId', producto: 'ConPrvPro', texto: 'ConPrvTex', creado_en: 'ConPrvCreEn', creado_por: 'ConPrvCrePor', anulado_en: 'ConPrvAnuEn', anulado_por: 'ConPrvAnuPor', anulado_motivo: 'ConPrvAnuMot',
+      pedido_id: 'ConPrvPedId' },
     producto: { id: 'ProId', nombre: 'ProNom', categoria_id: 'ProCatId', descripcion: 'ProDes', imagen_url: 'ProImaUrl', precio_base: 'ProPreBas', pct_ganancia: 'ProPctGan', pct_iva: 'ProPctIva', precio_venta: 'ProPreVen', stock: 'ProSto', stock_minimo: 'ProStoMin', activo: 'ProAct', creado_por: 'ProCrePor', creado_en: 'ProCreEn', actualizado_en: 'ProActEn', actualizado_por: 'ProActPor', alias: 'ProAli', costo_transporte: 'ProCosTra' },
     producto_foto: { id: 'ProFotId', producto_id: 'ProFotProId', grande_id: 'ProFotGraId', mini_id: 'ProFotMinId', ancho: 'ProFotAnc', alto: 'ProFotAlt', principal: 'ProFotPri', creado_por: 'ProFotCrePor', creado_en: 'ProFotCreEn', eliminado_en: 'ProFotEliEn', eliminado_por: 'ProFotEliPor' },
     producto_caracteristica: { producto_id: 'ProCarProId', caracteristica_id: 'ProCarCarId', valor: 'ProCarVal' },
@@ -64,10 +65,11 @@ const COLUMNAS = {
     calificacion: { id: 'CalPrvId', orden_id: 'CalPrvOrdComId', proveedor_id: 'CalPrvPrvId', puntaje: 'CalPrvPun', puntualidad: 'CalPrvPnt', calidad: 'CalPrvCal', comentario: 'CalPrvCom', calificado_por: 'CalPrvCalPor', creada_en: 'CalPrvCreEn' },
     proveedor_desempeno: { proveedor_id: 'PrvDesPrvId', promedio: 'PrvDesPro', n: 'PrvDesCan' },
     // Pedidos (órdenes de compra). | EN: Purchase orders.
-    pedido: { id: 'PedId', numero: 'PedNum', prefijo: 'PedPre', proveedor_id: 'PedPrvId', estado: 'PedEst', fecha_entrega: 'PedFecEnt', nota: 'PedNot', creado_en: 'PedCreEn',
-      creado_por: 'PedCrePor', actualizado_en: 'PedActEn', actualizado_por: 'PedActPor', anulado_en: 'PedAnuEn', anulado_por: 'PedAnuPor', anulado_motivo: 'PedAnuMot' },
+    pedido: { id: 'PedId', numero: 'PedNum', prefijo: 'PedPre', proveedor_id: 'PedPrvId', estado: 'PedEst', codigo: 'PedCod', tipo: 'PedTip', lugar_entrega: 'PedLugEnt', nota: 'PedNot', creado_en: 'PedCreEn',
+      creado_por: 'PedCrePor', actualizado_en: 'PedActEn', actualizado_por: 'PedActPor', anulado_en: 'PedAnuEn', anulado_por: 'PedAnuPor', anulado_motivo: 'PedAnuMot',
+      enviado_en: 'PedEnvEn', enviado_por: 'PedEnvPor', medio_envio: 'PedEnvMed', pedido_en: 'PedPedEn', pedido_por: 'PedPedPor' },
     pedido_detalle: { id: 'PedDetId', pedido_id: 'PedDetPedId', producto_id: 'PedDetProId', articulo_id: 'PedDetPrvArtId', cantidad: 'PedDetCan', precio: 'PedDetPreUni',
-      precio_catalogo: 'PedDetPreCat', pct_iva: 'PedDetPctIva', orden: 'PedDetOrd' },
+      precio_catalogo: 'PedDetPreCat', orden: 'PedDetOrd' },
   },
 };
 

@@ -97,4 +97,4 @@ function pdf(pestana, filas, meta) {
   });
 }
 
-module.exports = { excel, pdf, fechaHora };
+module.exports = { excel, pdf, fechaHora, pdfTexto };
