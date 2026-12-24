@@ -1,6 +1,6 @@
-// Configuración del servidor de correo (6C): vive en la tabla ServidorCorreo y se edita desde la pantalla Correo.
+// Configuración del servidor de correo: vive en la tabla ServidorCorreo y se edita desde la pantalla Correo.
 // La clave se guarda cifrada (lib/secret.js) y nunca sale de este servicio.
-// EN: Mail server settings (6C): stored in ServidorCorreo and edited from the Mail screen. The password is encrypted
+// EN: Mail server settings: stored in ServidorCorreo and edited from the Mail screen. The password is encrypted
 // (lib/secret.js) and never leaves this service.
 const db = require('../db');
 const { cifrar, descifrar } = require('./secret');
@@ -8,7 +8,8 @@ const { armarRemitente } = require('../../shared/mail');
 
 const SERVIDOR = /^[a-z0-9.-]{3,120}$/;
 
-// Configuración vigente: { servidor, puerto, usuario, clave, remitente, actualizado_en, actualizado_por, claveIlegible }.
+// Configuración vigente: { servidor, puerto, usuario, clave, remitente, actualizado_en, actualizado_por, claveIlegible
+// }.
 // Se lee de la base en cada envío (una consulta corta): un cambio rige enseguida, sin reiniciar.
 // EN: Current settings; {} when there are none. Read on every send (one short query): changes apply at once.
 async function leer() {
@@ -60,9 +61,9 @@ async function guardar(datos, actorId) {
   [datos.servidor, datos.puerto, datos.usuario, cifrar(datos.clave), datos.remitente, actorId]);
 }
 
-// Instalaciones de antes de la 6C: si la tabla está vacía y el .env trae el correo, se copia una sola vez. Desde ahí
+// Instalaciones antiguas: si la tabla está vacía y el .env trae el correo, se copia una sola vez. Desde ahí
 // el .env ya no se usa para el correo.
-// EN: Pre-6C installs: if the table is empty and .env has mail settings, copy them once; .env is no longer used after.
+// EN: Older installs: if the table is empty and .env has mail settings, copy them once; .env is no longer used after.
 async function importarDelEnv() {
   const { SMTP_HOST: servidor, SMTP_PUERTO: puerto, SMTP_USUARIO: usuario, SMTP_CLAVE: clave, SMTP_REMITENTE: remitente } = process.env;
   if (!servidor || !usuario || !clave) return false;

@@ -1,8 +1,8 @@
-// Auditoría (6D): consulta y textos legibles. Cada registro se muestra como persona, módulo, acción en palabras
+// Auditoría: consulta y textos legibles. Cada registro se muestra como persona, módulo, acción en palabras
 // («Modificó el producto»), el registro afectado («Helecho») y el detalle campo por campo («Costo unitario: 10.000 →
 // 20.000»). Lo usan la pantalla y la exportación, así ambas dicen exactamente lo mismo.
 // Los registros viejos (datos de demostración) tienen la acción y el detalle escritos a mano: se muestran tal cual.
-// EN: Audit (6D): queries and readable texts, shared by the screen and the export so both say the same.
+// EN: Audit: queries and readable texts, shared by the screen and the export so both say the same.
 
 const ZONA = 'America/Bogota';
 const MAX = 10000;
@@ -13,7 +13,7 @@ const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const MODULOS = {
   producto: 'Inventario', proveedor: 'Proveedores', categoria: 'Categorías', usuario: 'Usuarios', perfil: 'Perfil',
   parametro: 'Parámetros y empresa', repositorio: 'Repositorios', unidad_medida: 'Unidades de medida', plantilla: 'Mensajes de WhatsApp', menu: 'Menú',
-  pregunta_seguridad: 'Preguntas de seguridad',
+  pregunta_seguridad: 'Preguntas de seguridad', rol: 'Roles y permisos',
   sistema: 'Sistema', auditoria: 'Auditoría', '': 'Sin módulo (datos anteriores)',
 };
 
@@ -25,6 +25,7 @@ const ACCIONES = {
   proveedor_creado: 'Creó el proveedor', proveedor_modificado: 'Modificó el proveedor', proveedor_activado: 'Activó el proveedor',
   proveedor_desactivado: 'Desactivó el proveedor', proveedor_logo: 'Cambió el logo del proveedor', contacto_cambiado: 'Cambió la persona de contacto de',
   contacto_anotado: 'Anotó un contacto con', contacto_anulado: 'Anuló un contacto con', whatsapp_abierto: 'Abrió WhatsApp con',
+  categoria_solicitada: 'Pidió una categoría para', categoria_aprobada: 'Aprobó una categoría para', categoria_rechazada: 'Rechazó una categoría para',
   articulo_creado: 'Agregó un artículo al catálogo de', articulo_modificado: 'Modificó un artículo del catálogo de', articulo_foto: 'Cambió la foto de un artículo del catálogo de',
   categoria_creada: 'Creó la categoría', categoria_modificada: 'Modificó la categoría', categoria_imagen: 'Cambió la imagen de la categoría',
   caracteristica_creada: 'Agregó una característica a la categoría', caracteristica_modificada: 'Modificó una característica de la categoría',
@@ -33,7 +34,7 @@ const ACCIONES = {
   permiso_rechazada: 'Rechazó una solicitud de permiso', solicitud_permiso: 'Pidió permisos', solicitud_respondida: 'Respondió una solicitud de permiso',
   documento_subido: 'Subió un documento de un usuario', documento_quitado: 'Quitó un documento de un usuario',
   perfil_actualizado: 'Actualizó su perfil', foto_actualizada: 'Cambió su foto de perfil', foto_eliminada: 'Quitó su foto de perfil',
-  parametro_modificado: 'Cambió un parámetro', redes_sociales: 'Cambió las redes sociales de la empresa', correo_configurado: 'Configuró el servidor de correo',
+  parametro_modificado: 'Cambió un parámetro', imagen_cambiada: 'Cambió una imagen de la empresa', redes_sociales: 'Cambió las redes sociales de la empresa', correo_configurado: 'Configuró el servidor de correo',
   repositorio_creado: 'Creó un repositorio de archivos', repositorio_modificado: 'Modificó un repositorio de archivos',
   repositorio_eliminado: 'Eliminó un repositorio de archivos', repositorio_restaurado: 'Restauró un repositorio de archivos',
   unidad_creada: 'Creó la unidad de medida', unidad_modificada: 'Modificó la unidad de medida',
@@ -87,10 +88,11 @@ const CAMPOS = {
   formato: 'Formato', pestana: 'Pestaña', filtros: 'Filtros', filas: 'Filas', huella: 'Huella SHA-256', archivo: 'Archivo', cambios: 'Cambios',
   opciones: 'Opciones', orden: 'Orden', publico: 'En el catálogo', valor: 'Valor', clave: 'Parámetro', solicitud: 'Solicitud', servidor: 'Servidor',
   puerto: 'Puerto', remitente: 'Remitente', principal: 'Principal', foto: 'Foto', nueva_principal: 'Nueva foto principal', reemplaza: 'Reemplaza',
-  pregunta: 'Pregunta',
+  pregunta: 'Pregunta', imagen: 'Imagen', cambio: 'Cambio', otorgar: 'Agregó', pedidos: 'Pedidos para aprobar', solicitados: 'Pedidos para aprobar',
 };
-// Campos internos que no aportan a quien lee (ids técnicos, rutas de archivo). | EN: Internal fields hidden from readers.
-const OCULTOS = new Set(['foto', 'ruta', 'metadatos_quitados', 'documento', 'plantilla_id', 'producto_id', 'articulo', 'caracteristica', 'categoriaNueva', 'reemplaza', 'pregunta']);
+// Campos internos que no aportan a quien lee (ids técnicos, rutas de archivo).
+// EN: Internal fields hidden from readers.
+const OCULTOS = new Set(['foto', 'ruta', 'metadatos_quitados', 'documento', 'plantilla_id', 'producto_id', 'articulo', 'caracteristica', 'categoriaNueva', 'reemplaza', 'pregunta', 'parametro_clave']);
 
 const humano = k => CAMPOS[k] || (k.charAt(0).toUpperCase() + k.slice(1).replace(/_/g, ' '));
 const accionTexto = a => ACCIONES[a] || (/^[a-z]+(_[a-z]+)+$/.test(a) ? humano(a) : a);
@@ -99,7 +101,7 @@ const eventoTexto = t => EVENTOS[t] || humano(t);
 // Un valor para leer: números con separador de miles, sí/no, listas, personas por su nombre.
 // EN: A readable value: thousands separators, yes/no, lists, people by name.
 // Listas que no son un cambio [antes, después] aunque tengan dos elementos. | EN: Lists that are not [before, after].
-const LISTAS = new Set(['proveedores', 'categorias', 'permisos', 'quitar', 'agregar', 'carpetas', 'grupos_creados', 'grupos_renombrados', 'grupos_desactivados',
+const LISTAS = new Set(['proveedores', 'categorias', 'permisos', 'quitar', 'agregar', 'otorgar', 'pedidos', 'solicitados', 'carpetas', 'grupos_creados', 'grupos_renombrados', 'grupos_desactivados',
   'grupos_activados', 'pantallas_movidas', 'grupos_reordenados']);
 // Valores guardados como clave que se muestran en palabras. | EN: Values stored as keys, shown as words.
 const VALORES = { pestana: { cambios: 'Cambios', seguridad: 'Seguridad' }, formato: { excel: 'Excel', pdf: 'PDF' } };
@@ -108,6 +110,8 @@ function valorTexto(v, personas) {
   if (v === null || v === undefined || v === '') return '(vacío)';
   if (typeof v === 'boolean') return v ? 'Sí' : 'No';
   if (typeof v === 'number') return v.toLocaleString('es-CO', { maximumFractionDigits: 2 });
+  // Un decimal guardado como texto («19.5») se lee con coma. | EN: A decimal stored as text reads with a comma.
+  if (typeof v === 'string' && /^-?\d+\.\d+$/.test(v)) return v.replace('.', ',');
   if (typeof v === 'string') return UUID.test(v) && personas?.has(v) ? personas.get(v).nombre : v;
   if (Array.isArray(v)) return v.map(x => valorTexto(x, personas)).join(', ') || '(vacío)';
   if (typeof v === 'object') return Object.entries(v).map(([k, x]) => `${humano(k)}: ${valorTexto(x, personas)}`).join('; ');
@@ -116,7 +120,8 @@ function valorTexto(v, personas) {
 
 // Detalle en líneas: «Campo: antes → después» o «Campo: valor». El texto escrito a mano va tal cual.
 // EN: Detail as lines: «Field: before → after» or «Field: value». Free text goes as is.
-// ids: { categoria_id: Map, unidad_id: Map } para mostrar nombres en vez de números. | EN: Maps to show names instead of ids.
+// ids: { categoria_id: Map, unidad_id: Map } para mostrar nombres en vez de números.
+// EN: Maps to show names instead of ids.
 function detalleLineas(det, personas, ids = {}) {
   if (det === null || det === undefined || String(det).trim() === '') return [];
   let d;
@@ -260,4 +265,4 @@ function filtrosTexto(q, personas) {
   return t.join(' · ') || 'sin filtros';
 }
 
-module.exports = { MODULOS, ACCIONES, EVENTOS, MAX, ZONA, accionTexto, eventoTexto, detalleLineas, filtros, cambios, seguridad, personasDe, filtrosTexto };
+module.exports = { MODULOS, EVENTOS, MAX, ZONA, accionTexto, eventoTexto, filtros, cambios, seguridad, personasDe, filtrosTexto };

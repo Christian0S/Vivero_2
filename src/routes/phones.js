@@ -43,7 +43,8 @@ module.exports = ({ negocio }) => {
     const partes = [];
     if (otrosPrv.length) partes.push(`${otrosPrv.length === 1 ? 'el proveedor' : 'los proveedores'} ${lista(otrosPrv.map(x => `${x.nombre} (${x.campo})`))}`);
     if (otrosUsu.length) partes.push(`${otrosUsu.length === 1 ? 'el usuario' : 'los usuarios'} ${lista(otrosUsu.map(u => (u.empresa ? `${u.nombre} (cuenta de ${u.empresa.nombre})` : u.nombre)))}`);
-    const mensaje = !partes.length ? '' : `Este número ya lo tiene ${partes.join(' y ')}.${bloquea ? ' Cada empresa debe tener sus propios números: no se podrá guardar.' : ' Revisa que no sea un duplicado.'}`;
+    const verbo = otrosPrv.length + otrosUsu.length > 1 ? 'lo tienen' : 'lo tiene';   // Concordancia. | EN: Verb agreement.
+    const mensaje = !partes.length ? '' : `Este número ya ${verbo} ${partes.join(' y ')}.${bloquea ? ' Cada empresa debe tener sus propios números: no se podrá guardar.' : ' Revisa que no sea un duplicado.'}`;
     res.json({ numero: t, bloquea, mensaje, proveedores: otrosPrv, usuarios: otrosUsu });
   });
   return r;

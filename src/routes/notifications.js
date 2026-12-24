@@ -1,9 +1,14 @@
 // Notificaciones calculadas al momento según los permisos de quien pregunta. Reglas actuales: stock bajo, datos de
-// contacto del catálogo sin llenar y repositorios sin ubicación disponible; la Fase 8 agrega entregas por confirmar y
-// calificaciones pendientes.
+// contacto del catálogo sin llenar y repositorios sin ubicación disponible; más adelante se
+// agregan entregas por confirmar y calificaciones pendientes.
 const express = require('express');
 const { exigirSesion, tiene } = require('../../shared/auth');
+const { ROL_BASE } = require('../../shared/roles');
+const { POR_RUTA, puedeVer } = require('../../shared/screens');
+const menu = require('../menu');
 const repos = require('../repositories');
+const empresas = require('../companies');
+const solicitudesCat = require('../category-requests');
 
 const NOMBRE_CONTACTO = { 'empresa.whatsapp': 'WhatsApp', 'empresa.telefono': 'teléfono', 'empresa.direccion': 'dirección', 'empresa.ciudad': 'ciudad', 'empresa.horario': 'horario', 'empresa.correo': 'correo' };
 const CONTACTO_CATALOGO = Object.keys(NOMBRE_CONTACTO);
@@ -26,9 +31,9 @@ module.exports = ({ negocio }) => {
     const avisos = [];
     if (req.usuario.permisos.includes('inventario.ver')) {
       const { n } = await negocio.get('SELECT COUNT(*) n FROM "Producto" WHERE "ProAct" AND "ProSto" <= "ProStoMin"');
-      // El detalle nombra el caso más urgente con sus unidades (disponibles de mínimo).
-      // EN: The detail names the most urgent case with its units (available of minimum).
-      const u = n > 0 && await negocio.get('SELECT "ProNom", "ProSto", "ProStoMin" FROM "Producto" WHERE "ProAct" AND "ProSto" <= "ProStoMin" ORDER BY ("ProSto" - "ProStoMin"), "ProNom" LIMIT 1');
+      // El detalle nombra el caso más urgente: el que está más lejos de su mínimo (en proporción), con sus unidades.
+      // EN: The detail names the most urgent case: furthest below its minimum (proportionally), with its units.
+      const u = n > 0 && await negocio.get('SELECT "ProNom", "ProSto", "ProStoMin" FROM "Producto" WHERE "ProAct" AND "ProSto" <= "ProStoMin" ORDER BY CASE WHEN "ProStoMin" > 0 THEN "ProSto"::numeric / "ProStoMin" ELSE 0 END, "ProStoMin" - "ProSto" DESC, "ProNom" LIMIT 1');
       const und = x => `${Number(x).toLocaleString('es-CO')} und.`;
       if (n > 0) avisos.push({ id: 'stock_bajo', tipo: 'stock_bajo', titulo: `${n} producto${n === 1 ? '' : 's'} con pocas unidades`,
         detalle: `Más urgente: ${u.nombre} (${und(u.stock)} de ${und(u.stock_minimo)} mínimas)`, enlace: '#/inventario?bajo=1' });
@@ -74,6 +79,22 @@ module.exports = ({ negocio }) => {
           detalle: `${d.nombre}: antes ${pesos(d.cambios.precio[0])}, ahora ${pesos(d.cambios.precio[1])}` });
       }
     }
+    // Categorías que piden los proveedores: salen hasta responderlas (no se quitan).
+    // EN: Categories requested by suppliers: shown until answered (not dismissible).
+    if (tiene(req.usuario, 'proveedores.editar')) {
+      for (const s of await solicitudesCat.pendientes(negocio)) avisos.push({ id: `categoria_pedida:${s.id}`, tipo: 'categoria_pedida',
+        titulo: `${s.empresa} pide la categoría «${s.categoria}»`,
+        detalle: `${s.nota ? `Nota: ${s.nota.replace(/\.$/, '')}. ` : ''}Apruébala o recházala en Proveedores.`, enlace: '#/proveedores?categorias=1' });
+    }
+    // El proveedor ve la respuesta a lo que pidió (30 días; se puede quitar).
+    // EN: The supplier sees the answer to its request (30 days; dismissible).
+    if (tiene(req.usuario, 'proveedor.catalogo')) {
+      const empresa = await empresas.empresaDeCuenta(negocio, req.usuario.id);
+      for (const s of empresa ? (await solicitudesCat.delProveedor(negocio, empresa.id)).filter(s => s.estado !== 'pendiente') : [])
+        avisos.push({ id: `categoria_respondida:${s.id}`, tipo: 'categoria_respondida', descartable: true, enlace: '#/mis-articulos',
+          titulo: s.estado === 'aprobada' ? `Ya puedes usar la categoría «${s.categoria}»` : `No aprobaron la categoría «${s.categoria}»`,
+          detalle: s.estado === 'aprobada' ? `La aprobaron el ${fechaCorta(s.respondida_en)}.` : `Motivo: ${String(s.motivo).replace(/\.$/, '')}.` });
+    }
     // Alguien desactivó o activó un proveedor (30 días): lo ven quienes editan proveedores, salvo el autor.
     // EN: Someone deactivated or activated a supplier (30 days): shown to supplier editors, except the author.
     if (tiene(req.usuario, 'proveedores.editar')) {
@@ -90,9 +111,9 @@ module.exports = ({ negocio }) => {
           detalle: `${desactivado ? `Motivo: ${String(d.motivo).replace(/\.$/, '')}. ` : ''}Lo hizo ${c.quien || 'otra persona'} el ${cuando}.`.replace(/\.\.$/, '.'), enlace: `#/proveedores?detalle=${c.entidad_id}`, descartable: true });
       }
     }
-    // Permisos (6B): solicitudes que puedo responder (no se quitan: salen hasta responderlas), respuestas a las mías y
+    // Permisos: solicitudes que puedo responder (no se quitan: salen hasta responderlas), respuestas a las mías y
     // accesos nuevos que otros dieron a un rol (para quien aprueba permisos).
-    // EN: Permissions (6B): requests I may answer (not dismissible), answers to mine, and new access given to a role.
+    // EN: Permissions: requests I may answer (not dismissible), answers to mine, and new access given to a role.
     const perm = await deIdentidad(req, 'mis-avisos-permisos', 4000);
     if (perm) {
       const ids = [...perm.porResponder.map(x => x.pedida_por), ...perm.respondidas.map(x => x.respondida_por), ...perm.accesos.map(x => x.actorId)].filter(Boolean);
@@ -110,18 +131,18 @@ module.exports = ({ negocio }) => {
         detalle: `Los usuarios con rol ${x.rolNombre} tienen acceso nuevo a: ${x.permisos.join('; ')}. ${x.porSolicitud ? 'Lo aprobó' : 'Lo dio'} ${nombre.get(x.actorId) || 'otra persona'} el ${fechaCorta(x.fecha)}.`.replace(/\.\.$/, '.'),
         enlace: `#/roles?rol=${encodeURIComponent(x.rol)}` });
     }
-    // 6G: recuperaciones de contraseña detenidas (5 intentos fallidos): las ve quien puede desbloquearlas, hasta que se
+    // Recuperaciones de contraseña detenidas (5 intentos fallidos): las ve quien puede desbloquearlas, hasta que se
     // desbloquean. Las de un administrador van primero.
-    // EN: 6G: stopped password recoveries, shown to whoever can unlock them until unlocked; administrators first.
+    // EN: Stopped password recoveries, shown to whoever can unlock them until unlocked; administrators first.
     if (tiene(req.usuario, 'usuarios.desbloquear') || tiene(req.usuario, 'usuarios.seguridad')) {
       const bloq = (await deIdentidad(req, 'recuperaciones-bloqueadas')) || [];
-      for (const c of [...bloq].sort((a, b) => (b.rol === 'administrador') - (a.rol === 'administrador')).filter(c => c.id !== req.usuario.id))
+      for (const c of [...bloq].sort((a, b) => (b.rol === ROL_BASE.ADMIN) - (a.rol === ROL_BASE.ADMIN)).filter(c => c.id !== req.usuario.id))
         avisos.push({ id: `recuperacion_bloqueada:${c.id}`, tipo: 'recuperacion_bloqueada', titulo: `Recuperación detenida: ${c.email}`,
           detalle: `${c.rolNombre || c.rol}. 5 intentos fallidos de recuperar la contraseña${c.desde ? ` (${fechaCorta(c.desde)})` : ''}. Si fue la persona, desbloquéala en Usuarios.`,
           enlace: '#/usuarios' });
     }
-    // 6H: solicitudes de cuenta en revisión, para quien crea usuarios (desaparecen al responderlas).
-    // EN: 6H: sign-up requests under review, for user creators (gone once answered).
+    // Solicitudes de cuenta en revisión, para quien crea usuarios (desaparecen al responderlas).
+    // EN: Sign-up requests under review, for user creators (gone once answered).
     if (tiene(req.usuario, 'usuarios.crear')) {
       const sol = (await deIdentidad(req, 'solicitudes-cuenta'))?.solicitudes || [];
       for (const s of sol.filter(s => s.estado === 'pendiente'))
@@ -142,13 +163,19 @@ module.exports = ({ negocio }) => {
     // EN: Notices the person dismissed never come back (on any device).
     const quitados = new Set((await negocio.all('SELECT "NotQuiAvi" FROM "NotificacionQuitada" WHERE "NotQuiCueId" = $1', [req.usuario.id])).map(x => x.aviso));
     const vigentes = avisos.filter(i => !(i.descartable && quitados.has(i.id)));
+    // Un aviso nunca lleva a una pantalla que la persona no puede abrir: ahí queda sin enlace (solo informa).
+    // EN: A notice never links to a screen the person cannot open: there it has no link (it only informs).
+    const { arriba, grupos } = menu.componer(await menu.leer(negocio));
+    const abre = new Set([...arriba, ...grupos.filter(g => g.activo).flatMap(g => g.pantallas), 'perfil']
+      .filter(r => r === 'perfil' || puedeVer(POR_RUTA.get(r), req.usuario.permisos || [], req.usuario.externo)));
+    for (const i of vigentes) if (i.enlace && !abre.has(/^#\/([a-z-]+)/.exec(i.enlace)?.[1])) i.enlace = null;
     res.json({ total: vigentes.length, items: vigentes });
   });
   // Quitar un aviso (solo los que se pueden quitar); repetirlo no hace daño.
   // EN: Dismiss a notice (only dismissible ones); repeating it is harmless.
   r.post('/quitar', exigirSesion(), async (req, res) => {
     const id = typeof req.body?.id === 'string' ? req.body.id : '';
-    if (!/^(clave_cambiada:[0-9A-Za-z:.-]{1,60}|(contacto_cambiado|catalogo|proveedor_estado|solicitud_respondida|acceso_nuevo):[1-9][0-9]{0,18})$/.test(id)) return res.status(400).json({ error: 'Ese aviso no se puede quitar' });
+    if (!/^(clave_cambiada:[0-9A-Za-z:.-]{1,60}|(contacto_cambiado|catalogo|proveedor_estado|solicitud_respondida|acceso_nuevo|categoria_respondida):[1-9][0-9]{0,18})$/.test(id)) return res.status(400).json({ error: 'Ese aviso no se puede quitar' });
     await negocio.run('INSERT INTO "NotificacionQuitada" ("NotQuiCueId", "NotQuiAvi") VALUES ($1, $2) ON CONFLICT DO NOTHING', [req.usuario.id, id]);
     res.json({ quitado: id });
   });

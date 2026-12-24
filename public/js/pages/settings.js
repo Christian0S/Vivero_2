@@ -1,6 +1,6 @@
-// Parámetros del sistema (6C): solo valores sueltos (inventario, pedidos, alertas y seguridad), por pestañas. Lo
+// Parámetros del sistema: solo valores sueltos (inventario, pedidos, alertas y seguridad), por pestañas. Lo
 // demás tiene su pantalla: Empresa, Correo, Unidades de medida y Repositorios.
-// EN: System settings (6C): standalone values only, by tabs. The rest has its own screen.
+// EN: System settings: standalone values only, by tabs. The rest has its own screen.
 import { panelValores } from '../settings-panel.js';
 export const titulo = 'Parámetros';
 

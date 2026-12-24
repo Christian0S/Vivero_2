@@ -1,9 +1,9 @@
-// Roles y permisos administrables (6A). Nada se borra: un rol se desactiva y un permiso quitado queda inactivo.
-// La jerarquía es opcional (6A.3): un rol nuevo nace sin padre; quien administra decide si es hijo de otro. El tipo
+// Roles y permisos administrables. Nada se borra: un rol se desactiva y un permiso quitado queda inactivo.
+// La jerarquía es opcional: un rol nuevo nace sin padre; quien administra decide si es hijo de otro. El tipo
 // (interno o externo) se elige al crearlo. El hijo no hereda permisos del padre: la cadena solo dice quién responde
 // por quién.
-// EN: Manageable roles and permissions (6A). Nothing is deleted: roles are deactivated, removed grants stay inactive.
-// EN: Hierarchy is optional (6A.3): new roles have no parent; the type (internal/external) is chosen on creation.
+// EN: Manageable roles and permissions. Nothing is deleted: roles are deactivated, removed grants stay inactive.
+// EN: Hierarchy is optional: new roles have no parent; the type (internal/external) is chosen on creation.
 // EN: Children never inherit their parent's permissions: the chain only says who answers to whom.
 const express = require('express');
 const db = require('../db');
@@ -14,8 +14,8 @@ const A = require('../lib/approvals');
 const avisos = require('../lib/notices');
 
 const r = express.Router();
-// Ver: quien ve los roles o los usuarios (el formulario de usuarios elige el rol), y quien aprueba permisos (6B).
-// EN: View: role viewers, user viewers (the user form picks the role) and permission approvers (6B).
+// Ver: quien ve los roles o los usuarios (el formulario de usuarios elige el rol), y quien aprueba permisos.
+// EN: View: role viewers, user viewers (the user form picks the role) and permission approvers.
 const VER = exigirPermiso('roles.ver', 'usuarios.ver', A.APROBAR);
 const texto = (v, max) => String(v ?? '').trim().replace(/\s+/g, ' ').slice(0, max);
 
@@ -28,7 +28,7 @@ const LISTA = `WITH RECURSIVE cadena AS (
     (SELECT COUNT(*)::int FROM "Cuenta" k WHERE k."CueRolNom" = r."RolNom" AND k."CueAct") AS cuentas,
     (SELECT COUNT(*)::int FROM "Rol" h WHERE h."RolPadNom" = r."RolNom" AND h."RolAct") AS hijos
   FROM "Rol" r JOIN cadena c ON c.n = r."RolNom"`;
-const listar = () => db.all(`${LISTA} ORDER BY r."RolExt", r."RolNom" <> 'administrador', lower(r."RolEti")`);
+const listar = () => db.all(`${LISTA} ORDER BY r."RolExt", r."RolNom" <> $1, lower(r."RolEti")`, [ROL_BASE.ADMIN]);
 const uno = nombre => db.get(`${LISTA} WHERE r."RolNom" = $1`, [nombre]);
 // Se asignan a cuentas los roles activos, salvo Externo (solo agrupa).
 // EN: Active roles can be assigned to accounts, except Externo (it only groups).
@@ -112,8 +112,8 @@ r.patch('/roles/:nombre', exigirPermiso('roles.editar', 'roles.desactivar'), asy
     if (d.length > 200) return res.status(400).json({ error: 'La descripción admite hasta 200 caracteres' });
     if (d !== actual.descripcion) { cambios.RolDes = d; detalle.push('descripción'); }
   }
-  // 6I: si el rol exige la verificación en dos pasos. Rige en el próximo ingreso de cada persona con ese rol.
-  // EN: 6I: whether the role requires two-step verification; applies at each person's next login.
+  // Si el rol exige la verificación en dos pasos. Rige en el próximo ingreso de cada persona con ese rol.
+  // EN: Whether the role requires two-step verification; applies at each person's next login.
   if ('exige_dos_pasos' in b && b.exige_dos_pasos !== actual.exige_dos_pasos) {
     if (typeof b.exige_dos_pasos !== 'boolean') return res.status(400).json({ error: 'Indica si el rol exige la verificación en dos pasos' });
     if (actual.nombre === ROL_BASE.EXTERNO) return res.status(400).json({ error: 'Externo solo agrupa a los roles externos: no se asigna a cuentas' });
@@ -208,8 +208,8 @@ r.put('/permisos', exigirPermiso('roles.permisos'), async (req, res) => {
   if (fuera.length) return res.status(400).json({ error: rol.externo
     ? `«${rol.etiqueta}» es un rol externo: no recibe permisos del apartado principal (darían acceso a los productos, las categorías y los datos de todos los proveedores). No se otorga: ${fuera.map(p => p.descripcion).join('; ')}`
     : `«${rol.etiqueta}» es un rol interno: los permisos del portal de proveedores no aplican. No se otorga: ${fuera.map(p => p.descripcion).join('; ')}` });
-  // Lo que necesita aprobación queda como solicitud (6B); quitar siempre rige de inmediato.
-  // EN: Grants needing approval become requests (6B); removals always apply immediately.
+  // Lo que necesita aprobación queda como solicitud; quitar siempre rige de inmediato.
+  // EN: Grants needing approval become requests; removals always apply immediately.
   const porAprobar = otorgar.filter(p => A.necesitaAprobacion(req.usuario, rol.nombre, p));
   const directos = otorgar.filter(p => !porAprobar.includes(p));
   const hecho = await db.tx(async t => {
@@ -237,8 +237,10 @@ r.put('/permisos', exigirPermiso('roles.permisos'), async (req, res) => {
   if (detalle) await evento(db, req, { tipo: 'permisos_modificados', actorId: req.usuario.id, detalle: `${detalle} a ${rol.nombre}` });
   // Rige para quien entre o renueve desde ahora (máx. 10 min).
   // EN: Applies to anyone who logs in or refreshes from now on (10 min max).
-  res.json({ rol: rol.nombre, otorgados: hecho.dados, quitados: hecho.quitados, cambiados: [...hecho.dados, ...hecho.quitados],
-    solicitados: hecho.solicitados.map(x => x.permiso), yaPedidos: hecho.yaPedidos });
+  // Nombre del rol y de cada permiso, para que la auditoría del negocio los muestre en palabras.
+  // EN: Role and permission names, so the business audit shows them in words.
+  res.json({ rol: rol.nombre, etiqueta: rol.etiqueta, otorgados: hecho.dados, quitados: hecho.quitados, cambiados: [...hecho.dados, ...hecho.quitados],
+    solicitados: hecho.solicitados.map(x => x.permiso), yaPedidos: hecho.yaPedidos, nombres: Object.fromEntries(permisos.map(p => [p.codigo, p.descripcion])) });
 });
 
 // Correo a quienes pueden aprobar; si el correo falla, la solicitud igual queda (y sale en la campana).

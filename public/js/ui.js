@@ -28,6 +28,9 @@ export const fechaCorta = s => s ? new Date(s + 'T12:00:00').toLocaleDateString(
 // Fecha sin hora para tablas (la hora completa va en el globo).
 // EN: Date without time for tables (full time goes in the tooltip).
 export const fechaDia = s => (s ? new Date(s).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+// «1 producto», «3 productos»: el número con su palabra en singular o plural.
+// EN: «1 producto», «3 productos»: the number with its singular or plural word.
+export const plural = (n, uno, varios) => `${Number(n).toLocaleString('es-CO')} ${Number(n) === 1 ? uno : varios}`;
 export const fechaHora = s => s ? new Date(s).toLocaleString('es-CO', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Nunca';
 // Avatar: la foto si existe; si no (o si falla al cargar), las iniciales.
 // EN: Avatar: the photo if any; otherwise (or if it fails to load), the initials.
@@ -47,7 +50,7 @@ export const formatoTel = e => {
 // en total). Largo del indicativo del país: 1 dígito (1, 7), 2 (lista de la UIT) o 3 (los demás). Igual en
 // shared/phones.js.
 const largoIndicativo = d => (/^[17]/.test(d) ? 1 : /^(2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58])/.test(d) ? 2 : 3);
-export function limpiarTel(v) {
+function limpiarTel(v) {
   const s = String(v).replace(/[^\d+\s()-]/g, '').replace(/(?!^)\+/g, '');
   const d = s.replace(/\D/g, ''), cc = s.startsWith('00') ? d.slice(2) : d;
   const internacional = s.startsWith('+') || s.startsWith('00');
@@ -189,7 +192,7 @@ export function mostrarAviso(mensaje, tipo = '') {
 }
 
 // Valor de una característica para mostrar: «45 cm», «Sí», «1,5 kg», «Semisombra». | EN: Feature value for display.
-export const valorCaracteristica = k => k.tipo === 'si_no' ? (k.valor === 'si' ? 'Sí' : 'No')
+const valorCaracteristica = k => k.tipo === 'si_no' ? (k.valor === 'si' ? 'Sí' : 'No')
   : k.tipo === 'numero' ? `${Number(k.valor).toLocaleString('es-CO', { maximumFractionDigits: 2 })}${k.unidad ? ` ${k.unidad}` : ''}` : k.valor;
 export const listaCaracteristicas = lista => !lista?.length ? ''
   : `<dl class="detalle-datos caracteristicas">${lista.map(k => `<div><dt>${esc(k.nombre)}</dt><dd>${esc(valorCaracteristica(k))}</dd></div>`).join('')}</dl>`;
@@ -263,24 +266,37 @@ export function dialogo(html, { cerrable = true, clase = '', protegido: forzar =
   const protegido = forzar || !cerrable || /<(form|input|textarea|select)[\s>]/i.test(html);
   d.className = `dlg ${clase}`.trim();
   d.innerHTML = `<div class="dlg-in">${cerrable ? '<button class="dlg-x" type="button" data-dlg-x aria-label="Cerrar" title="Cerrar">×</button>' : ''}${html}</div>`;
-  let cambios = false;
-  d.marcarCambios = () => { cambios = true; };
-  const anotar = e => { if (e.target.closest('form, [data-campo]') && !e.target.closest('[data-sin-aviso]')) cambios = true; };
+  // Hay cambios si algún campo quedó distinto de como estaba antes de tocarlo (escribir y dejarlo igual no cuenta).
+  // Los componentes propios (selector de categorías, foto…) y marcarCambios() cuentan siempre.
+  // EN: Changes exist if a field differs from its value before the first touch (typing it back does not count).
+  // Custom components (category picker, photo…) and marcarCambios() always count.
+  let tocado = false, forzado = false, base = null;
+  const foto = () => JSON.stringify([...d.querySelectorAll('input, select, textarea')].filter(c => c.type !== 'file' && !c.closest('[data-sin-aviso]'))
+    .map(c => (c.type === 'checkbox' || c.type === 'radio' ? c.checked : c.value)));
+  const fijarBase = () => { if (base === null) base = foto(); };
+  for (const ev of ['focusin', 'pointerdown', 'keydown']) d.addEventListener(ev, fijarBase, true);
+  d.marcarCambios = () => { forzado = true; };
+  const anotar = e => {
+    if (!e.target.closest('form, [data-campo]') || e.target.closest('[data-sin-aviso]')) return;
+    if (e.target.matches('input, select, textarea')) tocado = true; else forzado = true;
+  };
   d.addEventListener('input', anotar); d.addEventListener('change', anotar);
+  const hayCambios = () => forzado || (tocado && (base === null || foto() !== base));
   // Al guardar, lo escrito ya no se pierde. | EN: Once saved, the input is no longer at risk.
-  d.addEventListener('submit', () => { cambios = false; }, true);
+  d.addEventListener('submit', () => { tocado = forzado = false; base = null; }, true);
   const cerrar = d.close.bind(d);
   // Cerrar con cambios pregunta con la ventana del sistema (asíncrona); d.close() sirve igual.
   // EN: Closing with changes asks via the system dialog (async); d.close() still works.
   let cerrando = false;
-  d.close = async forzar => { if (forzar !== true && cambios && !(await confirmarSalida())) return; cerrando = true; cerrar(); };
+  d.close = async forzar => { if (forzar !== true && hayCambios() && !(await confirmarSalida())) return; cerrando = true; cerrar(); };
   d.querySelector('[data-dlg-x]')?.addEventListener('click', async () => { if ((await d.puedeCerrar?.()) !== false) d.close(); });
   if (protegido) d.addEventListener('cancel', e => e.preventDefault());
   // El segundo clic de un doble clic que abrió la ventana no debe cerrarla.
   // EN: The second click of the double click that opened the dialog must not close it.
   const abiertoEn = Date.now();
   d.addEventListener('click', e => { if (!protegido && e.target === d && Date.now() - abiertoEn > 500) d.close(); });
-  // Una ventana obligatoria (no cerrable) que el navegador cierra por su cuenta (Chrome deja pasar Escape si no hubo un clic
+  // Una ventana obligatoria (no cerrable) que el navegador cierra por su cuenta (Chrome deja pasar Escape si no hubo un
+  // clic
   // antes) se vuelve a abrir; solo la cierra su propio close(). | EN: A mandatory dialog closed by the browser reopens.
   d.addEventListener('close', e => {
     if (!cerrable && !cerrando && d.isConnected) { e.stopImmediatePropagation(); d.showModal(); return; }
@@ -376,7 +392,7 @@ export function avisoDuplicados(input, { para = 'proveedor', proveedor = null, c
       // EN: A duplicate that was already theirs does not block saving (same as the server): just a warning.
       const yaEra = !!r.numero && suyos.includes(r.numero);
       bloquea = !!r.bloquea && !yaEra;
-      nota.textContent = yaEra && r.proveedores?.length ? `También lo tiene ${r.proveedores.map(x => x.nombre).join(', ')}. Deja aquí el número propio de esta empresa.` : r.mensaje;
+      nota.textContent = yaEra && r.proveedores?.length ? `También ${r.proveedores.length > 1 ? 'lo tienen' : 'lo tiene'} ${r.proveedores.map(x => x.nombre).join(', ')}. Deja aquí el número propio de esta empresa.` : r.mensaje;
       nota.hidden = !nota.textContent; nota.classList.toggle('error', bloquea);
       alResultado(r);
     // Si la revisión falla, decide el servidor al guardar. | EN: If the check fails, the server decides on save.

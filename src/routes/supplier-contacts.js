@@ -1,5 +1,6 @@
 // Historial de contacto con cada proveedor (WhatsApp, llamadas, visitas, correos…). Lo ven quienes ven Proveedores y lo
-// anotan quienes pueden escribirles (proveedores.contactar); el proveedor NUNCA (es interno de la empresa). Los WhatsApp abiertos con «Abrir WhatsApp» entran
+// anotan quienes pueden escribirles (proveedores.contactar); el proveedor NUNCA (es interno de la empresa). Los
+// WhatsApp abiertos con «Abrir WhatsApp» entran
 // solos (ver /api/plantillas/envio). Nada se borra: una anotación se ANULA con un motivo; la anula quien la anotó (el
 // mismo día) o quien tenga «contactos.anular» (gerente; el administrador tiene todos). Los WhatsApp automáticos no se
 // anulan: son el registro de lo que se abrió.

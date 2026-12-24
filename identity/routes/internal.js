@@ -21,22 +21,22 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const r = express.Router();
 r.use(exigirSesion({ bearer: true }));
 r.use(Roles.router);
-// Auditoría (6D): bitácora de seguridad y cuentas. | EN: Audit (6D): security log and accounts.
+// Auditoría: bitácora de seguridad y cuentas. | EN: Audit: security log and accounts.
 r.use(require('./audit'));
-// Preguntas de seguridad (6F). | EN: Security questions (6F).
+// Preguntas de seguridad. | EN: Security questions.
 r.use(require('./questions'));
-// Solicitudes de cuenta desde el ingreso (6H). | EN: Sign-up requests from the login page (6H).
+// Solicitudes de cuenta desde el ingreso. | EN: Sign-up requests from the login page.
 r.use(require('./account-requests'));
-// Reiniciar la verificación en dos pasos de otra persona (6I). | EN: Reset someone's two-step verification (6I).
+// Reiniciar la verificación en dos pasos de otra persona. | EN: Reset someone's two-step verification.
 r.use(require('./two-factor').interno);
 
-// Sesión por inactividad (6J): cuánto le queda (ya comprobada por exigirSesion) y registrar actividad.
-// EN: Inactivity (6J): time left (already checked by exigirSesion) and recording activity.
+// Sesión por inactividad: cuánto le queda (ya comprobada por exigirSesion) y registrar actividad.
+// EN: Inactivity: time left (already checked by exigirSesion) and recording activity.
 const I = require('../lib/inactivity');
 r.get('/sesion', (req, res) => res.json({ minutos: req.sesion.minutos, restanteSeg: req.sesion.restanteSeg }));
 r.post('/sesion/actividad', async (req, res) => res.json(await I.registrarActividad(db, req, req.usuario)));
-// Menú (6E): los roles activos con sus permisos efectivos, para la vista previa. Externo no se asigna (solo agrupa).
-// EN: Menu (6E): active roles with their effective permissions, for the preview. Externo only groups roles.
+// Menú: los roles activos con sus permisos efectivos, para la vista previa. Externo no se asigna (solo agrupa).
+// EN: Menu: active roles with their effective permissions, for the preview. Externo only groups roles.
 r.get('/menu/roles', exigirPermiso('menu.organizar'), async (req, res) => {
   const roles = await db.all('SELECT "RolNom", "RolEti", "RolExt" FROM "Rol" WHERE "RolAct" AND "RolNom" <> $1 ORDER BY "RolExt", "RolNom" <> $2, lower("RolEti")',
     [ROL_BASE.EXTERNO, ROL_BASE.ADMIN]);
@@ -59,9 +59,9 @@ r.get('/mi-seguridad', async (req, res) => {
   res.json({ claveCambiada: e ? { fecha: e.creado_en, equipo: equipo(e.agente) } : null });
 });
 
-// Avisos de permisos para la campana (6B): solicitudes que esta cuenta puede responder, respuestas a las suyas
+// Avisos de permisos para la campana: solicitudes que esta cuenta puede responder, respuestas a las suyas
 // (30 días) y, para quien aprueba permisos, los accesos nuevos que otros dieron a un rol (30 días).
-// EN: Permission notices for the bell (6B): requests this account may answer, answers to its own (30 days) and, for
+// EN: Permission notices for the bell: requests this account may answer, answers to its own (30 days) and, for
 // approvers, new access others gave to a role (30 days).
 r.get('/mis-avisos-permisos', async (req, res) => {
   const dias = await A.diasParaAprobar(req);
@@ -86,7 +86,7 @@ r.get('/mis-avisos-permisos', async (req, res) => {
   res.json({ porResponder, respondidas, accesos });
 });
 
-// 6G: quien solo desbloquea también ve la lista (para encontrar la cuenta). | EN: Unlockers also see the list.
+// Quien solo desbloquea también ve la lista (para encontrar la cuenta). | EN: Unlockers also see the list.
 r.get('/cuentas', exigirPermiso('usuarios.ver', 'usuarios.desbloquear'), async (req, res) =>
   res.json(await db.all(`SELECT "CueId", "CueEma", "CueRolNom", "CueAct", "CueDebCamCla", "CueUltAcc", "CueCreEn", ${hastaSql('lower(c."CueEma")')} AS bloqueado_hasta,
       r."RolEti" AS "rolNombre", r."RolExt" AS "rolExterno",
@@ -100,10 +100,10 @@ r.get('/cuentas', exigirPermiso('usuarios.ver', 'usuarios.desbloquear'), async (
         WHEN r."RolExiDosPas" THEN 'pendiente' ELSE 'no' END AS "dosPasos"
     FROM "Cuenta" c JOIN "Rol" r ON r."RolNom" = c."CueRolNom" ORDER BY lower("CueEma")`)));
 
-// Quita el bloqueo por intentos fallidos sin esperar los 15 minutos y, desde la 6G, también reabre la recuperación de
+// Quita el bloqueo por intentos fallidos sin esperar los 15 minutos y también reabre la recuperación de
 // contraseña detenida. No borra nada: deja un evento «desbloqueo» (o «recuperacion_desbloqueada») y los fallos
 // anteriores dejan de contar. Lo hace quien tiene usuarios.seguridad o usuarios.desbloquear.
-// EN: Unlocks login and (6G) a stopped password recovery. Nothing is deleted: it logs an event.
+// EN: Unlocks login and a stopped password recovery. Nothing is deleted: it logs an event.
 r.post('/cuentas/:id/desbloquear', exigirPermiso('usuarios.seguridad', 'usuarios.desbloquear'), async (req, res) => {
   const { id } = req.params;
   if (!UUID.test(id)) return res.status(400).json({ error: 'Identificador inválido' });
@@ -119,15 +119,15 @@ r.post('/cuentas/:id/desbloquear', exigirPermiso('usuarios.seguridad', 'usuarios
   res.json({ id: u.id, email: u.email, desbloqueada: true, ingreso, recuperacion });
 });
 
-// 6G: cuentas con la recuperación detenida, para la campana de quien puede desbloquear.
-// EN: 6G: accounts with stopped recovery, for the bell of whoever can unlock.
+// Cuentas con la recuperación detenida, para la campana de quien puede desbloquear.
+// EN: Accounts with stopped recovery, for the bell of whoever can unlock.
 r.get('/recuperaciones-bloqueadas', exigirPermiso('usuarios.seguridad', 'usuarios.desbloquear'), async (req, res) =>
   res.json(await db.all(`SELECT c."CueId", c."CueEma", c."CueRolNom", r."RolEti" AS "rolNombre",
       (SELECT max("BitSegCreEn") FROM "BitacoraSeguridad" b WHERE b."BitSegCueId" = c."CueId" AND b."BitSegTip" = 'recuperacion_bloqueada') AS desde
     FROM "Cuenta" c JOIN "Rol" r ON r."RolNom" = c."CueRolNom" WHERE c."CueAct" AND ${R.bloqueadaSql('c."CueId"')} ORDER BY lower(c."CueEma")`)));
 
-// Correo de avisos (6C): se ve (nunca la clave), se cambia desde la pantalla Correo y se prueba.
-// EN: Notice email (6C): viewed (never the password), changed from the Mail screen and tested.
+// Correo de avisos: se ve (nunca la clave), se cambia desde la pantalla Correo y se prueba.
+// EN: Notice email: viewed (never the password), changed from the Mail screen and tested.
 const resumenCorreo = async () => {
   const cfg = await ajustesCorreo.leer();
   return { ...correo.resumen(cfg), claveIlegible: !!cfg.claveIlegible, actualizado_en: cfg.actualizado_en || null, actualizado_por: cfg.actualizado_por || null };
@@ -203,11 +203,13 @@ r.patch('/cuentas/:id', exigirPermiso('usuarios.editar', 'usuarios.desactivar'),
   const email = req.body?.email === undefined ? actual.email : String(req.body.email).trim().toLowerCase();
   if (email !== actual.email && (!EMAIL.test(email) || email.length > 120)) return res.status(400).json({ error: 'El correo no es válido' });
   if (typeof activo !== 'boolean') return res.status(400).json({ error: 'Estado inválido' });
-  // Cambiar rol o correo es «editar»; activar o desactivar es «desactivar». | EN: Role/email is «edit»; status is «deactivate».
+  // Cambiar rol o correo es «editar»; activar o desactivar es «desactivar».
+  // EN: Role/email is «edit»; status is «deactivate».
   if ((rol !== actual.rol || email !== actual.email) && !tiene(req.usuario, 'usuarios.editar')) return res.status(403).json({ error: 'No tienes permiso para editar usuarios' });
   if (activo !== actual.activo && !tiene(req.usuario, 'usuarios.desactivar')) return res.status(403).json({ error: 'No tienes permiso para desactivar o activar usuarios' });
   if (id === req.usuario.id && (rol !== actual.rol || activo === false || email !== actual.email)) return res.status(400).json({ error: 'No puedes cambiar tu propio rol, tu correo ni desactivar tu cuenta' });
-  // Rol nuevo, o reactivar una cuenta: el rol debe poder asignarse. | EN: New role, or reactivating: role must be assignable.
+  // Rol nuevo, o reactivar una cuenta: el rol debe poder asignarse.
+  // EN: New role, or reactivating: role must be assignable.
   if (rol !== actual.rol || (activo && !actual.activo)) {
     const malRol = await rolNoAsignable(rol);
     if (malRol) return res.status(400).json({ error: malRol });
@@ -216,7 +218,8 @@ r.patch('/cuentas/:id', exigirPermiso('usuarios.editar', 'usuarios.desactivar'),
     const otros = await db.get(`SELECT COUNT(*)::int n FROM "Cuenta" WHERE "CueRolNom" = $2 AND "CueAct" AND "CueId" <> $1`, [id, ROL_BASE.ADMIN]);
     if (otros.n === 0) return res.status(400).json({ error: 'Debe quedar al menos un administrador activo' });
   }
-  // «CueRolDes»: desde cuándo tiene su rol (cuenta para poder aprobar permisos, 6B). | EN: Role-since date (6B approvers).
+  // «CueRolDes»: desde cuándo tiene su rol (cuenta para poder aprobar permisos).
+  // EN: Role-since date (counts for approving permissions).
   try { await db.run('UPDATE "Cuenta" SET "CueRolNom" = $1, "CueAct" = $2, "CueEma" = $3, "CueRolDes" = CASE WHEN "CueRolNom" = $1 THEN "CueRolDes" ELSE now() END WHERE "CueId" = $4', [rol, activo, email, id]); }
   catch (e) {
     if (e.code === '23503') return res.status(400).json({ error: 'El rol no existe' });
@@ -230,8 +233,8 @@ r.patch('/cuentas/:id', exigirPermiso('usuarios.editar', 'usuarios.desactivar'),
   res.json({ id, rol, activo, email });
 });
 
-// 6G: el Titular de una empresa proveedora también restablece la de su Personal (el negocio confirma el vínculo).
-// EN: 6G: a supplier's Titular may also reset their Personal's password (the business confirms the link).
+// El Titular de una empresa proveedora también restablece la de su Personal (el negocio confirma el vínculo).
+// EN: A supplier's Titular may also reset their Personal's password (the business confirms the link).
 r.post('/cuentas/:id/reset-clave', exigirPermiso('usuarios.seguridad', 'proveedor.cambiar_contacto'), async (req, res) => {
   const { id } = req.params;
   if (!UUID.test(id)) return res.status(400).json({ error: 'Identificador inválido' });

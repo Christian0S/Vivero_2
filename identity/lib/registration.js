@@ -1,7 +1,7 @@
-// Registro de empleados desde el ingreso (6H). La persona deja sus datos y su contraseña; confirma el correo con un
+// Registro de empleados desde el ingreso. La persona deja sus datos y su contraseña; confirma el correo con un
 // enlace de un solo uso (24 horas) y la solicitud queda «pendiente» hasta que alguien con usuarios.crear la aprueba (se
 // crea la cuenta) o la rechaza (con motivo). Con una rechazada, el mismo correo espera 7 días para pedir otra.
-// EN: Employee sign-up (6H): data and password, email confirmed by a 24-hour link, then approved or rejected.
+// EN: Employee sign-up: data and password, email confirmed by a 24-hour link, then approved or rejected.
 const crypto = require('crypto');
 const V = require('../../shared/validation');
 
@@ -26,12 +26,18 @@ async function demasiadosPedidos(db, email, ip) {
 
 // Valida el formulario. Devuelve { error, campo } o { datos }. La contraseña se valida aparte (validarNueva).
 // EN: Validates the form. Returns { error, campo } or { datos }. The password is checked separately.
+// Nombres de persona: el registro es público y el nombre viaja en el correo a quienes crean usuarios; así no lleva
+// enlaces, correos ni números (sin puntos ni @ ni dígitos).
+// EN: Person names: sign-up is public and the name goes in the email to user admins, so no links, emails or digits.
+const NOMBRE = /^\p{L}[\p{L}\p{M} '-]*$/u;
 function validar(b) {
   const falla = (error, campo) => ({ error, campo });
   const email = String(b.email || '').trim().toLowerCase();
   if (!V.EMAIL.test(email) || email.length > 120) return falla('Escribe un correo válido', 'email');
-  const nombre = V.texto(b.nombre, 1, 80); if (!nombre) return falla('Escribe tu nombre (máximo 80 caracteres)', 'nombre');
-  const apellidos = V.texto(b.apellidos, 1, 80); if (!apellidos) return falla('Escribe tus apellidos (máximo 80 caracteres)', 'apellidos');
+  const nombre = V.nombrePersona(b.nombre, 1, 80); if (!nombre) return falla('Escribe tu nombre (máximo 80 caracteres)', 'nombre');
+  if (!NOMBRE.test(nombre)) return falla('El nombre solo admite letras, espacios, apóstrofo y guion', 'nombre');
+  const apellidos = V.nombrePersona(b.apellidos, 1, 80); if (!apellidos) return falla('Escribe tus apellidos (máximo 80 caracteres)', 'apellidos');
+  if (!NOMBRE.test(apellidos)) return falla('Los apellidos solo admiten letras, espacios, apóstrofo y guion', 'apellidos');
   if (!TIPOS_DOC.includes(b.tipo_doc)) return falla('Elige el tipo de documento', 'tipo_doc');
   const numero = V.numeroDoc(b.numero_doc, b.tipo_doc);
   if (!numero || numero.error) return falla(numero?.error || 'Escribe el número de documento', 'numero_doc');
@@ -50,7 +56,8 @@ async function impedimento(db, email) {
   return r ? { tipo: 'rechazada', hasta: r.hasta } : null;
 }
 
-// Crea la solicitud (anula las anteriores sin confirmar del mismo correo). Devuelve el token, que solo viaja en el correo.
+// Crea la solicitud (anula las anteriores sin confirmar del mismo correo). Devuelve el token, que solo viaja en el
+// correo.
 // EN: Creates the request (voids earlier unconfirmed ones). Returns the token, which only travels by email.
 async function crear(db, datos, claveHuella, req) {
   const token = crypto.randomBytes(32).toString('base64url');

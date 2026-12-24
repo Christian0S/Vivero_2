@@ -2,9 +2,9 @@
 // EN: Authentication and permission middleware shared by both services.
 const { verificar } = require('./jwt');
 
-// 6J: cada servicio dice cómo comprobar que la sesión del token sigue viva (identidad, en su base; el negocio,
+// Cada servicio dice cómo comprobar que la sesión del token sigue viva (identidad, en su base; el negocio,
 // preguntándole a identidad). Devuelve { ok: true, ... } o { ok: false, status, error, codigo }.
-// EN: 6J: each service says how to check that the token's session is still alive. Returns { ok, ... }.
+// EN: Each service says how to check that the token's session is still alive. Returns { ok, ... }.
 let comprobar = null;
 const alComprobarSesion = fn => { comprobar = fn; };
 
@@ -29,14 +29,14 @@ const exigirSesion = (opciones = {}) => async (req, res, next) => {
 };
 
 // Un rol externo (proveedor) nunca recibe permisos del apartado principal (darían acceso a lo de todos): lo suyo lo
-// maneja con rutas propias de su empresa. Regla fija: cada permiso dice su alcance (interno, portal o ambos) en la base;
-// Roles no deja otorgarlos y el token, firmado por identidad, no los lleva.
+// maneja con rutas propias de su empresa. Regla fija: cada permiso dice su alcance (interno, portal o ambos) en la
+// base; Roles no deja otorgarlos y el token, firmado por identidad, no los lleva.
 // EN: External roles never get main-app permissions; each permission's scope lives in the DB, Roles refuses to grant
 // them and the token (signed by identity) never carries them.
 const tiene = (usuario, p) => !!usuario?.permisos.includes(p);
 
-// Uso: requirePermiso('inventario.ver'); basta con tener uno de los listados.
-// EN: Usage: requirePermiso('inventario.ver'); any one of the listed permissions is enough.
+// Uso: exigirPermiso('inventario.ver'); basta con tener uno de los listados.
+// EN: Usage: exigirPermiso('inventario.ver'); any one of the listed permissions is enough.
 const exigirPermiso = (...permisos) => (req, res, next) =>
   permisos.some(p => tiene(req.usuario, p)) ? next() : res.status(403).json({ error: 'No tienes permiso para esto' });
 

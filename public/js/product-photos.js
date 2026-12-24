@@ -103,7 +103,7 @@ export function seccionFotos(cont, productoId, { onCambio, onVista, inicial, qui
   cont.addEventListener('change', async e => {
     if (e.target.type !== 'file') return;
     const elegidos = [...e.target.files], cupo = LIM.max - total(); e.target.value = '';
-    if (elegidos.length > cupo) mostrarAviso(`Solo caben ${cupo} foto(s) más (máximo ${LIM.max} por producto)`, 'error');
+    if (elegidos.length > cupo) mostrarAviso(`Solo ${cupo === 1 ? 'cabe 1 foto' : `caben ${cupo} fotos`} más (máximo ${LIM.max} por producto)`, 'error');
     ocupado = true; pintar();
     for (const archivo of elegidos.slice(0, cupo)) {
       try { const { grande, mini } = await prepararFoto(archivo); pend.nuevas.push({ id: `n${++sec}`, grande, mini, miniUrl: URL.createObjectURL(mini), grandeUrl: URL.createObjectURL(grande) }); }

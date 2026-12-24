@@ -34,7 +34,8 @@ export const ultimoContacto = lista => {
 const local = d => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
 const nombrePersona = h => `${h.nombre} ${h.apellidos}`.trim();
 
-// anotar: false oculta «Anotar contacto» (sin el permiso proveedores.contactar). | EN: anotar: false hides «Anotar contacto».
+// anotar: false oculta «Anotar contacto» (sin el permiso proveedores.contactar).
+// EN: Anotar: false hides «Anotar contacto».
 export function panelContactos(caja, { proveedor, personas = [], datos, alCambiar, anotar: puedeAnotar = true }) {
   let { contactos, medios, max_nota: maxNota, max_motivo: maxMotivo, dias_atras: diasAtras } = datos;
   caja.innerHTML = `<div class="hc-barra">

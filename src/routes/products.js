@@ -1,6 +1,8 @@
 // Inventario. Un permiso por acción: inventario.ver, .crear, .editar (datos, stock y fotos), .desactivar (y activar),
-// .eliminar (fotos) y .costos (costo, ganancia, IVA, precio de venta y proveedores con su precio); inventario.total los da
-// todos. Sin .costos, editar conserva esos valores y no los recibe; crear un producto pide .costos (se llenan al crearlo).
+// .eliminar (fotos) y .costos (costo, ganancia, IVA, precio de venta y proveedores con su precio); inventario.total los
+// da
+// todos. Sin .costos, editar conserva esos valores y no los recibe; crear un producto pide .costos (se llenan al
+// crearlo).
 // Las fotos de un producto nuevo las sube quien lo crea. Los proveedores del
 // producto (uno o varios) están en Abastecimiento; el stock es uno solo. Precio de venta: si no se envía, el servidor
 // pone el SUGERIDO (cálculo exacto redondeado para dar cambio fácil). Si se envía (precio elegido a mano), la ganancia
@@ -12,6 +14,7 @@ const almacen = require('../storage');
 const repos = require('../repositories');
 const logos = require('../logos');
 const articulos = require('../items');
+const solicitudes = require('../category-requests');
 
 // Fotos: el navegador manda la grande y la miniatura ya reducidas, en WebP, en un solo envío
 // (primero la miniatura; la cabecera X-Mini-Bytes dice dónde termina). El servidor valida, limpia y guarda.
@@ -66,15 +69,19 @@ async function validar(negocio, b, actual) {
   if (prov.error) return { error: prov.error };
   if (!entero(b.precio_base, 0, 100000000)) return { error: 'El costo debe ser un número entero de pesos, entre 0 y 100.000.000' };
   const transporte = b.costo_transporte == null ? (actual?.costo_transporte ?? 0) : b.costo_transporte;
-  if (!entero(transporte, 0, 100000000)) return { error: 'El transporte debe ser un número entero de pesos, 0 o más' };
+  if (!entero(transporte, 0, 100000000)) return { error: 'El transporte debe ser un número entero de pesos, entre 0 y 100.000.000' };
   const costoTotal = b.precio_base + transporte;
   const alias = b.alias == null ? (actual ? actual.alias : null) : (typeof b.alias === 'string' ? b.alias.trim() : null);
   if (alias !== null && alias !== '' && (alias.length < 2 || alias.length > 60)) return { error: 'El alias debe tener entre 2 y 60 caracteres' };
   if (!decimal2(b.pct_iva, 0, 100)) return { error: 'El IVA debe estar entre 0 y 100 %, con máximo 2 decimales' };
   const manual = b.precio_venta != null;
-  if (manual && !entero(b.precio_venta, 1, PRECIO_MAX)) return { error: 'El precio de venta debe ser un número entero de pesos, mayor que 0' };
+  if (manual && !entero(b.precio_venta, 1, PRECIO_MAX)) return { error: 'El precio de venta debe ser un número entero de pesos, entre 1 y 2.000.000.000' };
   let pct_ganancia = b.pct_ganancia, precio_venta = b.precio_venta;
-  if (manual && costoTotal > 0) {
+  // Si el precio es justo el sugerido para la ganancia enviada, la ganancia se respeta: recalcularla desde el precio
+  // redondeado la movería de a centésimas (20 % -> 19,99 %) en cada edición, sin que nadie la toque.
+  // EN: A price equal to the suggested one for the sent margin keeps the margin (no drift from rounding).
+  const sugeridoDeLaGanancia = decimal2(b.pct_ganancia, 0, 1000) && costoTotal > 0 && precio_venta === precioSugerido(costoTotal, b.pct_ganancia, b.pct_iva);
+  if (manual && costoTotal > 0 && !sugeridoDeLaGanancia) {
     pct_ganancia = gananciaDesdePrecio(precio_venta, costoTotal, b.pct_iva);
     // 10.000 × 1,19 da 11900.000000000002 en coma flotante.
     // EN: 10,000 × 1.19 gives 11900.000000000002 in floating point.
@@ -83,8 +90,8 @@ async function validar(negocio, b, actual) {
     if (pct_ganancia > 1000) return { error: 'Ese precio deja una ganancia superior al 1000 %; revisa el costo o el precio' };
   } else if (!decimal2(pct_ganancia, 0, 1000)) return { error: 'La ganancia debe estar entre 0 y 1000 %, con máximo 2 decimales' };
   if (!manual) precio_venta = precioSugerido(costoTotal, pct_ganancia, b.pct_iva);
-  if (!entero(b.stock, 0, 1000000)) return { error: 'Las unidades disponibles deben ser un número entero, 0 o más' };
-  if (!entero(b.stock_minimo, 0, 1000000)) return { error: 'El mínimo de unidades debe ser un número entero, 0 o más' };
+  if (!entero(b.stock, 0, 1000000)) return { error: 'Las unidades disponibles deben ser un número entero, entre 0 y 1.000.000' };
+  if (!entero(b.stock_minimo, 0, 1000000)) return { error: 'El mínimo de unidades debe ser un número entero, entre 0 y 1.000.000' };
   const datos = { nombre, alias: alias || null, descripcion: descripcion.trim() || null, categoria_id: b.categoria_id,
     precio_base: b.precio_base, costo_transporte: transporte, pct_ganancia, pct_iva: b.pct_iva, precio_venta, stock: b.stock, stock_minimo: b.stock_minimo };
   const car = await validarCaracteristicas(negocio, b.categoria_id, b.caracteristicas);
@@ -182,10 +189,10 @@ module.exports = ({ negocio }) => {
       LEFT JOIN "UnidadMedida" m ON m."UniMedId" = k."CarUniMedId"
       JOIN "ProductoCaracteristica" pc ON pc."ProCarProId" = p."ProId" AND pc."ProCarCarId" = k."CarId"
     WHERE p."ProId" = $1 ORDER BY k."CarOrd", k."CarNom"`, [id]);
-  // Artículo nuevo en el catálogo del proveedor hecho con el producto (6C.1): su nombre (sin repetir en ese catálogo),
+  // Artículo nuevo en el catálogo del proveedor hecho con el producto: su nombre (sin repetir en ese catálogo),
   // su categoría, su descripción (o sus características con unidad), la unidad «Unidad» y como precio el costo
   // unitario (1 si es 0). Devuelve el id del artículo y su nombre.
-  // EN: New supplier catalog item made from the product (6C.1). Returns the item id and name.
+  // EN: New supplier catalog item made from the product. Returns the item id and name.
   async function articuloDesdeProducto(t, req, proveedorId, productoId, p) {
     const v = await t.get('SELECT "PrvId", "PrvNom" FROM "Proveedor" WHERE "PrvId" = $1', [proveedorId]);
     let descripcion = p.descripcion?.trim();
@@ -203,7 +210,7 @@ module.exports = ({ negocio }) => {
 
   // Guarda la lista de proveedores del producto dentro de la transacción. Nada se borra: el que sale queda inactivo y
   // si vuelve se activa la misma fila. Cada proveedor recibe la categoría del producto si aún no la tenía. El proveedor
-  // sin artículo enlazado recibe uno hecho con el producto (6C.1). Devuelve { cambio: [antes, después] | null,
+  // sin artículo enlazado recibe uno hecho con el producto. Devuelve { cambio: [antes, después] | null,
   // categorias: [proveedores a los que se agregó la categoría], creados: [{ proveedor, articulo }] }.
   async function guardarProveedores(t, req, id, producto, lista) {
     const categoriaId = producto.categoria_id, creados = [];
@@ -236,7 +243,9 @@ module.exports = ({ negocio }) => {
     // EN: The product's category is added to each active supplier in the list that lacks it.
     const agregadas = await t.all(`INSERT INTO "ProveedorCategoria"("PrvCatPrvId", "PrvCatCatId")
         SELECT a."AbaPrvId", $2 FROM "Abastecimiento" a WHERE a."AbaProId" = $1 AND a."AbaAct" ON CONFLICT DO NOTHING RETURNING "PrvCatPrvId"`, [id, categoriaId]);
-    // También cuenta la categoría que recibió el proveedor al crearle el artículo. | EN: Also counts the one added with the new item.
+    if (agregadas.length) await solicitudes.cerrarResueltas(t, req.usuario.id);
+    // También cuenta la categoría que recibió el proveedor al crearle el artículo.
+    // EN: Also counts the one added with the new item.
     const categorias = [...new Set([...(agregadas.length ? (await t.all('SELECT "PrvNom" FROM "Proveedor" WHERE "PrvId" = ANY($1::int[])', [agregadas.map(x => x.proveedor_id)])).map(x => x.nombre) : []),
       ...creados.filter(x => x.categoriaNueva).map(x => x.proveedor)])].sort((a, b) => a.localeCompare(b, 'es'));
     const despues = await texto();
@@ -266,7 +275,8 @@ module.exports = ({ negocio }) => {
       negocio.all(`SELECT "ParCla", "ParVal" FROM "Parametro" WHERE "ParCla" IN ('inventario.iva_por_defecto', 'inventario.stock_minimo_por_defecto')`),
     ]);
     const v = Object.fromEntries(params.map(p => [p.clave, Number(p.valor)]));
-    // Proveedores y precios de su catálogo, solo con inventario.costos. | EN: Suppliers and catalog prices only with costs.
+    // Proveedores y precios de su catálogo, solo con inventario.costos.
+    // EN: Suppliers and catalog prices only with costs.
     const costos = verCostos(req);
     res.json({ categorias, proveedores: costos ? proveedores : [], articulos: costos ? articulos.map(a => ({ ...a, precio: Number(a.precio) })) : [], defaults: { iva: v['inventario.iva_por_defecto'] ?? 19, stock_minimo: v['inventario.stock_minimo_por_defecto'] ?? 0 } });
   });
@@ -303,7 +313,8 @@ module.exports = ({ negocio }) => {
     }
     const { error, datos, imagen, valores, proveedores } = await validar(negocio, cuerpo, antes);
     if (error) return res.status(400).json({ error });
-    // La ganancia guardada no se recalcula si no se tocaron los costos. | EN: Stored margin is kept when costs are untouched.
+    // La ganancia guardada no se recalcula si no se tocaron los costos.
+    // EN: Stored margin is kept when costs are untouched.
     if (!verCostos(req)) datos.pct_ganancia = Number(antes.pct_ganancia);
     const cambios = {};
     for (const k of CAMPOS) if (String(antes[k] ?? null) !== String(datos[k] ?? null)) cambios[k] = [antes[k], datos[k]];

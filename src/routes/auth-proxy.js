@@ -4,7 +4,8 @@ module.exports = () => async (req, res) => {
   const base = process.env.IDENTIDAD_URL || 'http://127.0.0.1:3001';
   const cabeceras = { cookie: req.get('cookie') || '', 'user-agent': req.get('user-agent') || '', 'x-forwarded-for': req.ip };
   if (req.get('origin')) cabeceras.origin = req.get('origin');
-  // 6J: los minutos sin actividad (Parámetros); la cabecera del navegador nunca pasa. | EN: 6J: idle minutes; the browser's header never passes.
+  // Los minutos sin actividad (Parámetros); la cabecera del navegador nunca pasa.
+  // EN: Idle minutes; the browser's header never passes.
   Object.assign(cabeceras, await require('../session-guard').cabecera());
   let cuerpo;
   if (!['GET', 'HEAD'].includes(req.method)) { cabeceras['content-type'] = 'application/json'; cuerpo = JSON.stringify(req.body ?? {}); }

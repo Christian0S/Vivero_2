@@ -38,8 +38,8 @@ const ins = async (cl, sql, p) => Object.values((await cl.query(sql + ' RETURNIN
     await idc.query('BEGIN'); await neg.query('BEGIN');
     await neg.query('UPDATE "Repositorio" SET "RepUbi" = $1', [process.env.ARCHIVOS_PRUEBAS_DIR]);
     await idc.query('TRUNCATE "BitacoraSeguridad", "Sesion", "Cuenta" RESTART IDENTITY CASCADE');
-    // 6I: en las pruebas ningún rol exige la verificación en dos pasos (las cuentas de demostración entran solo con la
-    // contraseña); las pruebas de la 6I la exigen cuando la necesitan. | EN: Tests start with no role requiring 2FA.
+    // En las pruebas ningún rol exige la verificación en dos pasos (las cuentas de demostración entran solo con la
+    // contraseña); las pruebas de esa verificación la exigen cuando la necesitan. | EN: Tests start with no role requiring 2FA.
     await idc.query('UPDATE "Rol" SET "RolExiDosPas" = false');
     // Las categorías se conservan; los usuarios no. | EN: Categories are kept; users are not.
     await neg.query('UPDATE "Categoria" SET "CatActPor" = NULL');
@@ -50,7 +50,7 @@ const ins = async (cl, sql, p) => Object.values((await cl.query(sql + ' RETURNIN
     await neg.query('TRUNCATE "ProductoFoto", "UsuarioDocumento"');
     await neg.query('UPDATE "Perfil" SET "PerFotId" = NULL');
     await neg.query('DELETE FROM "Archivo"');
-    await neg.query('TRUNCATE "ContactoProveedor", "Auditoria", "NotificacionQuitada", "CalificacionProveedor", "OrdenCompraDetalle", "OrdenCompra", "ProductoCaracteristica", "ProductoFoto", "UsuarioDocumento", "Abastecimiento", "Producto", "ProveedorArticuloPrecio", "ProveedorArticulo", "ProveedorCategoria", "ProveedorContacto", "Proveedor" RESTART IDENTITY');
+    await neg.query('TRUNCATE "ContactoProveedor", "SolicitudCategoria", "Auditoria", "NotificacionQuitada", "CalificacionProveedor", "OrdenCompraDetalle", "OrdenCompra", "ProductoCaracteristica", "ProductoFoto", "UsuarioDocumento", "Abastecimiento", "Producto", "ProveedorArticuloPrecio", "ProveedorArticulo", "ProveedorCategoria", "ProveedorContacto", "Proveedor" RESTART IDENTITY');
     // Archivo (no se vacía con TRUNCATE) lo referencia. | EN: Archivo (not emptied with TRUNCATE) references it.
     await neg.query('DELETE FROM "Perfil"');
     // Logo, fondo y banner: sus archivos se acaban de vaciar.
@@ -65,9 +65,9 @@ const ins = async (cl, sql, p) => Object.values((await cl.query(sql + ' RETURNIN
     // EN: Accounts (identity) and profiles (business) share the same id.
     const uid = {};
     const cuentas = [{ email: 'admin@vivero.com', position: 'administrador' }, ...J('usuarios.json').map(u => ({ email: u.email, position: u.position }))];
-    // 6F: cada cuenta de demostración ya respondió las 5 primeras preguntas de seguridad (uno, dos, tres, cuatro, cinco),
+    // Cada cuenta de demostración ya respondió las 5 primeras preguntas de seguridad (uno, dos, tres, cuatro, cinco),
     // para que al entrar no salga el diálogo obligatorio. Las huellas se calculan una vez.
-    // EN: 6F: each demo account already answered the first 5 security questions, so the mandatory dialog does not show.
+    // EN: Each demo account already answered the first 5 security questions, so the mandatory dialog does not show.
     const RESPUESTAS = ['uno', 'dos', 'tres', 'cuatro', 'cinco'];
     const bancoDemo = (await idc.query('SELECT "PreSegId" AS id FROM "PreguntaSeguridad" WHERE "PreSegAct" ORDER BY "PreSegId" LIMIT 5')).rows;
     const huellas = await Promise.all(RESPUESTAS.map(r => hashClave(r)));

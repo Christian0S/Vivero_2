@@ -27,7 +27,7 @@ const enviar = async (para, asunto, armar) => {
   });
 };
 
-// porTitular (6G): la restableció el titular de la empresa proveedora. | EN: Reset by the supplier's Titular.
+// porTitular: la restableció el titular de la empresa proveedora. | EN: Reset by the supplier's Titular.
 const claveTemporal = (email, clave, nueva, porTitular = false) => enviar(email, nueva ? 'tu cuenta fue creada' : 'tu contraseña fue restablecida', empresa => ({
   titulo: nueva ? 'Te damos la bienvenida' : 'Tu contraseña fue restablecida',
   resumen: nueva ? 'Ya tienes cuenta en el sistema. Aquí están tus datos para entrar.' : `${porTitular ? 'El titular de tu empresa' : 'El administrador'} te asignó una clave temporal para entrar.`,
@@ -74,11 +74,11 @@ const prueba = email => {
     resumen: 'Si ves este mensaje, los avisos del sistema llegan bien.',
     bloques: [
       B.parrafo('Hola,'),
-      B.parrafo(`Este correo se envió desde Parámetros → Correo del sistema de ${empresa}.`),
+      B.parrafo(`Este correo se envió desde la pantalla Correo del sistema de ${empresa}.`),
       B.aviso('Todo funciona', 'Si lo recibiste, los avisos de las cuentas (claves temporales y cambios de contraseña) llegarán bien.'),
       B.datos([['Enviado a', email], ['Fecha y hora', cuando]]),
     ],
-    texto: `Hola,\n\nEste correo se envió desde Parámetros → Correo del sistema de ${empresa} el ${cuando}.\n`
+    texto: `Hola,\n\nEste correo se envió desde la pantalla Correo del sistema de ${empresa} el ${cuando}.\n`
       + 'Si lo recibiste, los avisos de las cuentas (claves temporales y cambios de contraseña) llegarán bien.',
   }));
 };
@@ -198,7 +198,7 @@ const solicitudRespondida = (email, { aprobada, rol, permiso, quien, motivo }) =
   }));
 };
 
-// ── 6G: recuperación de la contraseña ── | EN: ── 6G: password recovery ──
+// ── Recuperación de la contraseña ── | EN: ── Password recovery ──
 // Dirección de la página de recuperación (el enlace va después de #: no llega a los registros del servidor).
 // EN: Recovery page address (the token goes after #: it never reaches server logs).
 const paginaRecuperar = token => enlace().replace(/\/login\.html$/, `/recover.html#t=${token}`);
@@ -256,7 +256,7 @@ const recuperacionAdminBloqueada = (para, cuenta) => {
 };
 
 
-// ── 6H: registro de empleados ── | EN: ── 6H: employee sign-up ──
+// ── Registro de empleados ── | EN: ── Employee sign-up ──
 const paginaRegistro = token => enlace().replace(/\/login\.html$/, `/register.html#t=${token}`);
 const fechaLarga = d => new Date(d).toLocaleDateString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'long' });
 const NO_PEDISTE = ['¿No lo pediste?', 'Ignora este correo: no se crea ninguna cuenta.', 'alerta'];
@@ -291,7 +291,8 @@ const registroCuentaExistente = email => enviar(email, 'ya tienes cuenta', () =>
     + 'si no la recuerdas, usa «¿Olvidaste tu contraseña?».\n\n¿No lo pediste? Ignora este correo: tu cuenta no cambia.',
 }));
 
-// Ya tiene una en revisión, o una rechazada hace menos de 7 días. | EN: One under review, or rejected less than 7 days ago.
+// Ya tiene una en revisión, o una rechazada hace menos de 7 días.
+// EN: One under review, or rejected less than 7 days ago.
 const registroNoPosible = (email, hasta) => enviar(email, 'tu solicitud de cuenta', () => {
   const motivo = hasta ? `Tu solicitud anterior fue rechazada. Podrás pedir una cuenta de nuevo desde el ${fechaLarga(hasta)}.`
     : 'Ya tienes una solicitud de cuenta en revisión. Te avisaremos por correo cuando la respondan.';
@@ -355,9 +356,10 @@ const registroRechazado = (email, nombre, motivo, hasta) => enviar(email, 'tu so
   texto: `Hola, ${nombre}:\n\nRevisaron tu solicitud de cuenta y no fue aprobada.\nMotivo: ${motivo}\nPuedes pedirla de nuevo desde el ${fechaLarga(hasta)}.`,
 }));
 
-// ── Verificación en dos pasos (6I) ── | EN: ── Two-step verification (6I) ──
+// ── Verificación en dos pasos ── | EN: ── Two-step verification ──
 const NO_FUISTE = ['¿No fuiste tú?', 'Avísale de inmediato al administrador: alguien podría estar usando tu contraseña.', 'alerta'];
-// cambio: activada, desactivada o reiniciada (por otra persona). | EN: activated, deactivated or reset (by someone else).
+// cambio: activada, desactivada o reiniciada (por otra persona).
+// EN: Activated, deactivated or reset (by someone else).
 const dosPasos = (email, cambio) => {
   const cuando = ahora();
   const t = {

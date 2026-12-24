@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { filtroEstado } from '../filters.js';
-import { esc, icon, dialogo, mostrarAviso, confirmar, norm, conPausa, avatar, fechaHora, formatoTel, copiar, botonIcono, urlWhatsapp, guardarSoloConCambios, avisoDuplicados } from '../ui.js';
+import { esc, icon, dialogo, mostrarAviso, confirmar, norm, conPausa, avatar, fechaHora, formatoTel, copiar, botonIcono, urlWhatsapp, guardarSoloConCambios, avisoDuplicados, plural } from '../ui.js';
 import { seccionDocumentos } from '../documents.js';
 import { dialogoPersonal } from '../staff.js';
 import { abrirSolicitudes, pendientes } from '../account-requests.js';
@@ -9,10 +9,11 @@ const hora = s => new Date(s).toLocaleTimeString('es-CO', { hour: 'numeric', min
 const TIPOS_DOC = ['Cédula', 'Cédula de extranjería', 'NIT', 'Pasaporte', 'Otro'];
 
 export async function mostrar(root, { usuario, parametros, vivo }) {
-  // Un permiso por acción: cada botón se muestra solo con el suyo. | EN: One permission per action: each button needs its own.
+  // Un permiso por acción: cada botón se muestra solo con el suyo.
+  // EN: One permission per action: each button needs its own.
   const puede = p => usuario.permisos.includes(p);
   const crear = puede('usuarios.crear'), editar = puede('usuarios.editar'), desactivar = puede('usuarios.desactivar'), seguridad = puede('usuarios.seguridad'), reiniciar2fa = puede('usuarios.reiniciar_2fa');
-  // 6G: quien solo desbloquea (p. ej. el gerente) ve la lista y el botón de desbloquear. | EN: Unlock-only access.
+  // Quien solo desbloquea (p. ej. el gerente) ve la lista y el botón de desbloquear. | EN: Unlock-only access.
   const ver = puede('usuarios.ver'), desbloquear = seguridad || puede('usuarios.desbloquear');
   const [matriz, inicial, info, empresasIni] = await Promise.all([api('/admin/permisos').catch(() => ({ roles: [] })), api('/admin/usuarios'), api('/catalogo/info').catch(() => ({})),
     crear || editar ? api('/admin/usuarios/empresas').catch(() => []) : []]);
@@ -51,11 +52,11 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     : u.activo ? botonIcono('eyeOff', 'Desactivar', 'data-acc="estado" data-peligro', `Desactivar la cuenta de ${u.nombreCorto}`)
     : botonIcono('eye', 'Activar', 'data-acc="estado"', `Activar la cuenta de ${u.nombreCorto}`)}`;
   const estadoCuenta = u => `<span class="badge ${u.activo ? 'ok' : 'danger'}">${u.activo ? 'Activo' : 'Inactivo'}</span> ${u.debeCambiarClave ? '<span class="badge warn">Clave pendiente</span>' : ''}${u.bloqueadaHasta ? ` <span class="badge danger" title="Demasiados intentos fallidos al entrar">Bloqueada hasta las ${esc(hora(u.bloqueadaHasta))}</span>` : ''}${u.recuperacionBloqueada ? ' <span class="badge danger" title="5 intentos fallidos de recuperar la contraseña: se desbloquea aquí">Recuperación bloqueada</span>' : ''}`;
-  // 6F: si ya respondió sus 5 preguntas de seguridad. | EN: 6F: whether the 5 security questions are answered.
+  // Si ya respondió sus 5 preguntas de seguridad. | EN: Whether the 5 security questions are answered.
   const preguntasCuenta = u => (u.preguntasCompletas ? '<span class="badge ok">Completas</span>'
     : '<span class="badge warn" title="Las responderá en su próximo ingreso">Pendientes</span>');
-  // 6I: verificación en dos pasos: activa, pendiente (su rol la exige y aún no la configura) o no.
-  // EN: 6I: two-step verification: active, pending (required, not set up) or none.
+  // Verificación en dos pasos: activa, pendiente (su rol la exige y aún no la configura) o no.
+  // EN: Two-step verification: active, pending (required, not set up) or none.
   const dosPasosCuenta = u => (u.dosPasos === 'activa' ? '<span class="badge ok">Activa</span>'
     : u.dosPasos === 'pendiente' ? '<span class="badge warn" title="Su rol la exige: la configurará en su próximo ingreso">Pendiente</span>'
     : '<span class="badge" title="Opcional para su rol">No</span>');
@@ -79,6 +80,9 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     return salida;
   }
   const pasaEstado = u => fEstado.coincide(u.activo);
+  // Teléfono que también tiene otra persona o un proveedor (de otra empresa): solo es un aviso.
+  // EN: Phone also held by someone else or by a supplier (of another company): just a warning.
+  const repetido = u => (u.telefonoRepetido ? ' <span class="badge warn" title="Otro usuario o un proveedor de otra empresa tiene el mismo número. Revisa que no sea un duplicado.">Teléfono repetido</span>' : '');
   const texto = u => `${u.nombre} ${u.apellidos} ${u.email} ${u.cargo} ${u.telefono} ${u.empresa?.nombre ?? ''}`;
 
   function dibujar() {
@@ -86,11 +90,11 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     const ver = filas().filter(f => f.u ? pasaEstado(f.u) && (!t || norm(texto(f.u)).includes(t))
       : f.cuentas.some(pasaEstado) && (!t || f.cuentas.some(c => norm(texto(c)).includes(t))));
     const inactivas = lista.filter(u => !u.activo).length, empresasVistas = ver.filter(f => f.empresa).length;
-    contador.textContent = `${lista.length} cuentas${inactivas ? ` · ${inactivas} inactiva(s)` : ''}${empresasVistas ? ` · las de cada empresa proveedora van en una sola fila` : ''}`;
+    contador.textContent = `${lista.length} cuentas${inactivas ? ` · ${plural(inactivas, 'inactiva', 'inactivas')}` : ''}${empresasVistas ? ` · las de cada empresa proveedora van en una sola fila` : ''}`;
     fEstado.contar(inactivas);
     cuerpoTabla.innerHTML = ver.map(f => f.u ? `<tr data-id="${esc(f.u.id)}"><td class="acts-col"><div class="acts">${accionesCuenta(f.u)}</div></td>
       <td><div class="prod">${avatar(f.u.nombreCorto, f.u.fotoUrl)}<div><strong>${nombreDe(f.u)}</strong><small>${esc(f.u.email)}</small>
-        <small>${[f.u.cargo, f.u.telefono ? formatoTel(f.u.telefono) : ''].filter(Boolean).map(esc).join(' · ') || '<span class="muted">Sin cargo ni teléfono</span>'}</small></div></div></td>
+        <small>${[f.u.cargo, f.u.telefono ? formatoTel(f.u.telefono) : ''].filter(Boolean).map(esc).join(' · ') || '<span class="muted">Sin cargo ni teléfono</span>'}${repetido(f.u)}</small></div></div></td>
       <td><span class="badge info">${esc(f.u.rolNombre || nombreRol(f.u.rol))}</span>${f.u.externo && !f.u.empresa ? ' <span class="badge warn" title="Edítala y elige su empresa proveedora">Sin empresa</span>' : ''}</td>
       <td>${estadoCuenta(f.u)}</td><td data-et="Preguntas">${preguntasCuenta(f.u)}</td><td data-et="Dos pasos">${dosPasosCuenta(f.u)}</td><td>${esc(fechaHora(f.u.ultimoAcceso))}</td></tr>`
       : filaEmpresa(f)).join('')
@@ -104,7 +108,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
       <td><div class="prod">${avatar(g.empresa.nombre, g.cuentas.find(c => c.fotoUrl)?.fotoUrl)}<div><strong>${esc(g.empresa.nombre)}</strong>
         ${linea(g.titular, 'Titular')}${linea(g.personal, 'Personal')}</div></div></td>
       <td><span class="badge info">Proveedor</span></td>
-      <td><span class="badge ${inact === n ? 'danger' : 'ok'}">${inact === n ? 'Inactivas' : inact ? `${n - inact} activa(s)` : 'Activas'}</span>${g.cuentas.some(c => c.debeCambiarClave) ? ' <span class="badge warn">Clave pendiente</span>' : ''}${g.cuentas.some(c => c.bloqueadaHasta) ? ' <span class="badge danger">Bloqueada</span>' : ''}${g.cuentas.some(c => c.recuperacionBloqueada) ? ' <span class="badge danger">Recuperación bloqueada</span>' : ''}</td>
+      <td><span class="badge ${inact === n ? 'danger' : 'ok'}">${inact === n ? 'Inactivas' : inact ? plural(n - inact, 'activa', 'activas') : 'Activas'}</span>${g.cuentas.some(c => c.debeCambiarClave) ? ' <span class="badge warn">Clave pendiente</span>' : ''}${g.cuentas.some(c => c.bloqueadaHasta) ? ' <span class="badge danger">Bloqueada</span>' : ''}${g.cuentas.some(c => c.recuperacionBloqueada) ? ' <span class="badge danger">Recuperación bloqueada</span>' : ''}</td>
       <td>${g.cuentas.every(c => c.preguntasCompletas) ? '<span class="badge ok">Completas</span>' : '<span class="badge warn">Pendientes</span>'}</td>
       <td>${dosPasosCuenta({ dosPasos: g.cuentas.some(c => c.dosPasos === 'pendiente') ? 'pendiente' : g.cuentas.every(c => c.dosPasos === 'activa') ? 'activa' : 'no' })}</td>
       <td>${esc(fechaHora(ultimo))}</td></tr>`;
@@ -121,7 +125,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
         ${editar ? `<button class="btn sm primary nowrap" type="button" data-acc="personal" data-empresa-id="${g.empresa.id}">Agregar personal</button>` : ''}</div>` : ''}
       <div class="table-wrap"><table><thead><tr><th class="acts-col"><span class="sr-only">Acciones</span></th><th>Persona</th><th>Estado</th></tr></thead><tbody>
       ${g.cuentas.map(c => `<tr data-id="${esc(c.id)}"><td class="acts-col"><div class="acts">${accionesCuenta(c)}</div></td>
-        <td><strong>${nombreDe(c)}</strong> <span class="badge info">${PAPEL[c.empresa.tipo]}</span><small class="muted" style="display:block">${esc(c.email)}${c.telefono ? ` · ${esc(formatoTel(c.telefono))}` : ''}</small></td><td>${estadoCuenta(c)} ${preguntasCuenta(c)}<small class="muted" style="display:block;margin-top:.2rem">Último acceso: ${esc(fechaHora(c.ultimoAcceso))}</small></td></tr>`).join('')}</tbody></table></div>`;
+        <td><strong>${nombreDe(c)}</strong> <span class="badge info">${PAPEL[c.empresa.tipo]}</span><small class="muted" style="display:block">${esc(c.email)}${c.telefono ? ` · ${esc(formatoTel(c.telefono))}` : ''}${repetido(c)}</small></td><td>${estadoCuenta(c)} ${preguntasCuenta(c)}<small class="muted" style="display:block;margin-top:.2rem">Último acceso: ${esc(fechaHora(c.ultimoAcceso))}</small></td></tr>`).join('')}</tbody></table></div>`;
   }
   function abrirEmpresa(id) {
     const g = filas().find(f => f.empresa?.id === id); if (!g) return;
@@ -169,6 +173,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     d.querySelector('#copiar').onclick = async e => { if (await copiar(clave, 'Clave temporal copiada')) e.target.textContent = 'Copiada ✓'; };
   }
   // Un solo formulario para crear y para editar: datos personales + cuenta
+  // EN: One form to create and edit: personal data + account
   function formulario(titulo, u, onOk) {
     const nuevo = !u, propio = u?.id === usuario.id, v = k => esc(u?.[k] ?? '');
     const d = dialogo(`<h2>${esc(titulo)}</h2>
@@ -250,7 +255,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     await recargar(); mostrarClave('Usuario creado', r.email, r.claveTemporal, r.correo, lista.find(x => x.id === r.id)?.telefono);
   });
 
-  // 6H: solicitudes de cuenta desde el ingreso; el número dice cuántas esperan respuesta. | EN: 6H: sign-up requests.
+  // Solicitudes de cuenta desde el ingreso; el número dice cuántas esperan respuesta. | EN: Sign-up requests.
   if (crear) {
     const numero = async () => { const n = await pendientes().catch(() => 0), el = root.querySelector('#sol-n'); if (!el) return; el.textContent = n; el.hidden = !n; };
     const abrir = () => abrirSolicitudes({ alCambiar: async () => { await recargar(); await numero(); } }).catch(ex => mostrarAviso(ex.message, 'error'));
@@ -332,7 +337,8 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
       return;
     }
     if (b.dataset.acc === 'desbloquear') {
-      // Puede estar bloqueado el ingreso (se libera solo), la recuperación (solo aquí) o los dos. | EN: Login, recovery or both.
+      // Puede estar bloqueado el ingreso (se libera solo), la recuperación (solo aquí) o los dos.
+      // EN: Login, recovery or both.
       const partes = [u.bloqueadaHasta && `el ingreso, por intentos fallidos al entrar (se desbloquea solo a las ${esc(hora(u.bloqueadaHasta))})`,
         u.recuperacionBloqueada && 'la recuperación de contraseña, por 5 intentos fallidos al responder sus preguntas de seguridad (solo se desbloquea aquí)'].filter(Boolean);
       const d = dialogo(`<h2>¿Desbloquear la cuenta?</h2><p class="muted" style="margin:.4rem 0 1rem">De <b>${esc(u.nombreCorto)}</b> (${esc(u.email)}) quedó bloqueado ${partes.join(' y ')}.
@@ -353,7 +359,8 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
         // Solo se envía lo que cambió. | EN: Only changes are sent.
         const cambios = {}, orig = { nombre: u.nombre, apellidos: u.apellidos, tipo_doc: u.tipoDoc, numero_doc: u.numeroDoc, telefono: formatoTel(u.telefono), cargo: u.cargo, ciudad: u.ciudad, direccion: u.direccion, email: u.email, rol: u.rol, activo: u.activo };
         for (const k of Object.keys(orig)) if (f[k] !== undefined && (typeof f[k] === 'boolean' ? f[k] !== orig[k] : f[k].trim() !== String(orig[k] ?? ''))) cambios[k] = f[k];
-        // Tipo y número de documento van juntos: el número se valida según el tipo. | EN: Type and number travel together.
+        // Tipo y número de documento van juntos: el número se valida según el tipo.
+        // EN: Type and number travel together.
         if ('tipo_doc' in cambios || 'numero_doc' in cambios) Object.assign(cambios, { tipo_doc: f.tipo_doc, numero_doc: f.numero_doc });
         if (((f.empresa_id ?? null) !== (u.empresa?.id ?? null) || (f.empresa_id && f.empresa_tipo !== u.empresa?.tipo)) && !(!esExterno(f.rol) && !u.empresa))
           Object.assign(cambios, { empresa_id: f.empresa_id ?? null, ...(f.empresa_id ? { empresa_tipo: f.empresa_tipo } : {}) });

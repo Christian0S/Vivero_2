@@ -1,7 +1,8 @@
-// Preguntas de seguridad (6F): el formulario para responderlas. Lo usan el diálogo obligatorio al ingresar (si faltan o
+// Preguntas de seguridad: el formulario para responderlas. Lo usan el diálogo obligatorio al ingresar (si faltan o
 // alguna se desactivó) y «Cambiar» en Mi perfil. La persona elige sus 5 preguntas de una lista con las activas del
-// banco (una misma no se elige dos veces). Guardar pide la contraseña actual. Las respuestas no se muestran nunca después.
-// EN: Security questions (6F): the form to answer them. The person picks their 5 from the active bank; saving asks
+// banco (una misma no se elige dos veces). Guardar pide la contraseña actual. Las respuestas no se muestran nunca
+// después.
+// EN: Security questions: the form to answer them. The person picks their 5 from the active bank; saving asks
 // for the current password. Answers are never shown afterwards.
 import { api } from './api.js';
 import { esc, dialogo, mostrarAviso, ojosClave } from './ui.js';
@@ -33,10 +34,11 @@ export async function responderPreguntas({ obligatorio = false, salir, motivo = 
           <button class="btn primary" type="submit">Guardar preguntas</button></div>
       </form>`, { cerrable: !obligatorio, clase: 'dlg-preguntas' });
     const err = d.querySelector('#e-preg'), selects = [...d.querySelectorAll('#preg-lista select')];
-    // Una pregunta elegida en una fila no se ofrece en las demás. | EN: A question chosen in one row is disabled in the others.
+    // Una pregunta elegida en una fila no se ofrece en las demás (ni sale en su lista).
+    // EN: A question chosen in one row is not offered (nor listed) in the others.
     const bloquear = () => {
       const usadas = selects.map(s => s.value);
-      selects.forEach((s, i) => [...s.options].forEach(o => { o.disabled = !!o.value && usadas.some((u, j) => j !== i && u === o.value); }));
+      selects.forEach((s, i) => [...s.options].forEach(o => { o.disabled = o.hidden = !!o.value && usadas.some((u, j) => j !== i && u === o.value); }));
     };
     bloquear();
     selects.forEach(s => s.addEventListener('change', () => { bloquear(); s.closest('li').querySelector('input').focus(); }));
@@ -45,23 +47,30 @@ export async function responderPreguntas({ obligatorio = false, salir, motivo = 
     d.querySelector('#p-salir')?.addEventListener('click', () => salir?.());
     d.querySelector('[data-cancel]')?.addEventListener('click', () => d.close());
     d.addEventListener('close', () => resolve(d.guardado === true));
-    const marcar = (campo, mensaje) => {
-      err.textContent = mensaje; err.hidden = false;
-      const c = campo && d.querySelector(`[name="${campo}"]`);
-      if (c) { c.setAttribute('aria-invalid', 'true'); c.focus(); }
+    // Todos los errores juntos: cada mensaje en una línea, cada campo marcado y el foco en el primero.
+    // EN: All errors at once: one message per line, every field marked and focus on the first one.
+    const marcar = (campos, mensajes) => {
+      err.innerHTML = [].concat(mensajes).map(m => `<div>${esc(m)}</div>`).join(''); err.hidden = false;
+      const lista = [].concat(campos || []).map(c => d.querySelector(`[name="${c}"]`)).filter(Boolean);
+      lista.forEach(c => c.setAttribute('aria-invalid', 'true'));
+      lista[0]?.focus();
     };
     const limpiarMarca = e => e.target.removeAttribute?.('aria-invalid');
     d.addEventListener('input', limpiarMarca); d.addEventListener('change', limpiarMarca);
 
     d.querySelector('#f-preguntas').addEventListener('submit', async e => {
       e.preventDefault(); err.hidden = true;
-      const sinElegir = selects.findIndex(s => !s.value);
-      if (sinElegir >= 0) return marcar(`pregunta${sinElegir}`, 'Elige las 5 preguntas');
       const items = selects.map((s, i) => ({ pregunta_id: Number(s.value), respuesta: d.querySelector(`#p-r${i}`).value }));
-      const vacia = items.findIndex(x => !x.respuesta.trim());
-      if (vacia >= 0) return marcar(`respuesta${vacia}`, 'Responde las 5 preguntas');
       const clave = d.querySelector('#p-clave').value;
-      if (!clave) return marcar('clave', 'Escribe tu contraseña actual');
+      const campos = [], mensajes = [];
+      const revisar = (malos, mensaje) => { if (malos.length) { campos.push(...malos); mensajes.push(mensaje); } };
+      revisar(selects.filter(s => !s.value).map(s => s.name), 'Elige las 5 preguntas');
+      revisar(selects.filter((s, i) => s.value && selects.findIndex(o => o.value === s.value) !== i).map(s => s.name), 'No repitas preguntas: elige 5 distintas');
+      revisar(items.map((x, i) => (x.respuesta.trim() ? null : `respuesta${i}`)).filter(Boolean), 'Responde las 5 preguntas');
+      revisar(clave ? [] : ['clave'], 'Escribe tu contraseña actual');
+      // El orden del formulario: el foco va al primer campo con error. | EN: Form order: focus goes to the first error.
+      const orden = [...d.querySelectorAll('[name]')].map(c => c.name);
+      if (mensajes.length) return marcar(campos.sort((a, b) => orden.indexOf(a) - orden.indexOf(b)), mensajes);
       const boton = e.submitter || e.target.querySelector('[type="submit"]'), txt = boton.textContent;
       if (boton.disabled) return;
       boton.disabled = true; boton.textContent = 'Guardando…';

@@ -1,6 +1,6 @@
-// Auditoría (6D), parte de identidad: la bitácora de seguridad con sus filtros y las cuentas (para poner nombre a
+// Auditoría, parte de identidad: la bitácora de seguridad con sus filtros y las cuentas (para poner nombre a
 // quien hizo cada cosa). Solo lectura: la bitácora no se cambia ni se borra (la base solo deja agregar).
-// EN: Audit (6D), identity side: the security log with filters and the accounts (to name who did what). Read only.
+// EN: Audit, identity side: the security log with filters and the accounts (to name who did what). Read only.
 const express = require('express');
 const db = require('../db');
 const { exigirPermiso } = require('../../shared/auth');
@@ -44,7 +44,8 @@ function filtros(q) {
     where.push(`"BitSegId" < ${p(q.antes)}`);
   }
   const limite = q.limite ? Number(q.limite) : 50;
-  // Una más que el máximo: la exportación la usa para saber si se pasa. | EN: One extra: export uses it to detect overflow.
+  // Una más que el máximo: la exportación la usa para saber si se pasa.
+  // EN: One extra: export uses it to detect overflow.
   if (!Number.isInteger(limite) || limite < 1 || limite > MAX + 1) return { error: `Se piden de 1 a ${MAX} filas` };
   return { where, params, limite };
 }

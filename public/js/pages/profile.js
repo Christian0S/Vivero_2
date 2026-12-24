@@ -45,7 +45,7 @@ export async function mostrar(root, { usuario, vivo }) {
           <div class="field"><label for="p-dir">Dirección</label><input class="input" id="p-dir" maxlength="160" value="${esc(yo.direccion)}"></div>
           <p class="form-section">Los define el administrador</p>
           <div class="form-2">
-            <div class="field"><label>Correo electrónico</label><input class="input" value="${esc(yo.email)}" disabled></div>
+            <div class="field ancho"><label>Correo electrónico</label><input class="input" value="${esc(yo.email)}" title="${esc(yo.email)}" disabled></div>
             <div class="field"><label>Rol</label><input class="input" value="${esc(yo.rolNombre || yo.rol)}" disabled></div>
             <div class="field"><label>Documento</label><input class="input" value="${esc(`${yo.tipoDoc} ${yo.numeroDoc}`.trim() || 'Sin registrar')}" disabled></div>
             <div class="field"><label>Cargo</label><input class="input" value="${esc(yo.cargo || 'Sin registrar')}" disabled></div>
@@ -85,8 +85,8 @@ export async function mostrar(root, { usuario, vivo }) {
     if (puedeSubir) seccionDocumentos(root.querySelector('#docs'), yo.id);
   };
 
-  // 6F: las 5 preguntas propias (solo el texto). «Cambiar» abre el formulario y pide la contraseña.
-  // EN: 6F: own 5 questions (text only). «Cambiar» opens the form and asks for the password.
+  // Las 5 preguntas propias (solo el texto). «Cambiar» abre el formulario y pide la contraseña.
+  // EN: Own 5 questions (text only). «Cambiar» opens the form and asks for the password.
   async function cargarPreguntas() {
     const ol = root.querySelector('#preg-lista');
     let actuales = [];
@@ -103,8 +103,8 @@ export async function mostrar(root, { usuario, vivo }) {
     };
   }
 
-  // 6I: la verificación en dos pasos propia: activarla, códigos de respaldo nuevos, olvidar los equipos de confianza y
-  // desactivarla (si el rol no la exige). | EN: 6I: own two-step verification.
+  // La verificación en dos pasos propia: activarla, códigos de respaldo nuevos, olvidar los equipos de confianza y
+  // desactivarla (si el rol no la exige). | EN: Own two-step verification.
   async function cargarDosPasos(e = null) {
     const caja = root.querySelector('#dp-estado');
     try { e ??= await api('/mis-dos-pasos'); } catch (ex) { caja.innerHTML = `<p class="muted">${esc(ex.message)}</p>`; return; }
@@ -132,15 +132,18 @@ export async function mostrar(root, { usuario, vivo }) {
   }
 
   let fotoPendiente = null, quitarFoto = false;
-  const avisar = () => window.dispatchEvent(new Event('perfil:cambio'));   // repinta el encabezado
+  // repinta el encabezado | EN: repaints the header
+  const avisar = () => window.dispatchEvent(new Event('perfil:cambio'));
   function enlazar() {
     // Igual que la foto del producto: cambiar o quitar la foto queda PENDIENTE (vista previa) hasta «Guardar cambios»
+    // EN: Like the product photo: changing or removing it stays PENDING (preview) until «Guardar cambios»
     const entrada = root.querySelector('#foto-input'), caja = root.querySelector('.foto-editable');
     const nota = texto => { root.querySelector('#foto-nota span').textContent = texto; root.querySelector('#foto-nota').hidden = !texto; };
     const verAvatar = src => { const a = caja.querySelector('.avatar'); a.innerHTML = src ? `<img src="${esc(src)}" alt="">` : esc(a.dataset.ini); };
     fotoPendiente = null; quitarFoto = false;
     ojosClave(root);
     // «Guardar» deshabilitado mientras no haya cambios (campos o foto pendiente); el de la contraseña, hasta escribirla
+    // EN: «Guardar» disabled until something changes; the password one, until it is typed
     const datos = guardarSoloConCambios(root.querySelector('#f-datos'), { extra: () => fotoPendiente || quitarFoto });
     const clave = guardarSoloConCambios(root.querySelector('#f-clave'));
     if (puedeSubir) {   // los proveedores no suben archivos: para ellos la foto solo se muestra
@@ -154,6 +157,7 @@ export async function mostrar(root, { usuario, vivo }) {
       root.querySelector('#foto-deshacer').onclick = () => { fotoPendiente = null; quitarFoto = false; marcarPaginaGuardada(); verAvatar(yo.fotoUrl); nota(''); datos.revisar(); };
     }
 
+    root.querySelector('#f-datos').addEventListener('input', e => e.target.removeAttribute('aria-invalid'));
     root.querySelector('#f-datos').addEventListener('submit', async e => {
       e.preventDefault();
       const err = root.querySelector('#e-datos'); err.hidden = true;
@@ -165,14 +169,23 @@ export async function mostrar(root, { usuario, vivo }) {
       if (v('#p-dir') !== yo.direccion) cambios.direccion = v('#p-dir');
       if (!Object.keys(cambios).length && !fotoPendiente && !quitarFoto) { mostrarAviso('No hay cambios para guardar'); return; }
       const boton = e.submitter || e.target.querySelector('[type="submit"]');
-      boton.disabled = true; boton.textContent = 'Guardando…';   // (un doble clic lo ignora ui.js)
+      // (un doble clic lo ignora ui.js) | EN: (ui.js ignores a double click)
+      boton.disabled = true; boton.textContent = 'Guardando…';
       try {
         if (Object.keys(cambios).length) yo = await api('/me', { method: 'PATCH', body: cambios });
         if (fotoPendiente) yo = await api('/me/foto', { method: 'PUT', blob: fotoPendiente });
         else if (quitarFoto) yo = await api('/me/foto', { method: 'DELETE' });
         mostrarAviso('Cambios guardados'); pintar(); avisar();
       }
-      catch (ex) { boton.textContent = 'Guardar cambios'; datos.revisar(); err.textContent = ex.message; err.hidden = false; }
+      // No se guardó: lo escrito sigue pendiente (avisa al salir) y el foco va al campo con el error, o al mensaje.
+      // EN: Not saved: the input is still pending (warns on leave) and focus goes to the failing field or the message.
+      catch (ex) {
+        boton.textContent = 'Guardar cambios'; datos.revisar(); err.textContent = ex.message; err.hidden = false; marcarPaginaConCambios();
+        const campo = { nombre: '#p-nom', apellidos: '#p-ape', telefono: '#p-tel', ciudad: '#p-ciu', direccion: '#p-dir' }[ex.datos?.campo];
+        err.scrollIntoView({ block: 'nearest' });
+        if (campo) { root.querySelector(campo).setAttribute('aria-invalid', 'true'); root.querySelector(campo).focus(); }
+        else { err.tabIndex = -1; err.focus({ preventScroll: true }); }
+      }
     });
 
     root.querySelector('#f-clave').addEventListener('submit', async e => {
@@ -184,7 +197,7 @@ export async function mostrar(root, { usuario, vivo }) {
       boton.disabled = true; boton.textContent = 'Cambiando…';
       try { const r = await api('/auth/cambiar-clave', { method: 'POST', body: { actual: root.querySelector('#k-act').value, nueva } }); mostrarAviso(r.correo === 'enviado' ? 'Contraseña actualizada. Te enviamos un aviso a tu correo.' : 'Contraseña actualizada'); e.target.reset();
         window.dispatchEvent(new Event('notificaciones:cambio')); }
-      catch (ex) { err.textContent = ex.message; err.hidden = false; }
+      catch (ex) { err.textContent = ex.message; err.hidden = false; marcarPaginaConCambios(); err.scrollIntoView({ block: 'nearest' }); }
       finally { boton.textContent = 'Cambiar contraseña'; clave.revisar(); }
     });
   }

@@ -1,6 +1,6 @@
-// Sesión por inactividad (6J): el navegador pregunta cuánto le queda a la sesión y avisa que hubo actividad (como
+// Sesión por inactividad: el navegador pregunta cuánto le queda a la sesión y avisa que hubo actividad (como
 // máximo una vez por minuto). Preguntar no cuenta como actividad.
-// EN: Inactivity (6J): the browser asks how long the session has left and reports activity (at most once a minute).
+// EN: Inactivity: the browser asks how long the session has left and reports activity (at most once a minute).
 // Asking does not count as activity.
 const express = require('express');
 const { exigirSesion } = require('../../shared/auth');

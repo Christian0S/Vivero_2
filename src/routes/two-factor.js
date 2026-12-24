@@ -1,7 +1,7 @@
-// Verificación en dos pasos propia (6I), para Mi perfil: todo vive en identidad (la clave secreta nunca pasa por aquí
+// Verificación en dos pasos propia, para Mi perfil: todo vive en identidad (la clave secreta nunca pasa por aquí
 // guardada); esta capa reenvía con el token de quien pide, así la sesión se renueva sola como en el resto de la API.
 // El segundo paso al entrar va por /api/auth (lo atiende identidad directamente).
-// EN: Own two-step verification (6I) for My profile: proxied to identity with the caller's token.
+// EN: Own two-step verification for My profile: proxied to identity with the caller's token.
 const express = require('express');
 const { exigirSesion } = require('../../shared/auth');
 const { identidad } = require('../identity');

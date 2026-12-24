@@ -4,9 +4,10 @@ import { aplicarMarca } from './brand.js';
 import { responderPreguntas } from './security-questions.js';
 import { vigilarInactividad } from './inactivity.js';
 
-// El menú lo organiza el administrador (6E, pantalla Menú) y llega del servidor ya filtrado por los permisos y el tipo
-// de cuenta de cada persona: { arriba: [pantalla], grupos: [{ id, nombre, pantallas }] }. Aquí solo se carga cada pantalla.
-// EN: The menu is organized by the admin (6E) and arrives already filtered by permissions and account type.
+// El menú lo organiza el administrador (pantalla Menú) y llega del servidor ya filtrado por los permisos y el tipo
+// de cuenta de cada persona: { arriba: [pantalla], grupos: [{ id, nombre, pantallas }] }. Aquí solo se carga cada
+// pantalla.
+// EN: The menu is organized by the admin and arrives already filtered by permissions and account type.
 const PANTALLAS = {
   dashboard: () => import('./pages/dashboard.js'),
   inventario: () => import('./pages/inventory.js'),
@@ -37,6 +38,9 @@ const PRONTO = {
 
 const $ = s => document.querySelector(s);
 const contenido = $('#main');
+// Manejadores que una pantalla pone en el contenido: se quitan al pasar a otra (si no, se suman y guardan dos veces).
+// EN: Listeners a screen puts on the content: removed when leaving it (otherwise they pile up and save twice).
+let escuchas = new AbortController();
 let token = 0, usuario, menuActual = { arriba: [], grupos: [] }, visibles = [];
 
 // Las pantallas del menú de esta persona, en una lista. | EN: This person's menu screens, as one list.
@@ -118,13 +122,16 @@ async function notificaciones() {
     const entradas = n.items;
     dot.hidden = entradas.length === 0; dot.textContent = entradas.length;
     // Cada aviso es una tarjeta con color según su clase; los descartables llevan la «×» y se quitan al abrirlos.
-    // EN: Each notice is a card colored by type; dismissible ones have the «×» and go away when opened.
+    // Sin enlace (la pantalla no es para esta persona), la tarjeta solo informa.
+    // EN: Each notice is a card colored by type; dismissible ones have the «×» and go away when opened. Without a
+    // link (a screen this person cannot open), the card only informs.
     lista.innerHTML = entradas.length
-      ? `<div class="notif-tarjetas">${entradas.map(i => `<div class="notif-card notif-${esc(i.tipo)}"><a href="${esc(i.enlace)}" ${i.descartable ? `data-abrir="${esc(i.id)}"` : ''}>
-          <strong>${esc(i.titulo)}</strong><small>${esc(i.detalle)}</small></a>
+      ? `<div class="notif-tarjetas">${entradas.map(i => `<div class="notif-card notif-${esc(i.tipo)}">${i.enlace ? `<a href="${esc(i.enlace)}" ${i.descartable ? `data-abrir="${esc(i.id)}"` : ''}>` : '<div class="notif-texto">'}
+          <strong>${esc(i.titulo)}</strong><small>${esc(i.detalle)}</small>${i.enlace ? '</a>' : '</div>'}
           ${i.descartable ? `<button class="notif-x" type="button" data-descartar="${esc(i.id)}" data-tip="Eliminar" aria-label="Eliminar el aviso «${esc(i.titulo)}»">${icon('cerrar')}</button>` : ''}</div>`).join('')}</div>`
       : '<div class="notif-vacia">Todo al día ✓</div>';
     // Se quita de la vista al momento y se guarda en el servidor; si no responde, se avisa y el aviso vuelve a salir
+    // EN: Hidden at once and saved on the server; if it fails, a notice says so and the item comes back
     const descartar = id => {
       lista.querySelector(`[data-descartar="${CSS.escape(id)}"]`)?.closest('.notif-card')?.remove();
       const quedan = lista.querySelectorAll('.notif-card').length;
@@ -132,9 +139,10 @@ async function notificaciones() {
       if (!quedan) lista.innerHTML = '<div class="notif-vacia">Todo al día ✓</div>';
       return api('/notificaciones/quitar', { method: 'POST', body: { id } }).catch(ex => mostrarAviso(`No se pudo quitar el aviso: ${ex.message}`, 'error'));
     };
-    try { localStorage.removeItem(`notif-vistas:${usuario.id}`); } catch { /* lo de antes (5B.5) ya no se usa */ }
+    try { localStorage.removeItem(`notif-vistas:${usuario.id}`); } catch { /* lo de antes ya no se usa | EN: no longer used */ }
     lista.querySelectorAll('a').forEach(a => a.addEventListener('click', () => {
-      if (a.dataset.abrir) descartar(a.dataset.abrir);   // ya lo vio: al abrirlo se quita
+      // ya lo vio: al abrirlo se quita | EN: already seen: opening it dismisses it
+      if (a.dataset.abrir) descartar(a.dataset.abrir);
       cerrarMenus();
     }));
     lista.querySelectorAll('[data-descartar]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); descartar(b.dataset.descartar); }));
@@ -142,6 +150,7 @@ async function notificaciones() {
 }
 
 // Cuentas nuevas o restablecidas: no se puede usar la app hasta cambiar la clave temporal
+// EN: New or reset accounts: the app is blocked until the temporary password is changed
 function exigirCambioDeClave() {
   return new Promise(resolve => {
     const d = dialogo(`<h2>Crea tu contraseña</h2>
@@ -174,9 +183,9 @@ function exigirCambioDeClave() {
   });
 }
 
-// 6F: toda cuenta tiene sus 5 preguntas de seguridad. Si faltan (cuenta nueva, reiniciadas) o alguna se desactivó en el
+// Toda cuenta tiene sus 5 preguntas de seguridad. Si faltan (cuenta nueva, reiniciadas) o alguna se desactivó en el
 // banco, no se puede seguir sin responderlas. Si la consulta falla, se deja pasar: se pedirán en el próximo ingreso.
-// EN: 6F: every account has its 5 security questions; missing or retired ones must be answered before going on.
+// EN: Every account has its 5 security questions; missing or retired ones must be answered before going on.
 async function exigirPreguntas() {
   let e;
   try { e = await api('/mis-preguntas'); } catch { return; }
@@ -188,11 +197,19 @@ async function exigirPreguntas() {
 
 async function navegar() {
   const turno = ++token;
+  escuchas.abort(); escuchas = new AbortController();
+  const senal = escuchas.signal;
   document.body.classList.remove('nav-open');
   let [raw, qs] = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('?');
   if (raw === 'permisos') raw = 'roles';   // Dirección anterior. | EN: Old address.
   const permitidas = [...visibles.map(n => n.ruta), 'perfil'];
   const pantalla = permitidas.includes(raw) ? raw : (permitidas.includes('dashboard') ? 'dashboard' : permitidas[0]);
+  // Una dirección que no puede abrir (escrita a mano o de un enlace viejo): se avisa y la dirección se corrige.
+  // EN: An address the person cannot open (typed or from an old link): warn and fix the address.
+  if (raw !== pantalla && location.hash.replace(/^#\/?/, '')) {
+    mostrarAviso(PANTALLAS[raw] || PRONTO[raw] ? 'No tienes permiso para abrir esa pantalla' : 'Esa pantalla no existe', 'error');
+    history.replaceState(null, '', `#/${pantalla}`);
+  }
   document.querySelectorAll('.nav a').forEach(a => (a.dataset.r === pantalla ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   // Si se llega a una pantalla de una sección cerrada (p. ej. desde un aviso), la sección se abre.
   // EN: Reaching a screen in a closed section (e.g. from a notice) opens that section.
@@ -210,11 +227,13 @@ async function navegar() {
   try {
     const mod = await PANTALLAS[pantalla]();
     if (turno !== token) return;
-    const titulo = typeof mod.titulo === 'function' ? mod.titulo(usuario) : mod.titulo;
+    // Sin título propio, el del menú: la pestaña nunca se queda con el de la pantalla anterior.
+    // EN: Without its own title, the menu's: the tab never keeps the previous screen's title.
+    const titulo = (typeof mod.titulo === 'function' ? mod.titulo(usuario) : mod.titulo) ?? visibles.find(n => n.ruta === pantalla)?.titulo ?? '';
     // Pestaña: «Pantalla · Empresa» (el nombre sale de la pantalla Empresa).
     // EN: Tab: «Screen · Company» (the name comes from Settings).
     aplicarMarca(titulo);
-    await mod.mostrar(contenido, { usuario, parametros: new URLSearchParams(qs || ''), vivo: () => turno === token });
+    await mod.mostrar(contenido, { usuario, parametros: new URLSearchParams(qs || ''), vivo: () => turno === token, senal });
     if (turno === token) marcarImagenesCargadas(contenido);
   } catch (e) {
     if (turno !== token) return;
@@ -222,7 +241,9 @@ async function navegar() {
       <p style="margin-top:1rem"><button class="btn primary" id="retry" type="button">Reintentar</button></p></div>`;
     $('#retry').onclick = navegar;
   }
-  contenido.focus({ preventScroll: true });
+  // Si la pantalla ya puso el foco en algo suyo (p. ej. un panel pedido por el aviso), se respeta.
+  // EN: If the screen already focused something of its own (e.g. a panel a notice asked for), keep it.
+  if (!contenido.contains(document.activeElement) || document.activeElement === contenido) contenido.focus({ preventScroll: true });
 }
 
 (async () => {
@@ -249,9 +270,9 @@ async function navegar() {
   try { usuario = await api('/me'); } catch { return; }
   try { await cargarMenu(); } catch (e) { mostrarAviso(e.message, 'error'); }
   shell(); aplicarMarca(); cabecera(); notificaciones(); setInterval(notificaciones, 5 * 60 * 1000);
-  // 6J: la sesión se cierra por inactividad, con aviso un minuto antes. | EN: 6J: inactivity timeout with a warning.
+  // La sesión se cierra por inactividad, con aviso un minuto antes. | EN: Inactivity timeout with a warning.
   vigilarInactividad();
-  // 6I: un aviso que dejó el ingreso (p. ej. se entró con un código de respaldo). | EN: A notice left by the login page.
+  // Un aviso que dejó el ingreso (p. ej. se entró con un código de respaldo). | EN: A notice left by the login page.
   try { const a = sessionStorage.getItem('aviso:ingreso'); if (a) { sessionStorage.removeItem('aviso:ingreso'); mostrarAviso(a); } } catch {   /* Sin almacenamiento. | EN: No storage. */ }
   // P. ej. tras cambiar la contraseña, el aviso sale enseguida.
   // EN: E.g. after a password change, the notice shows at once.
@@ -262,7 +283,9 @@ async function navegar() {
   // Mientras se responde, la dirección vuelve a la pantalla actual; si acepta salir, se va al destino.
   let hashActual = location.hash;
   window.addEventListener('hashchange', async () => {
-    if (salirDePaginaSilencioso()) { hashActual = location.hash; return navegar(); }
+    // Al terminar se vuelve a leer: navegar() puede corregir una dirección prohibida.
+    // EN: Read again afterwards: navegar() may fix a forbidden address.
+    if (salirDePaginaSilencioso()) { hashActual = location.hash; return navegar().finally(() => { hashActual = location.hash; }); }
     const destino = location.hash;
     history.replaceState(null, '', hashActual);
     // Ya sin cambios pendientes: vuelve a entrar aquí y navega.
@@ -271,9 +294,9 @@ async function navegar() {
   });
   // Cerrar la pestaña o recargar: el navegador solo permite su propio aviso.
   // EN: Closing the tab or reloading: the browser only allows its own prompt.
-  // Si la sesión se cerró (6J), se sale sin preguntar. | EN: If the session closed (6J), leave without asking.
+  // Si la sesión se cerró, se sale sin preguntar. | EN: If the session closed, leave without asking.
   let sesionCerrada = false;
   window.addEventListener('sesion:cerrada', () => { sesionCerrada = true; });
   window.addEventListener('beforeunload', e => { if (!sesionCerrada && !salirDePaginaSilencioso()) { e.preventDefault(); e.returnValue = ''; } });
-  navegar();
+  navegar().finally(() => { hashActual = location.hash; });
 })();

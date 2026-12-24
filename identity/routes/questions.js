@@ -1,9 +1,9 @@
-// Preguntas de seguridad (6F), rutas internas (las llama la API del negocio con el token de quien pide):
+// Preguntas de seguridad, rutas internas (las llama la API del negocio con el token de quien pide):
 //   /mis-preguntas: las propias (estado, las que se pueden elegir y guardar con la contraseña actual);
 //   /preguntas: el banco (ver, crear, corregir y desactivar; siempre quedan al menos 8 activas);
 //   /cuentas/:id/reiniciar-preguntas: quien administra la seguridad de usuarios las deja sin efecto.
 // Las respuestas nunca salen de aquí: solo su huella se guarda. Todo queda en la bitácora de seguridad.
-// EN: Security questions (6F), internal routes: own questions, the question bank and resetting someone's questions.
+// EN: Security questions, internal routes: own questions, the question bank and resetting someone's questions.
 // Answers never leave this service: only their hash is stored. Everything is logged.
 const express = require('express');
 const db = require('../db');

@@ -1,14 +1,14 @@
-// Menú (6E): el administrador organiza el menú de todos. Crea, renombra, ordena y desactiva grupos, y decide en qué
+// Menú: el administrador organiza el menú de todos. Crea, renombra, ordena y desactiva grupos, y decide en qué
 // grupo y en qué orden va cada pantalla, arrastrando o con los botones ↑ ↓ y «Mover a» (teclado y celular). Al lado,
 // la vista previa muestra el menú tal como lo verá un rol. Nada se guarda hasta «Guardar»; nada se borra: un grupo se
 // desactiva cuando ya no tiene pantallas. Permiso: menu.organizar.
-// EN: Menu (6E): admins organize everyone's menu (groups, order, each screen's group) by dragging or with buttons, with
+// EN: Menu: admins organize everyone's menu (groups, order, each screen's group) by dragging or with buttons, with
 // a per-role preview. Nothing is saved until «Guardar»; groups are deactivated (when empty), never deleted.
 import { api } from '../api.js';
 import { esc, icon, mostrarAviso, confirmar, marcarPaginaConCambios, marcarPaginaGuardada } from '../ui.js';
 export const titulo = 'Menú';
 
-export async function mostrar(root, { vivo }) {
+export async function mostrar(root, { vivo, senal }) {
   let cfg = await api('/menu/configuracion');
   if (!vivo()) return;
   const P = new Map(cfg.pantallas.map(p => [p.ruta, p]));
@@ -87,7 +87,8 @@ export async function mostrar(root, { vivo }) {
     previa(); marcar();
   }
 
-  // Vista previa: el menú de un rol, con lo que está en pantalla. | EN: Preview: a role's menu, unsaved changes included.
+  // Vista previa: el menú de un rol, con lo que está en pantalla.
+  // EN: Preview: a role's menu, unsaved changes included.
   function previa() {
     const sel = $('#rol-previa');
     if (!sel) return;
@@ -151,21 +152,21 @@ export async function mostrar(root, { vivo }) {
       g.activo = true; estado.grupos = [...activos().filter(x => x !== g), g, ...estado.grupos.filter(x => !x.activo)];
       pintar(); anunciar(`Grupo ${g.nombre} activado, al final`);
     }
-  });
+  }, { signal: senal });
   root.addEventListener('change', e => {
     if (e.target.matches('[data-mover]')) moverPantalla(e.target.closest('.menu-item').dataset.ruta, e.target.value);
     if (e.target.matches('#rol-previa')) previa();
-  });
+  }, { signal: senal });
   // El nombre se guarda al escribir; la vista previa y «Mover a» lo toman al salir del campo.
   // EN: The name updates while typing; the preview and «Mover a» pick it up on blur.
   root.addEventListener('input', e => {
     if (!e.target.matches('[data-nombre]')) return;
     grupoDe(e.target.closest('[data-g]').dataset.g).nombre = e.target.value.trim().replace(/\s+/g, ' ');
     marcar(); previa();
-  });
+  }, { signal: senal });
   root.addEventListener('focusout', e => { if (e.target.matches('[data-nombre]')) root.querySelectorAll('[data-mover]').forEach(s => {
     const k = s.closest('[data-g]').dataset.g; s.innerHTML = opcionesMover(k);
-  }); });
+  }); }, { signal: senal });
 
   $('#nuevo-grupo').addEventListener('click', () => {
     const g = { id: null, tmp: `n${++nuevos}`, nombre: '', activo: true, pantallas: [] };
@@ -188,7 +189,7 @@ export async function mostrar(root, { vivo }) {
     else if (head && head.closest('[data-g]').dataset.g !== '') { const sec = head.closest('.menu-grupo'); arrastre = { tipo: 'grupo', k: sec.dataset.g }; sec.classList.add('arrastrando'); }
     else return;
     e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', arrastre.ruta || arrastre.k);
-  });
+  }, { signal: senal });
   root.addEventListener('dragover', e => {
     if (!arrastre) return;
     if (arrastre.tipo === 'pantalla') {
@@ -204,7 +205,7 @@ export async function mostrar(root, { vivo }) {
       const [hijos, i] = posicion(cont, '.menu-grupo', e.clientY);
       cont.insertBefore(marcaG, hijos[i] || null);
     }
-  });
+  }, { signal: senal });
   root.addEventListener('drop', e => {
     if (!arrastre) return;
     e.preventDefault();
@@ -219,8 +220,8 @@ export async function mostrar(root, { vivo }) {
       const i = sig ? orden.indexOf(grupoDe(sig.dataset.g)) : orden.length;
       marcaG.remove(); moverGrupo(k, i);
     }
-  });
-  root.addEventListener('dragend', () => { arrastre = null; marca.remove(); marcaG.remove(); root.querySelectorAll('.arrastrando').forEach(x => x.classList.remove('arrastrando')); });
+  }, { signal: senal });
+  root.addEventListener('dragend', () => { arrastre = null; marca.remove(); marcaG.remove(); root.querySelectorAll('.arrastrando').forEach(x => x.classList.remove('arrastrando')); }, { signal: senal });
 
   // ── Guardar y descartar ── | EN: ── Save and discard ──
   $('#descartar').addEventListener('click', async () => {

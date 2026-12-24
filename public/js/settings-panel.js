@@ -1,19 +1,24 @@
-// Pantalla de valores por pestañas, compartida por Parámetros y Empresa (6C): una sección a la vez. Los grupos, su
+// Pantalla de valores por pestañas, compartida por Parámetros y Empresa: una sección a la vez. Los grupos, su
 // orden y las ayudas vienen de la base (columnas grupo, orden y ayuda), así un valor nuevo aparece en su lugar sin
 // tocar el código. Empresa agrega la pestaña de redes sociales (su propia tabla).
 // Sin permiso de edición, todo se muestra pero no se puede cambiar.
-// EN: Tabbed values screen shared by Settings and Company (6C). Groups, order and help come from the database.
+// EN: Tabbed values screen shared by Settings and Company. Groups, order and help come from the database.
 import { api } from './api.js';
 import { esc, mostrarAviso, fechaHora, icon, botonIcono, marcarPaginaConCambios } from './ui.js';
 import { editorLogo } from './logo-editor.js';
+import { revisarSesion } from './inactivity.js';
 
 // Datos de contacto que ve el cliente en el catálogo: si alguno está vacío, se avisa y se resalta.
 // EN: Contact data customers see in the catalog: empty ones are flagged and highlighted.
 const CONTACTO = ['empresa.whatsapp', 'empresa.telefono', 'empresa.direccion', 'empresa.ciudad', 'empresa.horario', 'empresa.correo'];
+// Los decimales se muestran con coma, como en el resto de la aplicación. | EN: Decimals are shown with a comma.
+const conComa = (p, v) => (p.tipo === 'decimal' ? String(v).replace('.', ',') : String(v));
 const slug = g => g.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
-// opciones: { titulo, descripcion, base ('/parametros' o '/empresa'), memoria (pestaña recordada), redes, editar, guardado (aviso) }
-export async function panelValores(root, { vivo }, { titulo, descripcion, base, memoria, redes: conRedes = false, editar = true, guardado = 'Cambios guardados' }) {
+// opciones: { titulo, descripcion, base ('/parametros' o '/empresa'), memoria (pestaña recordada), redes, editar,
+// guardado (aviso) }
+// EN: opciones: { titulo, descripcion, base, memoria (remembered tab), redes, editar, guardado (notice) }
+export async function panelValores(root, { vivo, senal }, { titulo, descripcion, base, memoria, redes: conRedes = false, editar = true, guardado = 'Cambios guardados' }) {
   const [lista, redesDatos] = await Promise.all([api(base), conRedes ? api(`${base}/redes`).catch(() => null) : null]);
   if (!vivo()) return;
   const grupos = [...new Set(lista.map(p => p.grupo))];   // En el orden de la base. | EN: In database order.
@@ -36,20 +41,20 @@ export async function panelValores(root, { vivo }, { titulo, descripcion, base, 
     // EN: An image is not typed: pick it with its button and save with the section's «Guardar». Read-only: just shown.
     if (p.tipo === 'imagen') return `<div class="field ancho" role="group" aria-label="${esc(p.descripcion)}"><span class="field-label">${esc(p.descripcion)}${publicoDe(p)}</span>
       ${editar ? `<div data-imagen="${esc(p.clave)}"></div>` : `<img class="param-imagen-ver" alt="${esc(p.descripcion)}" src="${p.valor ? dirImagen(nombreImagen(p), p.valor) : `/api/catalogo/imagen/${nombreImagen(p)}?base=1`}">`}</div>`;
-    const id = `p-${esc(p.clave)}`, comun = `id="${id}" data-clave="${esc(p.clave)}" data-orig="${esc(p.valor)}" ${bloqueo}`;
+    const id = `p-${esc(p.clave)}`, valor = conComa(p, p.valor), comun = `id="${id}" data-clave="${esc(p.clave)}" data-orig="${esc(valor)}" ${bloqueo}`;
     const tipo = { entero: 'inputmode="decimal"', decimal: 'inputmode="decimal"', correo: 'type="email"', url: 'type="url" placeholder="https://"', telefono: 'type="tel"', whatsapp: 'type="tel"' }[p.tipo] || '';
     const control = p.tipo === 'si_no'
       ? `<select class="input" ${comun}><option value="no" ${p.valor !== 'si' ? 'selected' : ''}>No</option><option value="si" ${p.valor === 'si' ? 'selected' : ''}>Sí</option></select>`
       : p.tipo === 'parrafo'
       ? `<textarea class="input" ${comun} maxlength="300" rows="4">${esc(p.valor)}</textarea>`
-      : `<input class="input" ${comun} value="${esc(p.valor)}" maxlength="120" ${tipo}>`;
+      : `<input class="input" ${comun} value="${esc(valor)}" maxlength="120" ${tipo}>`;
     return `<div class="field ${vacio(p) ? 'falta' : ''} ${p.tipo === 'parrafo' ? 'ancho' : ''}"><label for="${id}">${esc(p.descripcion)}${publicoDe(p)}</label>
       ${control}${ayuda(p) ? `<span class="hint">${esc(ayuda(p))}</span>` : ''}<span class="field-error" data-err hidden></span></div>`;
   };
 
   root.innerHTML = `<div class="page-head"><div><h1>${esc(titulo)}</h1><p>${descripcion}</p></div></div>
     ${!editar ? '<div class="notice" style="margin-bottom:1rem">Solo puedes ver estos datos: para cambiarlos se necesita el permiso de editar.</div>' : ''}
-    ${faltan.length && editar ? `<div class="notice warn param-aviso"><span>Al catálogo le faltan <b>${faltan.length}</b> dato(s) de contacto para que los clientes sepan cómo comunicarse.</span>
+    ${faltan.length && editar ? `<div class="notice warn param-aviso"><span>Al catálogo le faltan <b>${faltan.length}</b> ${faltan.length === 1 ? 'dato' : 'datos'} de contacto para que los clientes sepan cómo comunicarse.</span>
       <button class="btn sm" type="button" data-ir="${slug(grupoContacto)}">Completar</button></div>` : ''}
     <div class="card param-card">
       <div class="param-tabs" role="tablist" aria-label="Secciones de ${esc(titulo.toLowerCase())}">${pestanas.map(t => `
@@ -64,14 +69,16 @@ export async function panelValores(root, { vivo }, { titulo, descripcion, base, 
       ${redesDatos ? `<section class="param-panel" role="tabpanel" id="panel-redes" aria-labelledby="tab-redes" hidden>
         <form id="form-redes" novalidate>
           <p class="muted" style="margin-bottom:1rem">Las redes de la empresa. En el pie del catálogo se ven como íconos, máximo ${redesDatos.maximo}, en este orden.
-            Si no pegas el enlace del perfil, el ícono lleva a la página principal de la red.</p>
+            Una red sin el enlace de su perfil no se ve en el catálogo.</p>
           <ul class="redes-lista"></ul>
           ${editar ? `<div class="redes-agregar"><label class="sr-only" for="red-nueva">Red para agregar</label><select class="input" id="red-nueva"></select>
             <button class="btn" type="button" id="red-agregar">${icon('plus')} Agregar red</button><span class="hint" id="redes-cuenta" role="status"></span></div>
           <div class="dlg-actions"><button class="btn primary" type="submit">Guardar redes sociales</button></div>` : ''}
         </form></section>` : ''}
     </div>
-    <p class="muted" style="margin-top:1rem;font-size:.85rem">Última modificación: ${esc(fechaHora(lista.map(p => p.actualizado_en).sort().pop()))}</p>`;
+    <p class="muted param-ultima" style="margin-top:1rem;font-size:.85rem">Última modificación: ${esc(fechaHora(lista.map(p => p.actualizado_en).sort().pop()))}</p>`;
+  // Al guardar, la fecha se actualiza sin recargar. | EN: Saving updates the date without reloading.
+  const marcarModificacion = () => { root.querySelector('.param-ultima').textContent = `Última modificación: ${fechaHora(new Date())}`; };
 
   // ── Pestañas: una sección a la vez; lo escrito en otra pestaña se conserva hasta guardarlo ──
   // EN: ── Tabs: one section at a time; input in other tabs is kept until saved ──
@@ -101,7 +108,7 @@ export async function panelValores(root, { vivo }, { titulo, descripcion, base, 
   let guardada = null; try { guardada = sessionStorage.getItem(memoria); } catch { /* */ }
   abrir(guardada || (grupoContacto ? slug(grupoContacto) : botonesPestana[0].dataset.tab));
 
-  if (redesDatos) pintarRedes(root, redesDatos, base, editar);
+  if (redesDatos) pintarRedes(root, redesDatos, base, editar, marcarModificacion);
   if (!editar) return;
 
   // Imágenes: pendientes hasta «Guardar»; al guardar el logo se actualizan encabezado y pestaña.
@@ -133,7 +140,7 @@ export async function panelValores(root, { vivo }, { titulo, descripcion, base, 
     const formulario = e.target.closest('form');
     if (!formulario?.matches('form[data-grupo]')) return;
     e.preventDefault();
-    const boton = e.submitter;
+    const boton = e.submitter || formulario.querySelector('[type="submit"]');
     const campos = [...formulario.querySelectorAll('[data-clave]')].filter(i => i.value.trim() !== i.dataset.orig);
     const cambiadas = imagenesDe(formulario);
     if (!campos.length && !cambiadas.length) { mostrarAviso('No hay cambios para guardar'); return; }
@@ -146,20 +153,24 @@ export async function panelValores(root, { vivo }, { titulo, descripcion, base, 
       const caja = i.closest('.field'), err = caja.querySelector('[data-err]'); err.hidden = true;
       try {
         const r = await api(`${base}/${encodeURIComponent(i.dataset.clave)}`, { method: 'PUT', body: { valor: i.value } });
-        i.value = i.dataset.orig = r.valor; ok++;
-        if (i.dataset.clave === 'empresa.nombre') avisarMarca();   // el encabezado y la pestaña muestran el nombre nuevo
+        i.value = i.dataset.orig = conComa(lista.find(p => p.clave === r.clave) || {}, r.valor); ok++;
+        // Bajar los minutos sin actividad cambia lo que le queda a esta sesión. | EN: Changing idle minutes changes this session's time left.
+        if (r.clave === 'seguridad.minutos_inactividad') revisarSesion();
+        // el encabezado y la pestaña muestran el nombre nuevo | EN: the header and the tab show the new name
+        if (i.dataset.clave === 'empresa.nombre') avisarMarca();
         if (String(r.valor).trim()) caja.classList.remove('falta');
       } catch (ex) { err.textContent = ex.message; err.hidden = false; }
     }
     revisar(formulario);
+    if (ok) marcarModificacion();
     const total = campos.length + cambiadas.length;
     if (ok) mostrarAviso(ok === total ? guardado : `Se guardaron ${ok} de ${total}; revisa los marcados`, ok === total ? '' : 'error');
-  });
+  }, { signal: senal });
 }
 
 // ── Redes sociales sin lista fija: se edita una copia y se guarda completa con «Guardar redes sociales» ──
 // EN: ── Social networks, no fixed list: edit a copy and save it whole ──
-function pintarRedes(root, redesDatos, base, editar) {
+function pintarRedes(root, redesDatos, base, editar, marcarModificacion) {
   const formRedes = root.querySelector('#form-redes');
   const ul = formRedes.querySelector('.redes-lista'), sel = formRedes.querySelector('#red-nueva'), agregar = formRedes.querySelector('#red-agregar');
   const RED = Object.fromEntries(redesDatos.catalogo.map(c => [c.red, c])), MAX = redesDatos.maximo;
@@ -172,14 +183,20 @@ function pintarRedes(root, redesDatos, base, editar) {
     b.disabled = !hay; b.title = hay ? '' : 'No hay cambios para guardar';
     root.querySelector('#tab-redes .param-tab-cambios').hidden = !hay;
   };
+  // En el catálogo solo se ven las marcadas que tienen enlace. | EN: Only checked networks with a link show in the catalog.
+  const contar = () => {
+    const sinEnlace = redes.filter(r => r.visible && !r.url).length;
+    formRedes.querySelector('#redes-cuenta').textContent = `En el catálogo: ${visibles() - sinEnlace} de ${MAX}.${sinEnlace
+      ? ` ${sinEnlace === 1 ? '1 marcada no se ve' : `${sinEnlace} marcadas no se ven`}: falta el enlace.` : ''}`;
+  };
   const pintar = () => {
     const vis = visibles(), bloqueo = editar ? '' : 'disabled';
     ul.innerHTML = redes.length ? redes.map((r, i) => { const c = RED[r.red]; return `<li class="red-fila" data-i="${i}">
         <span class="red-ico">${icon(r.red)}</span>
         <div class="field"><label for="red-url-${r.red}">${esc(c.nombre)}</label>
           <input class="input" id="red-url-${r.red}" data-url type="url" maxlength="120" value="${esc(r.url)}" placeholder="${esc(c.base)}" ${bloqueo}>
-          <span class="hint">Enlace del perfil. Vacío: lleva a ${esc(c.base)}</span><span class="field-error" data-err hidden></span></div>
-        <label class="red-ver" title="${editar && !r.visible && vis >= MAX ? `Ya hay ${MAX} en el catálogo: quita una para mostrar esta` : ''}">
+          <span class="hint">Enlace del perfil. Sin enlace, no se ve en el catálogo.</span><span class="field-error" data-err hidden></span></div>
+        <label class="red-ver" title="${editar && !r.visible && vis >= MAX ? `Ya hay ${MAX} marcadas: quita una para mostrar esta` : ''}">
           <input type="checkbox" data-ver ${r.visible ? 'checked' : ''} ${!editar || (!r.visible && vis >= MAX) ? 'disabled' : ''}> Mostrar en el catálogo</label>
         ${editar ? `<div class="acts">${i > 0 ? botonIcono('arriba', 'Subir', 'data-subir', `Subir ${c.nombre}`) : ''}${botonIcono('trash', 'Quitar', 'data-quitar', `Quitar ${c.nombre}`)}</div>` : ''}</li>`; }).join('')
       : `<li class="muted red-vacia">Aún no hay redes sociales: el catálogo no muestra ninguna.${editar ? ' Elige una abajo para agregarla.' : ''}</li>`;
@@ -187,14 +204,14 @@ function pintarRedes(root, redesDatos, base, editar) {
       const libres = redesDatos.catalogo.filter(c => !redes.some(r => r.red === c.red));
       sel.innerHTML = libres.length ? `<option value="">Elige una red…</option>${libres.map(c => `<option value="${c.red}">${esc(c.nombre)}</option>`).join('')}` : '<option value="">Ya están todas</option>';
       sel.disabled = !libres.length; agregar.disabled = !libres.length;
-      formRedes.querySelector('#redes-cuenta').textContent = `En el catálogo: ${vis} de ${MAX}.`;
+      contar();
     }
     revisarRedes();
   };
   pintar();
   if (!editar) return;
   const fila = e => Number(e.target.closest('.red-fila')?.dataset.i);
-  formRedes.addEventListener('input', e => { if (e.target.matches('[data-url]')) { redes[fila(e)].url = e.target.value.trim(); revisarRedes(); } });
+  formRedes.addEventListener('input', e => { if (e.target.matches('[data-url]')) { redes[fila(e)].url = e.target.value.trim(); contar(); revisarRedes(); } });
   formRedes.addEventListener('change', e => {
     if (!e.target.matches('[data-ver]')) return;
     redes[fila(e)].visible = e.target.checked; marcarPaginaConCambios(); pintar();
@@ -214,10 +231,10 @@ function pintarRedes(root, redesDatos, base, editar) {
     e.preventDefault(); e.stopPropagation();
     if (JSON.stringify(redes) === inicial) { mostrarAviso('No hay cambios para guardar'); return; }
     ul.querySelectorAll('[data-err]').forEach(x => { x.hidden = true; });
-    const boton = e.submitter; boton.disabled = true;
+    const boton = e.submitter || formRedes.querySelector('[type="submit"]'); boton.disabled = true;
     try {
       const r = await api(`${base}/redes`, { method: 'PUT', body: { redes } });
-      redesDatos.redes = r.redes; redes = copia(r); inicial = JSON.stringify(redes); pintar();
+      redesDatos.redes = r.redes; redes = copia(r); inicial = JSON.stringify(redes); pintar(); marcarModificacion();
       mostrarAviso('Redes sociales guardadas');
     } catch (ex) {
       const red = redes.find(x => ex.message.includes(RED[x.red].nombre) && x.url);

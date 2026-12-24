@@ -8,7 +8,7 @@ const { negocio, cerrar } = require('./db');
 const db = { negocio };
 const { iniciarVerificador } = require('../shared/jwt');
 const { verificarOrigen, alComprobarSesion } = require('../shared/auth');
-// 6J: cada acción con sesión le pregunta a identidad si la sesión sigue viva. | EN: 6J: every action asks identity.
+// Cada acción con sesión le pregunta a identidad si la sesión sigue viva. | EN: Every action asks identity.
 const guardia = require('./session-guard');
 guardia.iniciar(negocio);
 alComprobarSesion((req, u, token) => guardia.comprobar(req, u, token));
@@ -51,7 +51,7 @@ alComprobarSesion((req, u, token) => guardia.comprobar(req, u, token));
   app.use('/api/documentos', require('./routes/documents')(db));
   app.use('/api/repositorios', require('./routes/repositories')(db));
   app.use('/api/parametros', require('./routes/settings')(db));
-  // Pantallas que salieron de Parámetros (6C). | EN: Screens split out of Settings (6C).
+  // Pantallas que salieron de Parámetros. | EN: Screens split out of Settings.
   app.use('/api/empresa', require('./routes/company')(db));
   app.use('/api/unidades', require('./routes/units')(db));
   app.use('/api/notificaciones', require('./routes/notifications')(db));
@@ -69,13 +69,13 @@ alComprobarSesion((req, u, token) => guardia.comprobar(req, u, token));
   app.use('/api/dashboard', require('./routes/dashboard')(db));
   app.use('/api/auditoria', require('./routes/audit')(db));
   app.use('/api/menu', require('./routes/menu')(db));
-  // Preguntas de seguridad (6F). | EN: Security questions (6F).
+  // Preguntas de seguridad. | EN: Security questions.
   const preguntas = require('./routes/questions')(db);
   app.use('/api/preguntas', preguntas.banco);
   app.use('/api/mis-preguntas', preguntas.mias);
-  // Verificación en dos pasos propia (6I). | EN: Own two-step verification (6I).
+  // Verificación en dos pasos propia. | EN: Own two-step verification.
   app.use('/api/mis-dos-pasos', require('./routes/two-factor')());
-  // Sesión por inactividad (6J). | EN: Inactivity timeout (6J).
+  // Sesión por inactividad. | EN: Inactivity timeout.
   app.use('/api/sesion', require('./routes/session')());
   // Mensajes de WhatsApp para proveedores. | EN: WhatsApp messages for suppliers.
   app.use('/api/plantillas', require('./routes/templates')(db));

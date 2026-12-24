@@ -3,6 +3,7 @@
 const V = require('../shared/validation');
 const D = require('./duplicates');
 const logos = require('./logos');
+const solicitudes = require('./category-requests');
 const { col } = require('../shared/columns');
 const C = c => col('negocio', 'proveedor', c);
 
@@ -82,6 +83,7 @@ async function actualizar(negocio, req, id, datos) {
       if (previas.join() !== nuevas.join()) {
         await t.run('DELETE FROM "ProveedorCategoria" WHERE "PrvCatPrvId" = $1 AND NOT ("PrvCatCatId" = ANY($2::int[]))', [id, categorias]);
         await t.run('INSERT INTO "ProveedorCategoria"("PrvCatPrvId", "PrvCatCatId") SELECT $1, unnest($2::int[]) ON CONFLICT DO NOTHING', [id, categorias]);
+        await solicitudes.cerrarResueltas(t, req.usuario.id);
         cambios.categorias = [previas, nuevas];
       }
       if (antes.categoria_id !== categorias[0]) simples.categoria_id = categorias[0];

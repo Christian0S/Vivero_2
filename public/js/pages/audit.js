@@ -1,10 +1,11 @@
-// Auditoría (6D), solo lectura. Pestañas «Cambios» (auditoria.ver) y «Seguridad» (auditoria.seguridad), con filtros
+// Auditoría, solo lectura. Pestañas «Cambios» (auditoria.ver) y «Seguridad» (auditoria.seguridad), con filtros
 // (fechas, persona, módulo, acción, texto y un registro concreto), lista que se carga al bajar, exportación a Excel o
 // PDF (auditoria.exportar, queda registrada con su huella SHA-256) y «Verificar archivo».
 // Desde otras pantallas: #/auditoria?modulo=producto&registro=25 abre el historial de ese registro.
-// EN: Audit (6D), read only: Changes and Security tabs, filters, infinite list, export and file verification.
+// EN: Audit, read only: Changes and Security tabs, filters, infinite list, export and file verification.
 import { api, apiArchivo } from '../api.js';
 import { esc, fechaHora, dialogo, mostrarAviso, copiar, conPausa } from '../ui.js';
+export const titulo = 'Auditoría';
 
 const FILTROS = ['desde', 'hasta', 'persona', 'modulo', 'accion', 'q', 'registro'];
 
@@ -108,7 +109,8 @@ export async function mostrar(root, { parametros, vivo }) {
   const vigia = new IntersectionObserver(e => { if (e[0].isIntersecting && mas && vivo()) cargar(false); }, { rootMargin: '300px' });
   vigia.observe($('.aud-mas'));
 
-  // Exportar lo filtrado: descarga el archivo y muestra su huella. | EN: Export the filtered rows and show the fingerprint.
+  // Exportar lo filtrado: descarga el archivo y muestra su huella.
+  // EN: Export the filtered rows and show the fingerprint.
   root.querySelectorAll('[data-exportar]').forEach(b => b.addEventListener('click', async () => {
     const formato = b.dataset.exportar;
     root.querySelectorAll('[data-exportar]').forEach(x => { x.disabled = true; });

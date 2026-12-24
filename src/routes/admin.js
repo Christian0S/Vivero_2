@@ -19,8 +19,8 @@ const COLUMNAS = ['cuenta_id', 'nombre', 'apellidos', 'telefono', 'foto_id', 'ti
 // EN: Validates personal data in the body; returns { error } or { datos } with ONLY what was sent ('' = clear).
 function validarPerfil(b, { creando = false } = {}) {
   const datos = {}, falla = error => ({ error });
-  if (creando || 'nombre' in b) { datos.nombre = V.texto(b.nombre, 1, 80); if (!datos.nombre) return falla('El nombre es obligatorio (máximo 80 caracteres)'); }
-  if (creando || 'apellidos' in b) { datos.apellidos = V.texto(b.apellidos, 1, 80); if (!datos.apellidos) return falla('Los apellidos son obligatorios (máximo 80 caracteres)'); }
+  if (creando || 'nombre' in b) { datos.nombre = V.nombrePersona(b.nombre, 1, 80); if (!datos.nombre) return falla('El nombre es obligatorio (máximo 80 caracteres)'); }
+  if (creando || 'apellidos' in b) { datos.apellidos = V.nombrePersona(b.apellidos, 1, 80); if (!datos.apellidos) return falla('Los apellidos son obligatorios (máximo 80 caracteres)'); }
   if ('telefono' in b) { const t = V.telefono(b.telefono); if (t?.error) return falla(t.error); datos.telefono = t; }
   if ('tipo_doc' in b) { const t = V.tipoDoc(b.tipo_doc); if (t?.error) return falla(t.error); datos.tipo_doc = t; }
   if ('numero_doc' in b) { const t = V.numeroDoc(b.numero_doc, datos.tipo_doc); if (t?.error) return falla(t.error); datos.numero_doc = t; }
@@ -34,7 +34,9 @@ function validarPerfil(b, { creando = false } = {}) {
 module.exports = ({ negocio }) => {
   const r = express.Router();
   r.use(exigirSesion());
-  const auditar = (req, accion, detalle) => negocio.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudDet") VALUES ($1,$2,'usuario',$3)`, [req.usuario.id, accion, detalle]);
+  // Lo de roles y permisos va en su propio módulo de la auditoría. | EN: Roles and permissions get their own audit module.
+  const auditar = (req, accion, detalle, entidad = 'usuario') => negocio.run(`INSERT INTO "Auditoria"("AudCueId", "AudAcc", "AudEnt", "AudDet") VALUES ($1,$2,$3,$4)`,
+    [req.usuario.id, accion, entidad, detalle]);
   const columnasVacias = datos => Object.entries(datos).map(([c, v]) => [c, v === '' ? null : v]);
 
   // La cuenta de un proveedor es DE LA EMPRESA, y cada empresa tiene hasta dos cuentas (ver src/companies.js): CONTACTO
@@ -59,8 +61,10 @@ module.exports = ({ negocio }) => {
   const leerTipo = b => b.empresa_tipo ?? 'contacto';
 
   r.get('/usuarios', exigirPermiso('usuarios.ver', 'usuarios.desbloquear'), async (req, res) => {
-    const [cuentas, perfiles, empresas] = await Promise.all([identidad(req, 'GET', '/cuentas'), negocio.all(`SELECT ${COLUMNAS} FROM "Perfil"`),
-      negocio.all('SELECT "PrvId", "PrvNom", "PrvCueId", "PrvTitCueId", "PrvLogArc" FROM "Proveedor" WHERE "PrvCueId" IS NOT NULL OR "PrvTitCueId" IS NOT NULL')]);
+    const [cuentas, perfiles, empresas, numeros, contactos] = await Promise.all([identidad(req, 'GET', '/cuentas'), negocio.all(`SELECT ${COLUMNAS} FROM "Perfil"`),
+      negocio.all('SELECT "PrvId", "PrvNom", "PrvCueId", "PrvTitCueId", "PrvLogArc" FROM "Proveedor" WHERE "PrvCueId" IS NOT NULL OR "PrvTitCueId" IS NOT NULL'),
+      negocio.all('SELECT "PrvId", "PrvTel", "PrvWha" FROM "Proveedor" WHERE "PrvTel" IS NOT NULL OR "PrvWha" IS NOT NULL'),
+      negocio.all('SELECT DISTINCT "PrvConPrvId", "PrvConCueId" FROM "ProveedorContacto"')]);
     const p = new Map(perfiles.map(x => [x.cuenta_id, x])), e = new Map();
     for (const x of empresas) {
       const emp = { id: x.id, nombre: x.nombre, logo_url: logos.urlProveedor(x.logo_archivo) };
@@ -70,8 +74,20 @@ module.exports = ({ negocio }) => {
     // La cuenta de una empresa proveedora se muestra con el logo de la empresa.
     // EN: A supplier company's account is shown with the company logo.
     const fotoDe = c => (c.rolExterno ? { foto_id: null, foto_url: e.get(c.id)?.logo_url || null } : {});
+    // Teléfono que también tiene otra persona o un proveedor que no es de su misma empresa: solo se avisa.
+    // EN: Phone also held by another person or by a supplier outside their own company: warning only.
+    const suyas = new Map();
+    const deEmpresa = (cuenta, empresa) => { if (cuenta) suyas.set(cuenta, (suyas.get(cuenta) || new Set()).add(empresa)); };
+    for (const x of empresas) { deEmpresa(x.cuenta_id, x.id); deEmpresa(x.titular_id, x.id); }
+    for (const k of contactos) deEmpresa(k.cuenta_id, k.proveedor_id);
+    const mismaEmpresa = (a, b) => [...(suyas.get(a) || [])].some(x => suyas.get(b)?.has(x));
+    const telefonoRepetido = id => {
+      const t = p.get(id)?.telefono;
+      return !!t && (perfiles.some(o => o.telefono === t && o.cuenta_id !== id && !mismaEmpresa(id, o.cuenta_id))
+        || numeros.some(x => (x.telefono === t || x.whatsapp === t) && !suyas.get(id)?.has(x.id)));
+    };
     res.json(cuentas.map(c => ({ ...perfil({ ...(p.get(c.id) || {}), ...fotoDe(c), id: c.id, email: c.email, rol: c.rol, rolNombre: c.rolNombre, externo: c.rolExterno, nombre: p.get(c.id)?.nombre || '', apellidos: p.get(c.id)?.apellidos || '' }),
-      activo: c.activo, debeCambiarClave: c.debe_cambiar_clave, preguntasCompletas: c.preguntasCompletas, recuperacionBloqueada: c.recuperacionBloqueada, dosPasos: c.dosPasos, ultimoAcceso: c.ultimo_acceso, creadaEn: c.creada_en, bloqueadaHasta: c.bloqueado_hasta,
+      activo: c.activo, telefonoRepetido: telefonoRepetido(c.id), debeCambiarClave: c.debe_cambiar_clave, preguntasCompletas: c.preguntasCompletas, recuperacionBloqueada: c.recuperacionBloqueada, dosPasos: c.dosPasos, ultimoAcceso: c.ultimo_acceso, creadaEn: c.creada_en, bloqueadaHasta: c.bloqueado_hasta,
       empresa: e.get(c.id) ? { id: e.get(c.id).id, nombre: e.get(c.id).nombre, tipo: e.get(c.id).tipo, ...(e.get(c.id).tipo === 'titular' ? { sinPersonal: e.get(c.id).sinPersonal } : {}) } : null })));
   });
 
@@ -117,10 +133,11 @@ module.exports = ({ negocio }) => {
     res.status(201).json({ ...salida, nueva: true, empresa: { id: empresa.id, nombre: empresa.nombre } });
   });
 
-  // ── 6H: solicitudes de cuenta desde el ingreso ── | EN: ── 6H: sign-up requests from the login page ──
+  // ── Solicitudes de cuenta desde el ingreso ── | EN: ── Sign-up requests from the login page ──
   // Las ve y responde quien crea usuarios. A las pendientes se les agrega si su documento o teléfono ya es de otra
   // persona (solo se avisa a quien revisa).
-  // EN: Seen and answered by user creators. Pending ones show whether their document or phone already belongs to someone.
+  // EN: Seen and answered by user creators. Pending ones show whether their document or phone already belongs to
+  // someone.
   r.get('/usuarios/solicitudes', exigirPermiso('usuarios.crear'), async (req, res) => {
     const x = await identidad(req, 'GET', '/solicitudes-cuenta');
     for (const s of x.solicitudes.filter(s => s.estado === 'pendiente')) {
@@ -221,16 +238,16 @@ module.exports = ({ negocio }) => {
     res.json(salida);
   });
 
-  // 6F: deja sin efecto sus preguntas de seguridad; en su próximo ingreso responde otras.
-  // EN: 6F: voids their security questions; they answer new ones on next login.
+  // Deja sin efecto sus preguntas de seguridad; en su próximo ingreso responde otras.
+  // EN: Voids their security questions; they answer new ones on next login.
   r.post('/usuarios/:id/reiniciar-preguntas', exigirPermiso('usuarios.seguridad'), async (req, res) => {
     const salida = await identidad(req, 'POST', `/cuentas/${encodeURIComponent(req.params.id)}/reiniciar-preguntas`);
     await auditar(req, 'preguntas_reiniciadas', salida.email);
     res.json(salida);
   });
 
-  // 6I: reinicia su verificación en dos pasos (perdió el celular y los códigos); nunca la propia.
-  // EN: 6I: resets their two-step verification (lost phone and codes); never one's own.
+  // Reinicia su verificación en dos pasos (perdió el celular y los códigos); nunca la propia.
+  // EN: Resets their two-step verification (lost phone and codes); never one's own.
   r.post('/usuarios/:id/reiniciar-dos-pasos', exigirPermiso('usuarios.reiniciar_2fa'), async (req, res) => {
     const salida = await identidad(req, 'POST', `/cuentas/${encodeURIComponent(req.params.id)}/reiniciar-dos-pasos`);
     await auditar(req, 'dos_pasos_reiniciada', salida.email);
@@ -245,8 +262,8 @@ module.exports = ({ negocio }) => {
 
   // Correo de avisos: lo envía identidad (la única con la clave); aquí solo se consulta y se prueba.
   // EN: Notice email: sent by identity (the only one with the password); here we only read and test.
-  // 6C: pantalla Correo. Quién lo cambió por última vez se muestra con su nombre (del perfil).
-  // EN: 6C: Mail screen. The last editor is shown by name (from the profile).
+  // Pantalla Correo. Quién lo cambió por última vez se muestra con su nombre (del perfil).
+  // EN: Mail screen. The last editor is shown by name (from the profile).
   const conNombre = async c => ({ ...c, actualizadoPorNombre: c.actualizado_por ? (await nombres([c.actualizado_por])).get(c.actualizado_por) || null : null });
   r.get('/correo', exigirPermiso('correo.ver'), async (req, res) => res.json(await conNombre(await identidad(req, 'GET', '/correo'))));
   // Guardar prueba la conexión antes (hasta 15 s); la clave viaja solo hacia identidad y nunca vuelve.
@@ -278,29 +295,32 @@ module.exports = ({ negocio }) => {
   });
   r.put('/permisos', exigirPermiso('roles.permisos'), async (req, res) => {
     const salida = await identidad(req, 'PUT', '/permisos', req.body);
-    await auditar(req, 'permisos_modificados', JSON.stringify(salida.solicitados?.length ? { ...req.body, solicitados: salida.solicitados } : req.body));
+    // Lo que de verdad cambió, con el nombre de cada permiso. | EN: What actually changed, with each permission's name.
+    const nombre = c => salida.nombres?.[c] || c, lista = l => (l?.length ? l.map(nombre) : undefined);
+    await auditar(req, 'permisos_modificados', JSON.stringify({ rol: salida.etiqueta || salida.rol, agregar: lista(salida.otorgados), quitar: lista(salida.quitados),
+      pedidos: lista(salida.solicitados) }), 'rol');
     res.json(salida);
   });
-  // Solicitudes de permisos (6B): identidad revisa quién puede responderlas. | EN: Permission requests (6B).
+  // Solicitudes de permisos: identidad revisa quién puede responderlas. | EN: Permission requests.
   for (const [accion, permiso] of [['aprobar', 'permisos.aprobar'], ['rechazar', 'permisos.aprobar'], ['retirar', null]]) {
     r.post(`/solicitudes/:id/${accion}`, permiso ? exigirPermiso(permiso) : (req, res, next) => next(), async (req, res) => {
       const salida = await identidad(req, 'POST', `/solicitudes/${encodeURIComponent(req.params.id)}/${accion}`, req.body || {});
-      await auditar(req, `permiso_${salida.estado}`, JSON.stringify({ solicitud: salida.id, rol: salida.rol, permiso: salida.permiso, motivo: req.body?.motivo || undefined }));
+      await auditar(req, `permiso_${salida.estado}`, JSON.stringify({ solicitud: salida.id, rol: salida.rol, permiso: salida.permiso, motivo: req.body?.motivo || undefined }), 'rol');
       res.json(salida);
     });
   }
 
-  // Roles (6A): viven en identidad; aquí se reenvían y quedan en la auditoría del negocio.
-  // EN: Roles (6A): they live in identity; forwarded here and logged in the business audit.
+  // Roles: viven en identidad; aquí se reenvían y quedan en la auditoría del negocio.
+  // EN: Roles: they live in identity; forwarded here and logged in the business audit.
   r.get('/roles', exigirPermiso('roles.ver', 'usuarios.ver'), async (req, res) => res.json(await identidad(req, 'GET', '/roles')));
   r.post('/roles', exigirPermiso('roles.crear'), async (req, res) => {
     const salida = await identidad(req, 'POST', '/roles', req.body);
-    await auditar(req, 'rol_creado', JSON.stringify({ rol: salida.nombre, etiqueta: salida.etiqueta, padre: salida.padre }));
+    await auditar(req, 'rol_creado', JSON.stringify({ rol: salida.nombre, etiqueta: salida.etiqueta, padre: salida.padre }), 'rol');
     res.status(201).json(salida);
   });
   r.patch('/roles/:nombre', exigirPermiso('roles.editar', 'roles.desactivar'), async (req, res) => {
     const salida = await identidad(req, 'PATCH', `/roles/${encodeURIComponent(req.params.nombre)}`, req.body);
-    await auditar(req, 'rol_modificado', JSON.stringify({ rol: req.params.nombre, ...req.body }));
+    await auditar(req, 'rol_modificado', JSON.stringify({ rol: req.params.nombre, ...req.body }), 'rol');
     res.json(salida);
   });
   return r;

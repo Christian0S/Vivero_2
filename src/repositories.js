@@ -239,7 +239,7 @@ function probarUbicacion(ubicacion) {
   const carpeta = path.join(raizU, `.prueba-srm-${crypto.randomBytes(4).toString('hex')}`), archivo = path.join(carpeta, 'prueba.txt');
   const contenido = `prueba ${new Date().toISOString()}`;
   try {
-    fs.mkdirSync(carpeta, { recursive: true }); pasos.push(nuevas.length ? `Se creó la ubicación (${nuevas.length} carpeta(s) nuevas)` : 'La ubicación ya existía', 'Se creó una carpeta de prueba');
+    fs.mkdirSync(carpeta, { recursive: true }); pasos.push(nuevas.length ? `Se creó la ubicación (${nuevas.length} ${nuevas.length === 1 ? 'carpeta nueva' : 'carpetas nuevas'})` : 'La ubicación ya existía', 'Se creó una carpeta de prueba');
     fs.writeFileSync(archivo, contenido); pasos.push('Se escribió un archivo');
     if (fs.readFileSync(archivo, 'utf8') !== contenido) throw new Error('lo leído no coincide con lo escrito');
     pasos.push('Se leyó el archivo y coincide');
@@ -253,17 +253,25 @@ function probarUbicacion(ubicacion) {
     if (pasos.length > 1) pasos.push('Se borró la prueba y el disco quedó como estaba');
   }
 }
+// Quita las carpetas que quedaron vacías al mover, de la más profunda hacia arriba, sin tocar la ubicación raíz.
+// Una carpeta con algo dentro no se borra (rmdir falla y se deja).
+function quitarVacias(carpetas, raizVieja) {
+  const dentro = d => { const r = path.relative(raizVieja, d); return r && !r.startsWith('..') && !path.isAbsolute(r); };
+  for (const inicio of [...new Set(carpetas)]) {
+    for (let d = inicio; dentro(d); d = path.dirname(d)) { try { fs.rmdirSync(d); } catch { break; } }
+  }
+}
 async function trasladar(db, antes, despues) {
-  const cambiaCarpeta = despues.carpeta !== antes.carpeta;
-  if (antes.ubicacion === despues.ubicacion && !cambiaCarpeta) return { movidos: [], deshacer: () => {} };
+  const cambiaCarpeta = despues.carpeta !== antes.carpeta, nada = { movidos: [], deshacer: () => {}, limpiar: () => {} };
+  if (antes.ubicacion === despues.ubicacion && !cambiaCarpeta) return nada;
   const filas = await db.all('SELECT "ArcId", "ArcRut", "ArcSha" FROM "Archivo" WHERE "ArcRepSec" = $1 AND "ArcBorEn" IS NULL', [antes.secuencia]);
   // Sin archivos no hay nada que mover: se guarda la configuración (las carpetas se crean al primer archivo).
   // No files, nothing to move: just save the settings (folders are created with the first file).
   /* Otro sistema o aún no disponible. | EN: Another OS, or not available yet. */
-  if (!filas.length) { try { prepararUbicacion(rutaServidor(despues.ubicacion)); } catch { } return { movidos: [], deshacer: () => {} }; }
+  if (!filas.length) { try { prepararUbicacion(rutaServidor(despues.ubicacion)); } catch { } return nada; }
   let rOld = null, rNew;
   try { rOld = antes.ubicacion ? rutaServidor(antes.ubicacion) : null; rNew = rutaServidor(despues.ubicacion); }
-  catch (e) { throw Object.assign(new Error(`No se pueden trasladar los ${filas.length} archivo(s): ${e.message}.`), { servicio: true, status: 409 }); }
+  catch (e) { throw Object.assign(new Error(`No se ${filas.length === 1 ? 'puede trasladar el archivo' : `pueden trasladar los ${filas.length} archivos`}: ${e.message}.`), { servicio: true, status: 409 }); }
   prepararUbicacion(rNew);
   // Sin ubicación anterior no puede haber archivos; si los hubiera, no se adivina dónde están.
   // EN: Without a previous location there can be no files; if any, their place is not guessed.
@@ -280,8 +288,14 @@ async function trasladar(db, antes, despues) {
       hechos.push({ id: a.id, ruta, origen, destino, sha: a.sha256 });
     }
   } catch (e) { deshacer(); throw Object.assign(new Error(`No se pudieron mover los archivos; no se cambió nada. ${e.message}`), { servicio: true, status: 409 }); }
-  return { movidos: hechos.map(h => ({ id: h.id, ruta: h.ruta })), deshacer };
+  // limpiar: después de guardar en la base, las carpetas viejas que quedaron vacías se quitan.
+  // EN: limpiar: after the database commit, old folders left empty are removed.
+  const limpiar = () => quitarVacias(hechos.filter(h => !h.falta).map(h => path.dirname(h.origen)), rOld);
+  return { movidos: hechos.map(h => ({ id: h.id, ruta: h.ruta })), deshacer, limpiar };
 }
 
-module.exports = { SERVIDOR, formatoDe, rutaServidor, probarUbicacion, TECHO, FORMATOS, todos, obtener, olvidar, raiz, raizDe, estadoUbicacion, prepararUbicacion, comprobar, detectarOffice, extensionDe, mimesDe,
-  purgar, validar, trasladar, tamano, tiposTexto };
+// Códigos que la aplicación usa para guardar archivos. Los demás (LOGOS e IMAGEN) quedaron retirados: las imágenes
+// de la empresa van a la carpeta del proyecto (src/logos.js), así que su falta no impide guardar nada.
+const EN_USO = ['FOTPER', 'DOCUSU', 'FOTPRO'];
+
+module.exports = { EN_USO, SERVIDOR, rutaServidor, probarUbicacion, TECHO, FORMATOS, todos, obtener, olvidar, raiz, raizDe, estadoUbicacion, prepararUbicacion, comprobar, detectarOffice, extensionDe, purgar, validar, trasladar };

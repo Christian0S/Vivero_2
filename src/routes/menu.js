@@ -1,7 +1,8 @@
-// Menú (6E). GET /api/menu: el menú de quien pregunta, ya filtrado por sus permisos y su tipo de cuenta.
-// GET /api/menu/configuracion y PUT /api/menu (menu.organizar): organizarlo (grupos, orden y en qué grupo va cada pantalla).
+// Menú. GET /api/menu: el menú de quien pregunta, ya filtrado por sus permisos y su tipo de cuenta.
+// GET /api/menu/configuracion y PUT /api/menu (menu.organizar): organizarlo (grupos, orden y en qué grupo va cada
+// pantalla).
 // Nada se borra: un grupo se desactiva, y para eso debe quedar sin pantallas. Cada cambio queda en la auditoría.
-// EN: Menu (6E). GET /api/menu: the caller's menu, filtered by permissions and account type. GET /configuracion and
+// EN: Menu. GET /api/menu: the caller's menu, filtered by permissions and account type. GET /configuracion and
 // PUT (menu.organizar): organize it. Groups are deactivated (only when empty), never deleted. Every change is audited.
 const express = require('express');
 const { exigirSesion, exigirPermiso } = require('../../shared/auth');
@@ -63,7 +64,8 @@ module.exports = ({ negocio }) => {
           await t.run('UPDATE "MenuGrupo" SET "MenGruNom" = $2, "MenGruOrd" = $3, "MenGruAct" = $4, "MenGruActEn" = now(), "MenGruActPor" = $5 WHERE "MenGruId" = $1',
             [g.id, g.nombre, i + 1, g.activo, yo]);
       }
-      // Cada pantalla con su grupo y su orden; solo se toca la que cambió. | EN: Each screen's group and order; only changed rows.
+      // Cada pantalla con su grupo y su orden; solo se toca la que cambió.
+      // EN: Each screen's group and order; only changed rows.
       const lugares = [...despues.arriba.map((x, i) => [x, null, i + 1]), ...despues.grupos.flatMap(g => g.pantallas.map((x, i) => [x, g.id, i + 1]))];
       for (const [ruta, grupo, orden] of lugares)
         await t.run(`INSERT INTO "MenuPantalla" ("MenPanRut", "MenPanGruId", "MenPanOrd", "MenPanActPor") VALUES ($1, $2, $3, $4)

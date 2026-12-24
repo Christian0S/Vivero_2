@@ -1,9 +1,9 @@
-// Unidades de medida (6C): la lista que eligen los proveedores en su catálogo (Unidad, Docena, Bulto…). Es una tabla
+// Unidades de medida: la lista que eligen los proveedores en su catálogo (Unidad, Docena, Bulto…). Es una tabla
 // paramétrica: sus registros se crean y se editan; no se desactivan ni se borran. Al editar una, todos los artículos
 // que la usan la muestran corregida. Permisos: unidades.ver, unidades.crear y unidades.editar.
-// EN: Units of measure (6C): parametric list used in supplier catalogs. Created and edited only.
+// EN: Units of measure: parametric list used in supplier catalogs. Created and edited only.
 import { api } from '../api.js';
-import { esc, norm, conPausa, dialogo, mostrarAviso, botonIcono, fechaDia, guardarSoloConCambios } from '../ui.js';
+import { esc, norm, conPausa, dialogo, mostrarAviso, botonIcono, fechaDia, guardarSoloConCambios, plural } from '../ui.js';
 export const titulo = 'Unidades de medida';
 
 export async function mostrar(root, { usuario, vivo }) {
@@ -31,7 +31,7 @@ export async function mostrar(root, { usuario, vivo }) {
 
   function formulario(u) {
     const d = dialogo(`<h2>${u ? `Editar «${esc(u.nombre)}»` : 'Nueva unidad de medida'}</h2>
-      ${u && (u.articulos || u.caracteristicas) ? `<p class="notice" style="margin-top:.8rem">La usan ${[u.articulos && `${u.articulos} artículo(s)`, u.caracteristicas && `${u.caracteristicas} característica(s)`].filter(Boolean).join(' y ')}: el cambio se verá en todos.</p>` : ''}
+      ${u && (u.articulos || u.caracteristicas) ? `<p class="notice" style="margin-top:.8rem">La usan ${[u.articulos && plural(u.articulos, 'artículo', 'artículos'), u.caracteristicas && plural(u.caracteristicas, 'característica', 'características')].filter(Boolean).join(' y ')}: el cambio se verá en todos.</p>` : ''}
       <form class="form-grid" novalidate style="margin-top:1rem"><div class="form-error" role="alert" hidden></div>
         <div class="field"><label for="u-nom">Nombre</label><input class="input" id="u-nom" maxlength="30" value="${esc(u?.nombre || '')}" placeholder="Bulto" required>
           <span class="field-error" data-err="nombre" hidden></span></div>

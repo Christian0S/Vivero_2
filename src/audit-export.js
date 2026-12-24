@@ -1,7 +1,8 @@
-// Exportación de la auditoría (6D) a Excel (exceljs) y PDF (pdfkit), con las mismas filas y textos de la pantalla.
+// Exportación de la auditoría a Excel (exceljs) y PDF (pdfkit), con las mismas filas y textos de la pantalla.
 // Cada archivo lleva quién lo generó, cuándo, con qué filtros y cuántas filas; su huella SHA-256 la calcula y la
 // registra la ruta (routes/audit.js). Solo se ESCRIBEN archivos: nunca se abre un Excel o un zip recibido.
-// EN: Audit export (6D) to Excel and PDF with the same rows and texts as the screen. Files are only written, never read.
+// EN: Audit export to Excel and PDF with the same rows and texts as the screen. Files are only written, never
+// read.
 const ExcelJS = require('exceljs');
 const PDFDocument = require('pdfkit');
 const { ZONA } = require('./audit');
@@ -89,7 +90,7 @@ function pdf(pestana, filas, meta) {
     const { start, count } = doc.bufferedPageRange();
     for (let i = start; i < start + count; i++) {
       doc.switchToPage(i);
-      doc.page.margins.bottom = 0;   // escribir en el margen sin abrir otra hoja | EN: write in the margin without a new page
+      doc.page.margins.bottom = 0;   // en el margen sin abrir otra hoja | EN: in the margin, no new page
       doc.font('Helvetica').fontSize(7.5).fillColor('#5b6b60').text(pdfTexto(`${TITULOS[pestana]} · página ${i + 1} de ${count}`), izq, doc.page.height - 28, { width: ancho, align: 'right', lineBreak: false });
     }
     doc.end();

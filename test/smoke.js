@@ -96,6 +96,15 @@ async function pedir(frasco, ruta, { method = 'GET', body, raw, tipo, cookie, he
   return { status: res.status, json: await res.json().catch(() => null), res };
 }
 const entrar = async (email, password = CLAVE) => { const frasco = new Frasco(); const r = await pedir(frasco, '/api/auth/login', { method: 'POST', body: { email, password } }); return { frasco, ...r }; };
+// Entra con la clave temporal y la cambia, como obliga la aplicación (sin cambiarla, el servidor no deja trabajar).
+// EN: Logs in with the temporary password and changes it, as the app requires.
+const entrarConTemporal = async (email, temporal) => {
+  const s = await entrar(email, temporal);
+  if (s.status !== 200) return s;
+  const clave = 'Clave-Nueva-' + temporal;
+  const c = await pedir(s.frasco, '/api/auth/cambiar-clave', { method: 'POST', body: { actual: temporal, nueva: clave } });
+  return { ...s, status: c.status, clave };
+};
 
 // Las filas vuelven con los nombres de la API (como en src/db.js): «ProPreBas» -> precio_base.
 // EN: Rows come back with API names (as in src/db.js): «ProPreBas» -> precio_base.
@@ -127,7 +136,7 @@ async function comoApp(c, db, sql) {
       catch { if (t > 100) throw new Error('Los servicios no respondieron en 30 segundos'); await pausa(300); }
     }
     idDb = await admin(cfg.identidad.database); ngDb = await admin(cfg.negocio.database);
-    // Unidades de medida por nombre (6C). | EN: Units of measure by name (6C).
+    // Unidades de medida por nombre. | EN: Units of measure by name.
     UNI = Object.fromEntries((await ngDb.query('SELECT "UniMedId" AS id, "UniMedNom" AS n FROM "UnidadMedida"')).rows.map(x => [x.n, x.id]));
     const jose = await import('jose');
 
@@ -184,7 +193,7 @@ async function comoApp(c, db, sql) {
     console.log('\n── Permisos por rol ──');
     const G2 = await entrar('gerente@vivero.com'), E = await entrar('empleado@vivero.com'), P = await entrar('proveedor@vivero.com'), A = await entrar('admin@vivero.com');
     afirmar('gerente ve inventario y proveedores', (await pedir(G2.frasco, '/api/productos')).status === 200 && (await pedir(G2.frasco, '/api/proveedores')).status === 200);
-    // 6G: el gerente ve la lista (para desbloquear), pero no crea usuarios. | EN: 6G: the manager sees the list, cannot create.
+    // El gerente ve la lista (para desbloquear), pero no crea usuarios. | EN: The manager sees the list, cannot create.
     afirmar('gerente NO administra usuarios: ve la lista para desbloquear (6G), pero no crea (403)', (await pedir(G2.frasco, '/api/admin/usuarios')).status === 200
       && (await pedir(G2.frasco, '/api/admin/usuarios', { method: 'POST', body: { email: 'x@vivero.test', rol: 'empleado', nombre: 'A', apellidos: 'B' } })).status === 403);
     afirmar('empleado ve inventario', (await pedir(E.frasco, '/api/productos')).status === 200);
@@ -208,6 +217,14 @@ async function comoApp(c, db, sql) {
     afirmar('gerente NO puede crear usuarios (403)', (await pedir(G2.frasco, '/api/admin/usuarios', { method: 'POST', body: { email: 'x@y.co', rol: 'gerente', nombre: 'A', apellidos: 'B' } })).status === 403);
     const U = await entrar(emailPrueba, nuevo.json.claveTemporal), uMe = await pedir(U.frasco, '/api/me');
     afirmar('el usuario nuevo entra con la clave temporal y debe cambiarla', U.status === 200 && uMe.json?.debeCambiarClave === true && uMe.json.nombreCorto === 'Prueba De la Cruz', uMe.json?.nombreCorto);
+    // Con la clave temporal sin cambiar, el servidor solo deja lo que necesita la ventana del cambio.
+    // EN: With a pending temporary password the server only allows what the change dialog needs.
+    const conTemporal = await Promise.all(['/api/me', '/api/menu', '/api/notificaciones', '/api/sesion'].map(r => pedir(U.frasco, r)));
+    afirmar('clave temporal: perfil, menú, notificaciones y sesión sí responden', conTemporal.every(x => x.status === 200), conTemporal.map(x => x.status).join(','));
+    const bloqueadas = [await pedir(U.frasco, '/api/mi-proveedor'), await pedir(U.frasco, '/api/mis-dos-pasos'),
+      await pedir(U.frasco, '/api/me', { method: 'PATCH', body: { ciudad: 'Cali' } }), await pedir(U.frasco, '/api/dashboard')];
+    afirmar('clave temporal: lo demás -> 403 DEBE_CAMBIAR_CLAVE, también por la API directa', bloqueadas.every(x => x.status === 403 && x.json?.codigo === 'DEBE_CAMBIAR_CLAVE'),
+      bloqueadas.map(x => `${x.status} ${x.json?.codigo}`).join(', '));
     const nueva = 'Mi-Clave-Segura-2026';
     afirmar('cambiar clave: la actual incorrecta -> 400', (await pedir(U.frasco, '/api/auth/cambiar-clave', { method: 'POST', body: { actual: 'mala', nueva } })).status === 400);
     afirmar('cambiar clave: contraseña débil (corta) -> 400', (await pedir(U.frasco, '/api/auth/cambiar-clave', { method: 'POST', body: { actual: nuevo.json.claveTemporal, nueva: 'corta1' } })).status === 400);
@@ -215,6 +232,8 @@ async function comoApp(c, db, sql) {
     const cc = await pedir(U.frasco, '/api/auth/cambiar-clave', { method: 'POST', body: { actual: nuevo.json.claveTemporal, nueva } });
     afirmar('cambiar clave: la respuesta informa el aviso por correo (sin configurar en pruebas)', cc.json?.correo === 'no_configurado');
     afirmar('cambiar clave válida -> 200 y ya no debe cambiarla', cc.status === 200 && (await pedir(U.frasco, '/api/me')).json?.debeCambiarClave === false);
+    const yaCambiada = await pedir(U.frasco, '/api/dashboard');
+    afirmar('con la clave ya cambiada, el resto vuelve a responder', yaCambiada.status === 200, `${yaCambiada.status} ${yaCambiada.json?.codigo}`);
     afirmar('la clave temporal ya no sirve; la nueva sí', (await entrar(emailPrueba, nuevo.json.claveTemporal)).status === 401 && (await entrar(emailPrueba, nueva)).status === 200);
     // Aviso de seguridad en la campana. | EN: Security notice in the bell.
     const avisoClave = (await pedir(U.frasco, '/api/notificaciones')).json?.items?.find(i => i.tipo === 'clave_cambiada');
@@ -321,8 +340,8 @@ async function comoApp(c, db, sql) {
     afirmar('6A.1: un rol interno no se mueve bajo uno externo (400)', (await RL('PATCH', '/auxiliar_de_bodega', { padre: 'proveedor' })).status === 400);
     afirmar('6A.3: los roles de base no se desactivan ni cambian de tipo (400)', (await RL('PATCH', '/gerente', { activo: false })).status === 400 && (await RL('PATCH', '/empleado', { externo: true })).status === 400);
     afirmar('6A.3: el Administrador nunca tiene rol padre (400)', (await RL('PATCH', '/administrador', { padre: 'gerente' })).status === 400);
-    // 6A.3: jerarquía opcional; un rol nuevo nace sin padre y sin permisos.
-    // EN: 6A.3: optional hierarchy; a new role starts with no parent and no permissions.
+    // Jerarquía opcional; un rol nuevo nace sin padre y sin permisos.
+    // EN: Optional hierarchy; a new role starts with no parent and no permissions.
     const conta = await RL('POST', '', { etiqueta: 'Contador', descripcion: 'Lleva las cuentas' });
     afirmar('6A.3: un rol sin padre -> 201: interno, nivel 1, sin permisos', conta.status === 201 && conta.json.padre === null && conta.json.nivel === 1 && conta.json.externo === false
       && !(await pedir(A.frasco, '/api/admin/permisos')).json.asignados.some(x => x.rol === 'contador'), JSON.stringify(conta.json));
@@ -358,11 +377,15 @@ async function comoApp(c, db, sql) {
     const J = await entrar(emailJefe);
     afirmar('6A.1: una cuenta con un rol nuevo entra y usa sus permisos (ve y edita el inventario)', cuentaJefe.status === 201 && J.status === 200 && (await pedir(J.frasco, '/api/productos')).status === 200 && (await permisosDe(J.frasco)).includes('inventario.editar'));
     afirmar('6A.1: ...y no hereda nada del padre (no ve proveedores)', (await pedir(J.frasco, '/api/proveedores')).status === 403);
-    // 6A.2: el «Guardar» de la pantalla da y quita en la misma operación, todo o nada.
-    // EN: 6A.2: the screen's «Guardar» grants and removes in one operation, all or nothing.
+    // El «Guardar» de la pantalla da y quita en la misma operación, todo o nada.
+    // EN: The screen's «Guardar» grants and removes in one operation, all or nothing.
     const PERM = body => pedir(A.frasco, '/api/admin/permisos', { method: 'PUT', body });
     const mixto = await PERM({ rol: 'jefe_de_bodega', otorgar: ['proveedores.ver'], quitar: ['inventario.editar'] });
     afirmar('6A.2: dar y quitar en un solo «Guardar» -> 200 (dice qué se dio y qué se quitó)', mixto.status === 200 && mixto.json.otorgados.join() === 'proveedores.ver' && mixto.json.quitados.join() === 'inventario.editar', JSON.stringify(mixto.json));
+    const audPerm = (await pedir(A.frasco, '/api/auditoria/cambios?modulo=rol&accion=permisos_modificados&limite=1')).json?.filas?.[0];
+    afirmar('M3.5: la auditoría de permisos va en «Roles y permisos» y dice «Agregó / Quitó» con el nombre del permiso, no el código',
+      audPerm?.modulo === 'Roles y permisos' && /^Agregó: Ver los proveedores/.test(audPerm.detalle.find(l => l.startsWith('Agregó')) || '')
+      && /^Quitó: /.test(audPerm.detalle.find(l => l.startsWith('Quitó')) || '') && !audPerm.detalle.join().includes('inventario.editar'), JSON.stringify(audPerm));
     const permJ = await permisosDe((await entrar(emailJefe)).frasco);
     afirmar('6A.2: ...y rige en el siguiente ingreso', permJ.includes('proveedores.ver') && !permJ.includes('inventario.editar'));
     afirmar('6A.2: un mismo permiso no se da y se quita a la vez (400)', (await PERM({ rol: 'jefe_de_bodega', otorgar: ['inventario.editar'], quitar: ['inventario.editar'] })).status === 400);
@@ -437,9 +460,10 @@ async function comoApp(c, db, sql) {
       && (await pedir(JC.frasco, '/api/categorias', { method: 'POST', body: { nombre: 'Intrusa' } })).status === 403);
     await PERM({ rol: 'jefe_de_bodega', quitar: ['categorias.ver', 'categorias.editar'] });
     await PERM({ rol: 'jefe_de_bodega', otorgar: ['inventario.editar'], quitar: ['proveedores.ver'] });
-    // 6B: control de permisos propios. Lo que alguien se da a su propio rol, o «Aprobar permisos» a cualquier rol, queda
-    // como solicitud que aprueba otra persona; a otros roles rige de inmediato; el Administrador queda fuera de la regla.
-    // EN: 6B: self-granted permissions (or «Aprobar permisos» to any role) become requests; other roles apply at once.
+    // Control de permisos propios. Lo que alguien se da a su propio rol, o «Aprobar permisos» a cualquier rol, queda
+    // como solicitud que aprueba otra persona; a otros roles rige de inmediato; el Administrador queda fuera de la
+    // regla.
+    // EN: Self-granted permissions (or «Aprobar permisos» to any role) become requests; other roles apply at once.
     await PERM({ rol: 'jefe_de_bodega', otorgar: ['roles.ver', 'roles.permisos'] });
     const JB = await entrar(emailJefe);
     const PERMJ = body => pedir(JB.frasco, '/api/admin/permisos', { method: 'PUT', body });
@@ -487,6 +511,12 @@ async function comoApp(c, db, sql) {
     const campanaJ = (await pedir(JB.frasco, '/api/notificaciones')).json.items;
     afirmar('6B: quien pidió ve la respuesta en la campana (y la puede quitar)', campanaJ.some(i => i.id === `solicitud_respondida:${solJ.id}` && i.descartable && /Aprobaron/.test(i.titulo))
       && (await pedir(JB.frasco, '/api/notificaciones/quitar', { method: 'POST', body: { id: `solicitud_respondida:${solJ.id}` } })).status === 200);
+    // La campana nunca lleva a una pantalla que la persona no puede abrir: ahí el aviso queda sin enlace.
+    // EN: The bell never links to a screen the person cannot open: there the notice has no link.
+    const menuJ = (await pedir(JB.frasco, '/api/menu')).json, abreJ = new Set([...menuJ.arriba, ...menuJ.grupos.flatMap(g => g.pantallas)].map(x => x.ruta).concat('perfil'));
+    afirmar('M3.3: la campana solo enlaza pantallas que la persona puede abrir (la respuesta a su solicitud, sin Roles, queda sin enlace)',
+      campanaJ.every(i => !i.enlace || abreJ.has(/^#\/([a-z-]+)/.exec(i.enlace)?.[1]))
+      && campanaJ.find(i => i.id === `solicitud_respondida:${solJ.id}`)?.enlace === (abreJ.has('roles') ? '#/roles?solicitudes=1' : null), JSON.stringify(campanaJ.map(i => i.enlace)));
     const otraSol = (await PERMJ({ rol: 'jefe_de_bodega', otorgar: ['categorias.ver'] })).json;
     const idOtra = (await solicitudes(JB.frasco)).find(x => x.permiso === 'categorias.ver' && x.estado === 'pendiente')?.id;
     afirmar('6B: solo quien pidió retira su solicitud (403 para otro; 200 para quien la pidió) y no se borra',
@@ -600,6 +630,13 @@ async function comoApp(c, db, sql) {
     afirmar('precio elegido a mano: se respeta y la ganancia se recalcula (36.000 / (20.000 × 1,19) = 51,26 %)', aMano.status === 200 && aMano.json.precio_venta === 36000 && aMano.json.pct_ganancia === 51.26, `${aMano.json?.precio_venta} ${aMano.json?.pct_ganancia}`);
     const chico = await P_(G2.frasco, 'PUT', `/${pid}`, { ...prodBase, precio_base: 5000, stock: 50 });
     afirmar('menos de $10.000 se redondea a la centena (5.000 × 1,30 × 1,19 = 7.735 -> 7.700)', chico.status === 200 && chico.json.precio_venta === 7700);
+    // La pantalla siempre envía el precio: si es el sugerido de esa ganancia, la ganancia no se mueve.
+    // EN: The screen always sends the price: if it is the suggested one for that margin, the margin stays.
+    const base20 = await P_(G2.frasco, 'PUT', `/${pid}`, { ...prodBase, precio_base: 14590, pct_ganancia: 20, stock: 50 });
+    const otraVez = await P_(G2.frasco, 'PUT', `/${pid}`, { ...prodBase, precio_base: 14590, pct_ganancia: 20, precio_venta: base20.json.precio_venta, stock: 51 });
+    const audUlt = (await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'producto_modificado' AND "AudEntId" = $1 ORDER BY "AudId" DESC LIMIT 1`, [pid])).rows[0];
+    afirmar('guardar con el precio sugerido no cambia la ganancia (20 % sigue en 20 %) ni la pone en la auditoría', base20.json.pct_ganancia === 20
+      && otraVez.status === 200 && otraVez.json.pct_ganancia === 20 && !('pct_ganancia' in JSON.parse(audUlt.detalle)), `${otraVez.json?.pct_ganancia} ${audUlt?.detalle}`);
     await P_(G2.frasco, 'PUT', `/${pid}`, { ...prodBase, precio_base: 20000, stock: 50 });
     afirmar('editar un producto que no existe -> 404', (await P_(G2.frasco, 'PUT', '/999999', prodBase)).status === 404 && (await P_(G2.frasco, 'PUT', '/abc', prodBase)).status === 404);
 
@@ -634,7 +671,7 @@ async function comoApp(c, db, sql) {
     afirmar('característica de lista con una sola opción -> 400; tipo inválido -> 400', (await C_(G2.frasco, 'POST', `/${nc.json.id}/caracteristicas`, { nombre: 'Prueba Color', tipo: 'opciones', opciones: ['Rojo'] })).status === 400
       && (await C_(G2.frasco, 'POST', `/${nc.json.id}/caracteristicas`, { nombre: 'Prueba Raro', tipo: 'fecha' })).status === 400);
     const catProd = (await ngDb.query('SELECT "ProCatId" FROM "Producto" WHERE "ProId" = $1', [pid])).rows[0].categoria_id;
-    // 6C.1: la unidad se elige de la tabla Unidades de medida (por id). | EN: The unit is picked from the table (by id).
+    // La unidad se elige de la tabla Unidades de medida (por id). | EN: The unit is picked from the table (by id).
     const uniCm = (await ngDb.query(`SELECT "UniMedId" FROM "UnidadMedida" WHERE "UniMedAbr" = 'cm'`)).rows[0]?.id;
     afirmar('6C.1: la migración pasó «cm» de las características a la tabla («Centímetro») y ya no hay unidad escrita a mano',
       !!uniCm && (await ngDb.query(`SELECT 1 FROM information_schema.columns WHERE table_name = 'Caracteristica' AND column_name = 'CarUni'`)).rowCount === 0
@@ -716,9 +753,9 @@ async function comoApp(c, db, sql) {
         (await pedir(A.frasco, '/api/admin/usuarios/no-es-id/desbloquear', { method: 'POST' })).status === 400
         && (await pedir(A.frasco, '/api/admin/usuarios/00000000-0000-4000-8000-000000000000/desbloquear', { method: 'POST' })).status === 404);
     }
-    // Correo de avisos (6C): se configura desde la pantalla Correo con la contraseña propia; antes de guardar se prueba
+    // Correo de avisos: se configura desde la pantalla Correo con la contraseña propia; antes de guardar se prueba
     // la conexión (aquí, contra un servidor falso local). La clave queda cifrada en la base y nunca vuelve.
-    // EN: Notice email (6C): set up from the Mail screen with the user's own password; the connection is tested
+    // EN: Notice email: set up from the Mail screen with the user's own password; the connection is tested
     // first (here, against a fake local server). The password is stored encrypted and never comes back.
     {
       const ruta = '/api/admin/correo', put = body => pedir(A.frasco, ruta, { method: 'PUT', body });
@@ -727,6 +764,9 @@ async function comoApp(c, db, sql) {
       afirmar('6C: el gerente NO ve, ni cambia, ni prueba el correo (403)',
         [await pedir(G2.frasco, ruta), await pedir(G2.frasco, ruta, { method: 'PUT', body: {} }), await pedir(G2.frasco, `${ruta}/prueba`, { method: 'POST', body: {} })].every(x => x.status === 403));
       afirmar('prueba con destino inválido -> 400', (await pedir(A.frasco, `${ruta}/prueba`, { method: 'POST', body: { para: 'no-es-correo' } })).status === 400);
+      afirmar('M3.6: el correo de prueba dice que se envió desde la pantalla Correo (no «Parámetros → Correo»)',
+        /desde la pantalla Correo/.test(fs.readFileSync(path.join(__dirname, '..', 'identity', 'lib', 'notices.js'), 'utf8'))
+        && !fs.readFileSync(path.join(__dirname, '..', 'identity', 'lib', 'notices.js'), 'utf8').includes('Parámetros → Correo'));
       afirmar('6C: sin configurar, el mensaje lleva a la pantalla Correo (ya no al .env)', /pantalla Correo/.test(require('../shared/mail').explicar({ estado: 'no_configurado' })));
       const srv = await servidorSmtpFalso({ clave: 'clave-app-buena' });
       try {
@@ -854,7 +894,17 @@ async function comoApp(c, db, sql) {
     afirmar('actualizar el teléfono propio -> 200 (se guarda en formato internacional)', tel.status === 200 && tel.json.telefono === '+573001234567', tel.json?.telefono);
     afirmar('intentar cambiar el rol desde el perfil -> 400', (await pedir(G2.frasco, '/api/me', { method: 'PATCH', body: { rol: 'administrador' } })).status === 400);
     afirmar('intentar cambiar el correo desde el perfil -> 400', (await pedir(G2.frasco, '/api/me', { method: 'PATCH', body: { email: 'otro@x.co' } })).status === 400);
-    afirmar('teléfono inválido -> 400', (await pedir(G2.frasco, '/api/me', { method: 'PATCH', body: { telefono: 'abc' } })).status === 400);
+    const telMalo = await pedir(G2.frasco, '/api/me', { method: 'PATCH', body: { telefono: 'abc' } });
+    afirmar('teléfono inválido -> 400, y dice el campo (la pantalla lleva el foco ahí)', telMalo.status === 400 && telMalo.json.campo === 'telefono', JSON.stringify(telMalo.json));
+    const nomAntes = mi.nombre, apeAntes = mi.apellidos;
+    const mayus = await pedir(G2.frasco, '/api/me', { method: 'PATCH', body: { nombre: '  ANtonio  josé ', apellidos: 'de la CRUZ McDonald' } });
+    afirmar('M3.3: el nombre se guarda con las mayúsculas arregladas solo donde se ven mal', mayus.status === 200 && mayus.json.nombre === 'Antonio José'
+      && mayus.json.apellidos === 'De la Cruz McDonald', `${mayus.json?.nombre} ${mayus.json?.apellidos}`);
+    await pedir(G2.frasco, '/api/me', { method: 'PATCH', body: { nombre: nomAntes, apellidos: apeAntes } });
+    const V_ = require(path.join(RAIZ, 'shared', 'validation'));
+    afirmar('M3.3: «ANTONIO» -> «Antonio», «juan de la cruz» -> «Juan de la Cruz», «o\'neil» -> «O\'Neil», «María-josé» -> «María-José»',
+      V_.nombrePersona('ANTONIO', 1, 80) === 'Antonio' && V_.nombrePersona('juan de la cruz', 1, 80) === 'Juan de la Cruz' && V_.nombrePersona("o'neil", 1, 80) === "O'Neil"
+      && V_.nombrePersona('María-josé', 1, 80) === 'María-José');
     afirmar('nombre vacío -> 400', (await pedir(G2.frasco, '/api/me', { method: 'PATCH', body: { nombre: '   ' } })).status === 400);
     afirmar('sin cambios -> 400', (await pedir(G2.frasco, '/api/me', { method: 'PATCH', body: {} })).status === 400);
     afirmar('sin sesión no se edita el perfil (401)', (await pedir(null, '/api/me', { method: 'PATCH', body: { telefono: '3001234567' } })).status === 401);
@@ -1038,6 +1088,17 @@ async function comoApp(c, db, sql) {
     const repDoc = repLista.json?.repositorios.find(r => r.codigo === 'DOCUSU');
     const secDoc = repDoc?.secuencia, secPro = repLista.json?.repositorios.find(r => r.codigo === 'FOTPRO')?.secuencia;
     afirmar('el administrador ve la grilla de repositorios (secuencia, código, carpeta, máximo, tipos)', repLista.status === 200 && repLista.json.repositorios.length === 3 && repDoc.carpeta === 'usuarios' && repDoc.tipos.includes('pdf'));
+    // Un repositorio retirado (LOGOS: las imágenes van a la carpeta del proyecto) no cuenta como «sin activo».
+    // EN: A retired repository (LOGOS: images go to the project folder) does not count as «no active repository».
+    await ngDb.query(`INSERT INTO "Repositorio" ("RepCod", "RepNom", "RepCar", "RepMaxByt", "RepTip", "RepTipPos", "RepDes", "RepEliEn")
+      VALUES ('LOGOS', 'Logos', 'logos', 512000, '{webp,png}', '{webp,png}', 'Ya no se usa: prueba', now())`);
+    const conRetirado = (await R_(A.frasco, 'GET')).json?.repositorios || [];
+    afirmar('M3.4: Repositorios marca cuáles usa la aplicación; el retirado LOGOS no (no pide reemplazo)', conRetirado.find(r => r.codigo === 'LOGOS')?.en_uso === false
+      && conRetirado.filter(r => r.codigo !== 'LOGOS').every(r => r.en_uso === true), JSON.stringify(conRetirado.map(r => [r.codigo, r.en_uso])));
+    const usados = [...new Set(['src/routes/documents.js', 'src/routes/me.js', 'src/routes/products.js']
+      .flatMap(x => [...fs.readFileSync(path.join(RAIZ, x), 'utf8').matchAll(/repos\.obtener\(negocio, '([A-Z]+)'\)/g)].map(m => m[1])))].sort();
+    afirmar('M3.4: la lista de códigos en uso es la que usan las rutas', usados.join() === [...require(path.join(RAIZ, 'src/repositories.js')).EN_USO].sort().join(), usados.join());
+    await ngDb.query(`DELETE FROM "Repositorio" WHERE "RepCod" = 'LOGOS'`);
     afirmar('el gerente y el empleado NO administran repositorios (403)', (await R_(G2.frasco, 'PUT', `/${secDoc}`, { nombre: 'X' })).status === 403 && (await R_(E.frasco, 'GET')).status === 403);
     afirmar('tipos «xls» o «doc» se rechazan (pueden traer macros)', /macros/.test((await R_(A.frasco, 'PUT', `/${secDoc}`, { tipos: 'pdf, xls' })).json?.error || ''));
     afirmar('un tipo que el sistema no sabe verificar se rechaza', (await R_(A.frasco, 'PUT', `/${secDoc}`, { tipos: 'pdf, mp3' })).status === 400);
@@ -1104,6 +1165,8 @@ async function comoApp(c, db, sql) {
     const vuelta = await R_(A.frasco, 'PUT', `/${secDoc}`, { ubicacion: ALMACEN, carpeta: 'usuarios' });
     afirmar('volver a la ubicación anterior trae los archivos de regreso', vuelta.status === 200 && path.resolve(vuelta.json.ubicacion) === path.resolve(ALMACEN) && vuelta.json.estado === 'ok'
       && vuelta.json.trasladados >= docsAntes.length && (await bajar(E.frasco, docsAntes[0].url)).status === 200, JSON.stringify(vuelta.json));
+    afirmar('M3.5: al volver, las carpetas que quedaron vacías en la ubicación anterior se quitan (la ubicación se queda)',
+      fs.existsSync(otraUbic) && !fs.existsSync(path.join(otraUbic, 'vivero')), fs.readdirSync(otraUbic).join());
     fs.rmSync(otraUbic, { recursive: true, force: true });
     // Crear repositorios nuevos (otra tarea u otra ubicación) sin tocar los existentes; el código queda fijo.
     // EN: Create new repositories (another task or place) without touching existing ones; code is fixed.
@@ -1197,6 +1260,11 @@ async function comoApp(c, db, sql) {
     afirmar('valor no numérico -> 400', (await ponerParametro('alertas.meses_proveedor_inactivo', 'abc')).status === 400);
     afirmar('por debajo del mínimo (0) -> 400', (await ponerParametro('alertas.meses_proveedor_inactivo', '0')).status === 400);
     afirmar('por encima del máximo (61) -> 400', (await ponerParametro('alertas.meses_proveedor_inactivo', '61')).status === 400);
+    const ivaComa = await ponerParametro('inventario.iva_por_defecto', '19,5');
+    afirmar('M3.4: un decimal con coma (19,5) se acepta y se guarda como 19.5', ivaComa.status === 200 && ivaComa.json.valor === '19.5', JSON.stringify(ivaComa.json));
+    const audComa = (await pedir(A.frasco, '/api/auditoria/cambios?modulo=parametro&limite=1')).json?.filas?.[0]?.detalle?.join(' | ') || '';
+    afirmar('M3.5: la auditoría muestra el decimal con coma (→ 19,5)', /→ 19,5$/.test(audComa), audComa);
+    await ponerParametro('inventario.iva_por_defecto', '19');
     afirmar('parámetro inexistente -> 404', (await ponerParametro('no.existe', '1')).status === 404);
     afirmar('gerente NO cambia parámetros (403)', (await ponerParametro('alertas.meses_proveedor_inactivo', '5', G2.frasco)).status === 403);
     const ponerEmpresa = (clave, valor, frasco = A.frasco) => pedir(frasco, `/api/empresa/${clave}`, { method: 'PUT', body: { valor } });
@@ -1214,8 +1282,8 @@ async function comoApp(c, db, sql) {
       && redesAntes.json.maximo === 3 && redesAntes.json.catalogo.length >= 8, JSON.stringify(redesAntes.json?.redes));
     afirmar('5B.3: ya no son parámetros (redes.*)', !todos().some(p => p.clave.startsWith('redes.')));
     const infoBase = await pedir(null, '/api/catalogo/info');
-    afirmar('5B.3: sin enlace propio, el catálogo lleva a la página principal de cada red', infoBase.json?.redes?.map(x => x.url).join(',') === 'https://www.instagram.com/,https://www.facebook.com/,https://www.tiktok.com/'
-      && infoBase.json.redes[0].nombre === 'Instagram' && !('instagram' in infoBase.json), JSON.stringify(infoBase.json?.redes));
+    afirmar('5B.3: una red sin enlace propio no se muestra en el catálogo (no lleva a la página principal de la red)', Array.isArray(infoBase.json?.redes)
+      && infoBase.json.redes.length === 0 && !('instagram' in infoBase.json), JSON.stringify(infoBase.json?.redes));
     const putRedes = (redes, frasco = A.frasco) => pedir(frasco, '/api/empresa/redes', { method: 'PUT', body: { redes } });
     const cuatro = [{ red: 'youtube', url: 'youtube.com/@vivero', visible: true }, { red: 'instagram', url: '', visible: true },
       { red: 'x', url: 'https://twitter.com/vivero', visible: true }, { red: 'linkedin', url: null, visible: false }];
@@ -1223,8 +1291,8 @@ async function comoApp(c, db, sql) {
     afirmar('5B.3: guardar la lista: orden nuevo, red nueva y enlace sin https que se completa', rgR.status === 200
       && rgR.json.redes.map(x => x.red).join(',') === 'youtube,instagram,x,linkedin' && rgR.json.redes[0].url === 'https://youtube.com/@vivero' && rgR.json.redes[1].url === null, JSON.stringify(rgR.json));
     const infoR = await pedir(null, '/api/catalogo/info');
-    afirmar('5B.3: el catálogo muestra solo las visibles, en su orden', infoR.json.redes.map(x => x.red).join(',') === 'youtube,instagram,x'
-      && infoR.json.redes[1].url === 'https://www.instagram.com/' && infoR.json.redes[2].url === 'https://twitter.com/vivero', JSON.stringify(infoR.json.redes));
+    afirmar('5B.3: el catálogo muestra solo las visibles con enlace, en su orden', infoR.json.redes.map(x => x.red).join(',') === 'youtube,x'
+      && infoR.json.redes[0].nombre === 'YouTube' && infoR.json.redes[1].url === 'https://twitter.com/vivero', JSON.stringify(infoR.json.redes));
     afirmar('5B.3: más de 3 visibles en el catálogo -> 400', (await putRedes(cuatro.map(x => ({ ...x, visible: true })))).status === 400);
     afirmar('5B.3: un enlace solo vale para su propia red (otro sitio -> 400)', (await putRedes([{ red: 'instagram', url: 'https://sitio-malo.example/vivero', visible: true }])).status === 400);
     afirmar('5B.3: enlaces peligrosos -> 400', (await putRedes([{ red: 'facebook', url: 'javascript:alert(1)', visible: true }])).status === 400
@@ -1235,6 +1303,9 @@ async function comoApp(c, db, sql) {
     afirmar('5B.3: el gerente no cambia las redes (403)', (await putRedes([], G2.frasco)).status === 403 && (await pedir(G2.frasco, '/api/empresa/redes')).status === 403);
     const audR = await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'redes_sociales' ORDER BY "AudId" DESC LIMIT 1`);
     afirmar('5B.3: el cambio de redes queda en la auditoría', /youtube \(en el catálogo\) https:\/\/youtube\.com\/@vivero/.test(audR.rows[0]?.detalle || ''), audR.rows[0]?.detalle);
+    const detR = (() => { try { return JSON.parse(audR.rows[0]?.detalle); } catch { return null; } })();
+    afirmar('redes: la auditoría guarda cómo estaban antes y cómo quedaron (las anteriores no se pierden)', Array.isArray(detR?.redes) && detR.redes.length === 2
+      && redesAntes.json.redes.every(x => detR.redes[0].includes(x.red)) && /^youtube \(en el catálogo\)/.test(detR.redes[1]), audR.rows[0]?.detalle);
     afirmar('5B.3: sin redes, el catálogo no muestra ninguna', (await putRedes([])).status === 200 && (await pedir(null, '/api/catalogo/info')).json.redes.length === 0);
     await putRedes(redesAntes.json.redes);   // Vuelve a las de la semilla. | EN: Back to the seed ones.
     const info = await pedir(null, '/api/catalogo/info');
@@ -1261,6 +1332,12 @@ async function comoApp(c, db, sql) {
     console.log('\n── Notificaciones ──');
     const nG = await pedir(G2.frasco, '/api/notificaciones');
     afirmar('el gerente ve la alerta de stock bajo', nG.status === 200 && nG.json.items.some(i => i.tipo === 'stock_bajo' && /23 productos/.test(i.titulo)), nG.json?.items?.[0]?.titulo);
+    // «Más urgente»: el que está más lejos de su mínimo en proporción (no el que le faltan más unidades).
+    // EN: «Most urgent»: the one furthest below its minimum proportionally (not the one missing more units).
+    const bajos = (await ngDb.query('SELECT "ProNom" n, "ProSto" s, "ProStoMin" m FROM "Producto" WHERE "ProAct" AND "ProSto" <= "ProStoMin"')).rows
+      .map(x => ({ ...x, r: x.m > 0 ? x.s / x.m : 0 })).sort((a, b) => a.r - b.r || (b.m - b.s) - (a.m - a.s) || a.n.localeCompare(b.n));
+    const avisoBajo = nG.json.items.find(i => i.tipo === 'stock_bajo');
+    afirmar('M3.3: «Más urgente» es el producto más lejos de su mínimo (en porcentaje)', avisoBajo?.detalle.startsWith(`Más urgente: ${bajos[0].n} (`), `${avisoBajo?.detalle} / ${bajos[0].n}`);
     afirmar('el proveedor no recibe alertas de inventario', (await pedir(P.frasco, '/api/notificaciones')).json?.total === 0);
     afirmar('sin sesión no hay notificaciones (401)', (await pedir(null, '/api/notificaciones')).status === 401);
 
@@ -1351,7 +1428,8 @@ async function comoApp(c, db, sql) {
           && (await bajar(G2.frasco, { pestana: 'otra', formato: 'pdf' })).status === 400 && (await bajar(E.frasco, { pestana: 'cambios', formato: 'pdf' })).status === 403);
         afirmar('6D: la exportación aparece en la propia auditoría («Exportó la auditoría», módulo Auditoría)',
           (await AU(G2.frasco, '/cambios?modulo=auditoria&limite=5')).json.filas.some(f => f.accion_texto === 'Exportó la auditoría' && f.detalle.some(l => l === `Huella SHA-256: ${xl.huella}`)));
-        // Que todo deje rastro: la foto de un artículo (antes no quedaba). | EN: Everything leaves a trace: item photos.
+        // Que todo deje rastro: la foto de un artículo (antes no quedaba).
+        // EN: Everything leaves a trace: item photos.
         const art = (await ngDb.query(`SELECT "PrvArtId" AS aid, "PrvArtPrvId" AS prv FROM "ProveedorArticulo" WHERE "PrvArtAct" ORDER BY "PrvArtId" LIMIT 1`)).rows[0];
         const fotoArt = metodo => pedir(G2.frasco, `/api/proveedores/${art.prv}/articulos/${art.aid}/foto`, { method: metodo, ...(metodo === 'PUT' ? { raw: PNG, tipo: 'image/png' } : {}) });
         const subida = await fotoArt('PUT'), quitada = await fotoArt('DELETE'), otraVez = await fotoArt('DELETE');
@@ -1397,7 +1475,8 @@ async function comoApp(c, db, sql) {
         const res = []; for (const [, body, st] of malos) res.push((await guardar(body)).status === st);
         afirmar('6E: validaciones al guardar el menú (versión, pantallas, nombres, grupos)', res.every(Boolean), JSON.stringify(malos.map(([n], i) => `${n}: ${res[i]}`)));
         const audAntes = (await ngDb.query(`SELECT count(*)::int n FROM "Auditoria" WHERE "AudAcc" = 'menu_modificado'`)).rows[0].n;
-        // Grupo nuevo «Compras» primero con Órdenes y Recepción; Control pasa a llamarse Seguimiento. | EN: New group, rename.
+        // Grupo nuevo «Compras» primero con Órdenes y Recepción; Control pasa a llamarse Seguimiento.
+        // EN: New group, rename.
         const nuevo = con(b => {
           const op = b.grupos.find(g => g.nombre === 'Operación');
           op.pantallas = op.pantallas.filter(r => !['ordenes', 'recepcion'].includes(r));
@@ -1411,7 +1490,8 @@ async function comoApp(c, db, sql) {
           JSON.stringify({ st: g1.status, e: g1.json?.error, g: mA1.grupos?.map(g => g.nombre) }));
         const aud = (await ngDb.query(`SELECT "AudDet", "AudEnt" FROM "Auditoria" WHERE "AudAcc" = 'menu_modificado' ORDER BY "AudId" DESC LIMIT 1`)).rows[0];
         const det = JSON.parse(aud.detalle);
-        // Un grupo nuevo no cambia el orden entre los que ya estaban. | EN: A new group does not reorder the existing ones.
+        // Un grupo nuevo no cambia el orden entre los que ya estaban.
+        // EN: A new group does not reorder the existing ones.
         afirmar('6E: queda en la auditoría en palabras (grupo nuevo, renombrado, pantallas movidas)', aud.entidad === 'menu' && det.grupos_creados?.join() === 'Compras'
           && det.grupos_renombrados?.join() === 'Control → Seguimiento' && det.pantallas_movidas?.includes('Órdenes de compra: Operación → Compras') && !det.orden_grupos, aud.detalle);
         const lineas = (await H(A.frasco, 'GET', '/api/auditoria/cambios?modulo=menu&limite=1')).json.filas[0];
@@ -1435,7 +1515,8 @@ async function comoApp(c, db, sql) {
         await ngDb.query(`DELETE FROM "MenuPantalla" WHERE "MenPanRut" = 'unidades'`);
         const cfg3 = (await MN(A.frasco, 'GET', '/configuracion')).json;
         afirmar('6E: una pantalla nueva del código aparece sola, al final de su grupo', cfg3.grupos.find(g => g.nombre === 'Configuración').pantallas.at(-1) === 'unidades');
-        // Volver al menú inicial (Compras queda inactivo: no se borra). | EN: Back to the initial menu (Compras stays inactive).
+        // Volver al menú inicial (Compras queda inactivo: no se borra).
+        // EN: Back to the initial menu (Compras stays inactive).
         const vuelta = { version: cfg3.version, arriba: cfg0.arriba, grupos: [...cfg0.grupos.map(g => ({ ...g, pantallas: [...g.pantallas] })), { ...cfg3.grupos.find(g => g.nombre === 'Compras'), pantallas: [] }] };
         const g3 = await guardar(vuelta);
         afirmar('6E: se puede volver al menú inicial', g3.status === 200 && (await MN(A.frasco)).json.grupos.map(g => g.nombre).join() === 'Operación,Personal,Configuración,Control', JSON.stringify(g3.json?.error));
@@ -1541,7 +1622,8 @@ async function comoApp(c, db, sql) {
         afirmar('6F: nada se borra y la huella no se cambia: la app no puede borrar preguntas ni respuestas, ni cambiar una respuesta',
           !(await comoApp(cfg.identidad, cfg.identidad.database, 'DELETE FROM "CuentaPregunta"')).ok && !(await comoApp(cfg.identidad, cfg.identidad.database, 'DELETE FROM "PreguntaSeguridad"')).ok
           && !(await comoApp(cfg.identidad, cfg.identidad.database, `UPDATE "CuentaPregunta" SET "CuePreHue" = 'x'`)).ok);
-        // Cinco contraseñas equivocadas en 15 minutos bloquean el cambio. | EN: Five wrong passwords in 15 minutes block it.
+        // Cinco contraseñas equivocadas en 15 minutos bloquean el cambio.
+        // EN: Five wrong passwords in 15 minutes block it.
         for (let i = 0; i < 5; i++) await MP(E.frasco, 'PUT', '', { clave: 'equivocada', respuestas: rs(ids5) });
         afirmar('6F: tras 5 contraseñas equivocadas en 15 minutos -> 429 (ni con la correcta)', (await MP(E.frasco, 'PUT', '', { clave: CLAVE, respuestas: rs(ids5) })).status === 429);
       }
@@ -1559,7 +1641,8 @@ async function comoApp(c, db, sql) {
           const correos = para => srv.recibidos.filter(m => m.para.includes(para));
           // El cuerpo va en base64 (texto y HTML). | EN: The body is base64 (text and HTML).
           const texto = m => m.datos.split(/\r?\n\r?\n/).map(p => { const t = p.replace(/\s+/g, ''); return /^[A-Za-z0-9+/=]{16,}$/.test(t) ? Buffer.from(t, 'base64').toString('utf8') : p; }).join('\n');
-          // El siguiente correo que llegue a esa dirección (después de los ya vistos). | EN: The next email to that address.
+          // El siguiente correo que llegue a esa dirección (después de los ya vistos).
+          // EN: The next email to that address.
           const vistos = new Map(), marcar = para => vistos.set(para, correos(para).length);
           const proximo = async para => { const n = (vistos.get(para) || 0) + 1; for (let i = 0; i < 60 && correos(para).length < n; i++) await pausa(100); vistos.set(para, n); return correos(para)[n - 1]; };
           const tokenDe = m => m && texto(m).match(/recover\.html#t=([A-Za-z0-9_-]{43})/)?.[1];
@@ -1604,6 +1687,7 @@ async function comoApp(c, db, sql) {
             && /contraseña fue cambiada/.test(texto(await proximo(emailR) || { datos: '' })));
           afirmar('6G: la campana de la persona avisa que su contraseña se cambió', (await pedir(ent.frasco, '/api/notificaciones')).json.items.some(i => i.tipo === 'clave_cambiada'));
           // 5 fallos detienen la recuperación (el fallo de antes ya no cuenta: hubo una completada).
+          // EN: 5 failures stop the recovery (the earlier failure no longer counts: one was completed).
           await OLV(emailR); const t3 = tokenDe(await proximo(emailR)), ids3 = (await ABR(t3)).json.preguntas.map(p => p.id);
           const r5 = []; for (let i = 0; i < 5; i++) r5.push((await COM({ token: t3, respuestas: mal(ids3), nueva: 'RecuperadaOtra2026!' })).json?.codigo);
           afirmar('6G: a los 5 fallos: «No fue posible completar la recuperación», sin revelar el bloqueo', r5.join() === 'RESPUESTAS,RESPUESTAS,RESPUESTAS,RESPUESTAS,NO_POSIBLE'
@@ -1676,6 +1760,12 @@ async function comoApp(c, db, sql) {
           const malos = await Promise.all([REG(datos(emailN, { nombre: '' })), REG(datos(emailN, { tipo_doc: 'NIT' })), REG(datos(emailN, { clave: 'corta' })), REG(datos(emailN, { telefono: '12' })), REG(datos('no-es-correo'))]);
           afirmar('6H: datos incompletos o inválidos -> 400 marcando el campo (nombre, tipo de documento, contraseña, teléfono, correo)', malos.every(x => x.status === 400)
             && malos.map(x => x.json.campo).join() === 'nombre,tipo_doc,clave,telefono,email' && !(await filas(emailN)).length, JSON.stringify(malos.map(x => x.json)));
+          // El nombre viaja en el correo a quienes crean usuarios: sin enlaces, correos ni dígitos.
+          // EN: The name goes in the email to user admins: no links, emails or digits.
+          const conEnlace = await Promise.all([REG(datos(emailN, { nombre: 'Visita www.malo.com' })), REG(datos(emailN, { apellidos: 'ana@malo.com' })),
+            REG(datos(emailN, { nombre: 'Juan2' })), REG(datos(`test-regnom-${sufijo}@vivero.test`, { nombre: "María José", apellidos: "O'Neil Ruiz-Peña" }))]);
+          afirmar('registro: nombre o apellidos con enlace, correo o dígitos -> 400; con tildes, apóstrofo y guion sí', conEnlace.slice(0, 3).every(x => x.status === 400)
+            && conEnlace.map(x => x.json.campo).slice(0, 3).join() === 'nombre,apellidos,nombre' && conEnlace[3].status === 200, JSON.stringify(conEnlace.map(x => x.json)));
           // El número de documento se valida según el tipo. | EN: The document number is validated by type.
           const conLetras = await REG(datos(emailN, { numero_doc: 'fffff' }));
           const VD = require('../shared/validation');
@@ -1961,7 +2051,8 @@ async function comoApp(c, db, sql) {
           const nueva = await H(A.frasco, 'POST', '/api/admin/usuarios', { email: emailJ, rol: 'empleado', nombre: 'Julia', apellidos: 'Inactiva' });
           idJ = nueva.json.id;
           await idDb.query('UPDATE "Cuenta" SET "CuePas" = (SELECT "CuePas" FROM "Cuenta" WHERE "CueEma" = $1), "CueDebCamCla" = false WHERE "CueId" = $2', ['empleado@vivero.com', idJ]);
-          // Las pruebas no esperan 10 minutos: corren hacia atrás la última actividad. | EN: Tests move the last activity back.
+          // Las pruebas no esperan 10 minutos: corren hacia atrás la última actividad.
+          // EN: Tests move the last activity back.
           const quieta = (frasco, min) => idDb.query(`UPDATE "Sesion" SET "SesUltAct" = now() - make_interval(secs => $2) WHERE "SesFam" = $1`, [familia(frasco), min * 60]);
           const familia = frasco => deb64(frasco.c.get('access').split('.')[1]).sid;
           const ev = async () => (await idDb.query(`SELECT "BitSegDet" FROM "BitacoraSeguridad" WHERE "BitSegCueId" = $1 AND "BitSegTip" = 'sesion_inactiva' ORDER BY "BitSegId"`, [idJ])).rows.map(x => x.detalle);
@@ -1984,9 +2075,20 @@ async function comoApp(c, db, sql) {
           // El tiempo vive en Parámetros → Seguridad. | EN: The time lives in Parámetros → Seguridad.
           const malos = [await PAR('4'), await PAR('121'), await PAR('diez'), await pedir(G2.frasco, '/api/parametros/seguridad.minutos_inactividad', { method: 'PUT', body: { valor: '30' } })];
           afirmar('6J: el tiempo va de 5 a 120 minutos y solo lo cambia quien maneja Parámetros', malos.slice(0, 3).every(x => x.status === 400) && malos[3].status === 403, malos.map(x => x.status).join());
-          const p5 = await PAR('5');
+          // Quien baja el tiempo no pierde su sesión aunque llevara más de 5 minutos sin actividad.
+          // EN: Whoever lowers the time keeps their session even after more than 5 idle minutes.
+          await quieta(A.frasco, 7);
+          const p5 = await PAR('5'), sA = await SES(A.frasco);
+          afirmar('M3.5: guardar los minutos cuenta como actividad: con 7 minutos quieto, bajarlo a 5 no cierra la sesión de quien lo guarda',
+            p5.status === 200 && sA.status === 200 && sA.json.minutos === 5 && sA.json.restanteSeg > 290, JSON.stringify(sA.json));
           afirmar('6J: cambiarlo aplica de inmediato y queda en la auditoría', p5.status === 200 && (await SES(J.frasco)).json.minutos === 5
             && (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudDet"::text LIKE '%seguridad.minutos_inactividad%'`)).rowCount >= 1);
+          const audPar = (await pedir(A.frasco, '/api/auditoria/cambios?modulo=parametro&limite=5')).json?.filas?.[0];
+          afirmar('M3.3: en la auditoría el parámetro sale con su nombre y «antes → después», sin la clave técnica',
+            audPar?.detalle?.join(' | ') === 'Minutos sin actividad para cerrar la sesión: 10 → 5', JSON.stringify(audPar?.detalle));
+          const sinCambio = (await ngDb.query(`SELECT count(*)::int n FROM "Auditoria" WHERE "AudAcc" = 'parametro_modificado'`)).rows[0].n;
+          afirmar('M3.3: guardar el mismo valor no deja una línea en la auditoría', (await PAR('5')).status === 200
+            && (await ngDb.query(`SELECT count(*)::int n FROM "Auditoria" WHERE "AudAcc" = 'parametro_modificado'`)).rows[0].n === sinCambio);
           await quieta(J.frasco, 6);
           const fuera = await pedir(J.frasco, '/api/me');
           afirmar('6J: con 5 minutos y 6 sin actividad, la siguiente acción se rechaza: «Tu sesión se cerró por inactividad»', fuera.status === 401 && fuera.json?.codigo === 'SESION_INACTIVA' && /inactividad/.test(fuera.json.error), JSON.stringify(fuera.json));
@@ -2094,8 +2196,8 @@ async function comoApp(c, db, sql) {
       afirmar('5A: el formulario de productos sabe todas las categorías de cada proveedor', (await H(G2.frasco, 'GET', '/api/productos/opciones')).json.proveedores.find(v => v.id === pA.id)?.categorias.includes(otraCat));
       await ngDb.query('DELETE FROM "Abastecimiento" WHERE "AbaProId" = $1', [prodOtra.json?.id ?? 0]);
       await ngDb.query('DELETE FROM "Producto" WHERE "ProId" = $1', [prodOtra.json?.id ?? 0]);
-      // 6C.1: el producto le creó un artículo en esa categoría; sin él, la categoría queda libre.
-      // EN: 6C.1: the product created an item in that category; without it, the category is free.
+      // El producto le creó un artículo en esa categoría; sin él, la categoría queda libre.
+      // EN: The product created an item in that category; without it, the category is free.
       await ngDb.query('DELETE FROM "ProveedorArticuloPrecio" WHERE "PrvArtPrePrvArtId" IN (SELECT "PrvArtId" FROM "ProveedorArticulo" WHERE "PrvArtPrvId" = $1 AND "PrvArtCatId" = $2)', [pA.id, otraCat]);
       await ngDb.query('DELETE FROM "ProveedorArticulo" WHERE "PrvArtPrvId" = $1 AND "PrvArtCatId" = $2', [pA.id, otraCat]);
       const unaCat = await H(G2.frasco, 'PUT', `/api/proveedores/${pA.id}`, { categorias: [pA.categoria_id] });
@@ -2191,6 +2293,9 @@ async function comoApp(c, db, sql) {
       const dRep = await dup({ numero: repetido.telefono, para: 'proveedor', proveedor: repetido.id });
       afirmar('5B.11: el formulario de un proveedor repetido sabe con quién comparte el número (nombre, campo y si está activo)', dRep.json.numero === repetido.telefono
         && dRep.json.proveedores.length > 0 && dRep.json.proveedores.every(x => x.id !== repetido.id && x.nombre && x.campo && 'activo' in x), JSON.stringify(dRep.json));
+      const dVarios = await dup({ numero: repetido.telefono, para: 'usuario' });
+      afirmar('M3.3: con varios dueños el aviso concuerda («lo tienen»); con uno, «lo tiene»', /ya lo tienen /.test(dVarios.json.mensaje)
+        && /ya lo tiene /.test(d3.json.mensaje), `${dVarios.json.mensaje} / ${d3.json.mensaje}`);
       afirmar('...un número mal escrito o vacío no da aviso', (await dup({ numero: 'abc', para: 'proveedor' })).json.numero === null);
       const dP = await pedir(P.frasco, `/api/telefonos/duplicados?numero=${encodeURIComponent(p1.telefono)}`);
       afirmar('...el proveedor ve que está repetido, pero no de quién', dP.json.bloquea && !dP.json.proveedores.length && !JSON.stringify(dP.json).includes(p1.nombre));
@@ -2208,7 +2313,19 @@ async function comoApp(c, db, sql) {
       const emailEmp = `test-emp3-${sufijo}@vivero.test`;
       const cu = await nuevoU({ email: emailEmp, rol: 'proveedor', empresa_id: p2.id, telefono: p2.telefono, cargo: 'Ventas' });
       afirmar('crear la cuenta de una empresa: queda vinculada (y su contacto puede tener el número de la empresa)', cu.status === 201 && (await usuarios()).find(u => u.id === cu.json.id)?.empresa?.id === p2.id, JSON.stringify(cu.json));
-      const sesionVieja = await entrar(emailEmp, cu.json.claveTemporal);
+      // Teléfono entre usuarios y proveedores: solo se avisa en las listas (el de su misma empresa no cuenta).
+      // EN: Phone shared between users and suppliers: list warning only (their own company does not count).
+      afirmar('M3.3: el contacto con el número de su empresa no sale como «Teléfono repetido», ni la empresa como «Número de un usuario»',
+        (await usuarios()).find(u => u.id === cu.json.id)?.telefonoRepetido === false
+        && (await pedir(A.frasco, '/api/proveedores')).json.find(x => x.id === p2.id)?.numero_de_usuario === false);
+      const ger = (await usuarios()).find(u => u.email === 'gerente@vivero.com');
+      const telGer = await pedir(A.frasco, `/api/admin/usuarios/${ger.id}`, { method: 'PATCH', body: { telefono: p1.telefono } });
+      afirmar('M3.3: un usuario con el número de un proveedor se guarda (no bloquea) y las dos listas lo avisan', telGer.status === 200
+        && (await usuarios()).find(u => u.id === ger.id)?.telefonoRepetido === true
+        && (await pedir(A.frasco, '/api/proveedores')).json.find(x => x.id === p1.id)?.numero_de_usuario === true, JSON.stringify(telGer.json).slice(0, 200));
+      await pedir(A.frasco, `/api/admin/usuarios/${ger.id}`, { method: 'PATCH', body: { telefono: ger.telefono || '' } });
+      afirmar('M3.3: al devolverle su número, el aviso desaparece', (await usuarios()).find(u => u.id === ger.id)?.telefono === ger.telefono);
+      const sesionVieja = await entrarConTemporal(emailEmp, cu.json.claveTemporal);
       afirmar('el contacto entra y ve «Mi empresa» de su empresa', sesionVieja.status === 200 && (await pedir(sesionVieja.frasco, '/api/mi-proveedor')).json?.id === p2.id);
       // Cambio de persona de contacto. | EN: Contact person change.
       afirmar('cambiar contacto: solo en cuentas de empresa (400) y solo el administrador (403)',
@@ -2219,14 +2336,14 @@ async function comoApp(c, db, sql) {
       const cc = await pedir(A.frasco, `/api/admin/usuarios/${cu.json.id}/cambiar-contacto`, { method: 'POST', body: { nombre: 'María', apellidos: 'Nueva', telefono: '310 555 0199', email: emailNuevo } });
       afirmar('cambiar contacto -> nueva clave temporal para el nuevo correo', cc.status === 200 && cc.json.claveTemporal?.length === 14 && cc.json.email === emailNuevo && cc.json.empresa?.id === p2.id, JSON.stringify({ ...cc.json, claveTemporal: '…' }));
       afirmar('...quien atendía antes pierde el acceso (sesión cerrada y la clave vieja ya no sirve)',
-        (await pedir(sesionVieja.frasco, '/api/auth/refresh', { method: 'POST' })).status === 401 && (await entrar(emailEmp, cu.json.claveTemporal)).status === 401);
+        (await pedir(sesionVieja.frasco, '/api/auth/refresh', { method: 'POST' })).status === 401 && (await entrar(emailEmp, sesionVieja.clave)).status === 401);
       const tras = (await usuarios()).find(u => u.id === cu.json.id);
       afirmar('...la cuenta sigue siendo de la empresa, con los datos de la nueva persona',
         tras.empresa?.id === p2.id && tras.nombre === 'María' && tras.telefono === '+573105550199' && !tras.cargo, JSON.stringify(tras));
       const hist0 = (await pedir(A.frasco, `/api/proveedores/${p2.id}/contactos`)).json;
       afirmar('5B.4: ...pero los del anterior NO se borran: quedan en el historial, inactivos, con su cargo y su correo',
         hist0.some(h => h.nombre === 'Contacto' && !h.vigente && h.cargo === 'Ventas' && h.email === emailEmp && !!h.hasta) && hist0.some(h => h.nombre === 'María' && h.vigente && h.email === emailNuevo), JSON.stringify(hist0));
-      afirmar('...la nueva persona entra con su clave y ve la misma empresa', await (async () => { const s = await entrar(emailNuevo, cc.json.claveTemporal); return s.status === 200 && (await pedir(s.frasco, '/api/mi-proveedor')).json?.id === p2.id; })());
+      afirmar('...la nueva persona entra con su clave y ve la misma empresa', await (async () => { const s = await entrarConTemporal(emailNuevo, cc.json.claveTemporal); return s.status === 200 && (await pedir(s.frasco, '/api/mi-proveedor')).json?.id === p2.id; })());
       afirmar('...y queda en la auditoría con la persona anterior y la nueva', (await ngDb.query(`SELECT "AudDet" FROM "Auditoria" WHERE "AudAcc" = 'contacto_cambiado' ORDER BY "AudId" DESC LIMIT 1`)).rows[0]?.detalle?.includes('"antes":"Contacto Prueba"'));
       // Desvincular: deja de ser proveedor o se quita la empresa.
       // EN: Unlink: no longer a supplier, or the company is removed.
@@ -2244,7 +2361,7 @@ async function comoApp(c, db, sql) {
         (await pedir(A.frasco, '/api/admin/usuarios/empresas')).json.find(x => x.id === p2.id)?.titularId === tit.json.id
         && (await nuevoU({ email: `test-tit2-${sufijo}@vivero.test`, rol: 'proveedor', empresa_id: p2.id, empresa_tipo: 'titular' })).status === 409
         && (await nuevoU({ email: `test-tit3-${sufijo}@vivero.test`, rol: 'proveedor', empresa_id: p2.id, empresa_tipo: 'dueño' })).status === 400);
-      const T = await entrar(emailTit, tit.json.claveTemporal), C2 = await entrar(`test-emp5-${sufijo}@vivero.test`, cu2.json.claveTemporal);
+      const T = await entrarConTemporal(emailTit, tit.json.claveTemporal), C2 = await entrarConTemporal(`test-emp5-${sufijo}@vivero.test`, cu2.json.claveTemporal);
       const miT = (await pedir(T.frasco, '/api/mi-proveedor')).json;
       afirmar('el titular entra y ve «Mi empresa» de su empresa, con la persona de contacto actual', miT?.id === p2.id && miT.tipo_cuenta === 'titular' && miT.contacto?.nombre === 'Pedro', JSON.stringify(miT));
       afirmar('...su cuenta se reconoce como titular (menú «Titular»)', (await pedir(T.frasco, '/api/me')).json?.empresa?.tipo === 'titular');
@@ -2261,7 +2378,7 @@ async function comoApp(c, db, sql) {
       afirmar('el titular cambia a la persona de contacto (correo nuevo y clave temporal; sin correo configurado, la ve para entregarla)',
         ct.status === 200 && ct.json.email === emailNuevo2 && ct.json.por === 'titular' && ct.json.claveTemporal?.length === 14, JSON.stringify({ ...ct.json, claveTemporal: '…' }));
       afirmar('...quien atendía antes pierde el acceso', (await pedir(C2.frasco, '/api/auth/refresh', { method: 'POST' })).status === 401);
-      afirmar('...la persona nueva entra a la misma empresa', await (async () => { const s = await entrar(emailNuevo2, ct.json.claveTemporal); return s.status === 200 && (await pedir(s.frasco, '/api/mi-proveedor')).json?.id === p2.id; })());
+      afirmar('...la persona nueva entra a la misma empresa', await (async () => { const s = await entrarConTemporal(emailNuevo2, ct.json.claveTemporal); return s.status === 200 && (await pedir(s.frasco, '/api/mi-proveedor')).json?.id === p2.id; })());
       const histT = (await pedir(T.frasco, '/api/mi-proveedor/contactos')).json;
       afirmar('...el historial: Pedro inactivo (con su correo y fecha de salida), Laura y el titular vigentes',
         histT.some(h => h.nombre === 'Pedro' && !h.vigente && h.email === `test-emp5-${sufijo}@vivero.test` && !!h.hasta)
@@ -2277,7 +2394,7 @@ async function comoApp(c, db, sql) {
       afirmar('...el gerente lo quita y deja de verlo; el administrador lo sigue viendo', (await pedir(G2.frasco, '/api/notificaciones/quitar', { method: 'POST', body: { id: avisoG.id } })).status === 200
         && !(await pedir(G2.frasco, '/api/notificaciones')).json.items.some(i => i.id === avisoG.id) && (await pedir(A.frasco, '/api/notificaciones')).json.items.some(i => i.id === avisoG.id));
       afirmar('el administrador no usa «Cambiar persona de contacto» en la cuenta del titular (400)', (await pedir(A.frasco, `/api/admin/usuarios/${tit.json.id}/cambiar-contacto`, { method: 'POST', body: { nombre: 'A', apellidos: 'B' } })).status === 400);
-      // 6G: el Titular restablece la contraseña de su Personal. | EN: 6G: the Titular resets their Personal's password.
+      // El Titular restablece la contraseña de su Personal. | EN: The Titular resets their Personal's password.
       {
         const rp = await pedir(T.frasco, '/api/mi-proveedor/personal/restablecer-clave', { method: 'POST' });
         const sP = await entrar(emailNuevo2, rp.json?.claveTemporal || 'x');
@@ -2300,7 +2417,7 @@ async function comoApp(c, db, sql) {
       // Empresa con Titular pero SIN persona de contacto: el Titular la agrega (se crea su cuenta).
       // EN: Company with a Titular but NO contact: the Titular adds one (its account is created).
       const tit4 = await nuevoU({ email: `test-tit4-${sufijo}@vivero.test`, rol: 'proveedor', empresa_id: p2.id, empresa_tipo: 'titular', nombre: 'Tomás', apellidos: 'Titular' });
-      const T4 = await entrar(`test-tit4-${sufijo}@vivero.test`, tit4.json.claveTemporal);
+      const T4 = await entrarConTemporal(`test-tit4-${sufijo}@vivero.test`, tit4.json.claveTemporal);
       afirmar('titular de una empresa sin contacto: ve su empresa sin persona de contacto', (await pedir(T4.frasco, '/api/mi-proveedor')).json?.contacto === null);
       const crearDirecto = frasco => fetch(`http://127.0.0.1:${ID_PORT}/interno/cuentas/contacto-empresa`, { method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${frasco.c.get('access')}` }, body: JSON.stringify({ email: `test-intruso-${sufijo}@vivero.test`, despues: 'Intruso' }) }).then(r => r.status);
@@ -2312,7 +2429,7 @@ async function comoApp(c, db, sql) {
       afirmar('el titular agrega la persona de contacto: se crea su cuenta (rol Proveedor) con clave temporal', ag.status === 200 && ag.json.nueva === true && ag.json.email === emailPrim
         && (await usuarios()).find(u => u.email === emailPrim)?.empresa?.tipo === 'contacto' && (await usuarios()).find(u => u.email === emailPrim)?.rol === 'proveedor', JSON.stringify({ ...ag.json, claveTemporal: '…' }));
       afirmar('...la persona entra a su empresa y el titular la ve como contacto, vigente en el historial', await (async () => {
-        const s = await entrar(emailPrim, ag.json.claveTemporal); const mi = (await pedir(s.frasco, '/api/mi-proveedor')).json;
+        const s = await entrarConTemporal(emailPrim, ag.json.claveTemporal); const mi = (await pedir(s.frasco, '/api/mi-proveedor')).json;
         return mi?.id === p2.id && mi.tipo_cuenta === 'contacto' && (await pedir(T4.frasco, '/api/mi-proveedor')).json.contacto?.nombre === 'Ana'
           && (await pedir(T4.frasco, '/api/mi-proveedor/contactos')).json.some(h => h.nombre === 'Ana' && h.vigente && h.email === emailPrim); })());
       const avisoN = (await pedir(G2.frasco, '/api/notificaciones')).json.items.find(i => i.tipo === 'contacto_cambiado' && i.detalle.includes('Ana'));
@@ -2332,7 +2449,7 @@ async function comoApp(c, db, sql) {
       const agA = await pedir(A.frasco, urlPer(p2.id), { method: 'POST', body: { nombre: 'Rosa', apellidos: 'Admin', telefono: '311 555 0789', email: emailAdm } });
       afirmar('el administrador agrega el personal de la empresa: cuenta nueva (rol Proveedor), vinculada y con clave temporal', agA.status === 201 && agA.json.nueva === true && agA.json.por === 'administrador'
         && agA.json.claveTemporal?.length === 14 && (await usuarios()).find(u => u.email === emailAdm)?.empresa?.tipo === 'contacto', JSON.stringify({ ...agA.json, claveTemporal: '…' }));
-      afirmar('...la persona entra a su empresa; el titular ya no sale «sin personal»', await (async () => { const s = await entrar(emailAdm, agA.json.claveTemporal);
+      afirmar('...la persona entra a su empresa; el titular ya no sale «sin personal»', await (async () => { const s = await entrarConTemporal(emailAdm, agA.json.claveTemporal);
         return (await pedir(s.frasco, '/api/mi-proveedor')).json?.id === p2.id && (await usuarios()).find(u => u.id === tit4.json.id)?.empresa?.sinPersonal === false; })());
       afirmar('...campana del gerente: «Nuevo personal en…», registrado por el administrador', (await pedir(G2.frasco, '/api/notificaciones')).json.items
         .some(i => i.titulo === `Nuevo personal en ${p2.nombre}` && i.detalle.includes('Rosa') && /administrador/.test(i.detalle)));
@@ -2368,7 +2485,10 @@ async function comoApp(c, db, sql) {
       afirmar('al reemplazarlo, el anterior se borra del disco (no quedan copias)', up2.status === 200 && !fs.existsSync(path.join(IMGP, up.json.valor)) && fs.existsSync(path.join(IMGP, up2.json.valor)));
       afirmar('quitar el logo -> vuelve el de instalación', (await pedir(A.frasco, '/api/empresa/logo', { method: 'DELETE' })).json?.valor === ''
         && (await pedir(null, '/api/catalogo/logo')).res.headers.get('etag') === base.res.headers.get('etag'));
-      afirmar('el cambio de logo queda en la auditoría', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'parametro_modificado' AND "AudDet" LIKE 'empresa.logo = %'`)).rowCount >= 3);
+      afirmar('el cambio de logo queda en la auditoría', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'imagen_cambiada' AND "AudDet" LIKE '%"parametro_clave":"empresa.logo"%'`)).rowCount >= 3);
+      const audLogo = (await pedir(A.frasco, '/api/auditoria/cambios?modulo=parametro&accion=imagen_cambiada&limite=1')).json?.filas?.[0];
+      afirmar('M3.5: la auditoría dice «Cambió una imagen de la empresa» y cuál, sin la ruta del archivo',
+        audLogo?.accion_texto === 'Cambió una imagen de la empresa' && audLogo.detalle.join(' | ') === 'Imagen: Logo | Cambio: Volvió a la de instalación', JSON.stringify(audLogo));
       const params = (await pedir(A.frasco, '/api/empresa')).json;
       afirmar('Empresa: «Nombre de la empresa» y «Logo» (en la pestaña «Imagen» desde la 6C; ya no «del vivero»)', params.some(p => p.clave === 'empresa.logo' && p.tipo === 'imagen' && p.grupo === 'Imagen')
         && params.find(p => p.clave === 'empresa.nombre').descripcion === 'Nombre de la empresa' && !params.some(p => /vivero/i.test(`${p.grupo} ${p.descripcion} ${p.ayuda || ''}`)));
@@ -2397,6 +2517,18 @@ async function comoApp(c, db, sql) {
         'public/js/pages/suppliers.js', 'public/js/pages/inventory.js', 'public/js/pages/repositories.js', 'src/repositories.js', 'src/routes/me.js', 'src/routes/documents.js',
         'identity/lib/notices.js', 'identity/lib/mail-template.js', 'public/js/supplier-catalog.js', 'public/js/pages/my-items.js', 'public/js/filters.js', 'public/js/whatsapp.js', 'public/js/pages/templates.js', 'src/routes/templates.js', 'public/js/contact-history.js', 'src/routes/supplier-contacts.js'].filter(f => /Las Magnolias|el vivero|del vivero|\/vivero\//i.test(fs.readFileSync(path.join(RAIZ, f), 'utf8')));
       afirmar('ninguna pantalla ni correo tiene el nombre de la empresa ni «vivero» escrito en el código', quemado.length === 0, quemado.join(', '));
+      // Cada pantalla dice su título: la pestaña del navegador no se queda con el de la anterior.
+      // EN: Every screen exports its title: the browser tab never keeps the previous one.
+      const sinTitulo = fs.readdirSync(path.join(RAIZ, 'public/js/pages')).filter(f => f.endsWith('.js')
+        && !/export (const|function) titulo\b/.test(fs.readFileSync(path.join(RAIZ, 'public/js/pages', f), 'utf8')));
+      afirmar('M3.3: cada pantalla exporta su título (la pestaña cambia con la pantalla)', sinTitulo.length === 0, sinTitulo.join(', '));
+      // Singular o plural según el número, nunca «producto(s)». | EN: Singular or plural by count, never «producto(s)».
+      const todos = dir => fs.readdirSync(path.join(RAIZ, dir), { withFileTypes: true })
+        .flatMap(e => e.isDirectory() ? todos(`${dir}/${e.name}`) : e.name.endsWith('.js') ? [`${dir}/${e.name}`] : []);
+      const conParentesis = ['public/js', 'src', 'identity/lib', 'identity/routes'].flatMap(todos).filter(f => /\b(producto|proveedor|archivo|pregunta|persona|activa|inactiva|artículo|característica|foto|dato|carpeta|equipo|cuenta|categoría|usuario)\((s|es)\)/
+        .test(fs.readFileSync(path.join(RAIZ, f), 'utf8')));
+      afirmar('M3.3: ningún texto usa «(s)» o «(es)» para el plural', conParentesis.length === 0, conParentesis.join(', '));
+      afirmar('M3.4: las preguntas de seguridad no dicen «elegidas al azar» (cada persona las elige)', !/al azar/.test(fs.readFileSync(path.join(RAIZ, 'public/js/pages/questions.js'), 'utf8')));
       afirmar('el proveedor ve «Personal» o «Titular» en vez de «Mi perfil» (5B.10), y ya no «Persona de contacto»', /'Personal'/.test(fs.readFileSync(path.join(RAIZ, 'public/js/pages/profile.js'), 'utf8'))
         && !['public/js/app.js', 'public/js/pages/profile.js', 'public/js/pages/my-company.js', 'public/js/pages/users.js', 'public/js/pages/suppliers.js', 'public/js/staff.js', 'identity/lib/notices.js']
           .some(f => /persona de contacto/i.test(fs.readFileSync(path.join(RAIZ, f), 'utf8').replace(/^\s*\/\/.*$/gm, ''))));
@@ -2422,7 +2554,7 @@ async function comoApp(c, db, sql) {
       const quitaB = await pedir(A.frasco, '/api/empresa/imagen/banner', { method: 'DELETE' });
       afirmar('quitarlo vuelve a la de instalación, borra el archivo del disco y queda en la auditoría', quitaB.status === 200 && quitaB.json.valor === ''
         && (await pedir(null, '/api/catalogo/imagen/banner')).res.headers.get('etag') === ban0.res.headers.get('etag') && (await pausa(200), !fs.existsSync(path.join(IMGP, upB.json.valor)))
-        && (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudDet" LIKE 'imagen.banner = %'`)).rowCount === 2);
+        && (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudDet" LIKE '%"parametro_clave":"imagen.banner"%'`)).rowCount === 2);
       const upL = await pedir(A.frasco, '/api/empresa/imagen/login', { method: 'PUT', raw: PNG, tipo: 'image/png' });
       afirmar('el fondo del ingreso también se sube (PNG)', upL.status === 200 && (await pedir(null, '/api/catalogo/imagen/login')).res.headers.get('content-type') === 'image/png');
       await pedir(A.frasco, '/api/empresa/imagen/login', { method: 'DELETE' });
@@ -2486,12 +2618,63 @@ async function comoApp(c, db, sql) {
       afirmar('5B.14: el empleado y el gerente no tienen «Mis artículos» (403)', (await pedir(E.frasco, '/api/mi-catalogo')).status === 403 && (await pedir(G2.frasco, '/api/mi-catalogo')).status === 403);
       const ajena = cat0.categorias.find(c => !cat0.mis_categorias.includes(c.id));
       const productosAntes = (await ngDb.query('SELECT count(*)::int n FROM "Producto"')).rows[0].n;
+      // Solicitudes de categoría: el proveedor usa las de su empresa; otra la pide y la aprueba quien edita.
+      // EN: Category requests: suppliers use their own; another is requested and approved by supplier editors.
+      const sinPedir = await MC('POST', '', { nombre: 'Bulto de compost', categoria_id: ajena.id, unidad_id: UNI.Bulto, precio: 25000 });
+      afirmar('M3.3: el proveedor NO usa una categoría que su empresa no tiene (400: la debe pedir)', sinPedir.status === 400 && /Pídela/.test(sinPedir.json?.error)
+        && !(await MC('GET')).json.mis_categorias.includes(ajena.id), JSON.stringify(sinPedir.json));
+      const pide = await MC('POST', '/categorias', { categoria_id: ajena.id, nota: ' Vendo  abonos ' });
+      afirmar('M3.3: el proveedor pide la categoría: queda pendiente, con su nota, y la ve en su lista', pide.status === 201 && pide.json.estado === 'pendiente'
+        && pide.json.nota === 'Vendo abonos' && (await MC('GET')).json.solicitudes.some(x => x.id === pide.json.id && x.estado === 'pendiente'), JSON.stringify(pide.json));
+      afirmar('M3.3: no pide dos veces la misma, ni una que ya tiene (409), ni una inexistente o con campos de más (400)',
+        (await MC('POST', '/categorias', { categoria_id: ajena.id })).status === 409 && (await MC('POST', '/categorias', { categoria_id: cat0.mis_categorias[0] })).status === 409
+        && (await MC('POST', '/categorias', { categoria_id: 999999 })).status === 400 && (await MC('POST', '/categorias', { categoria_id: ajena.id, estado: 'aprobada' })).status === 400);
+      const pedidaG = (await pedir(G2.frasco, '/api/notificaciones')).json.items.find(i => i.id === `categoria_pedida:${pide.json.id}`);
+      afirmar('M3.3: la campana de quien edita proveedores muestra la solicitud (sale hasta responderla)', !!pedidaG && pedidaG.enlace === '#/proveedores?categorias=1'
+        && !pedidaG.descartable && /Vendo abonos/.test(pedidaG.detalle), JSON.stringify(pedidaG));
+      const SC = (id, body, frasco = G2.frasco) => pedir(frasco, `/api/proveedores/solicitudes-categoria/${id}`, { method: 'POST', body });
+      afirmar('M3.3: el empleado (sin proveedores.editar) no ve ni responde solicitudes; el proveedor tampoco (403)',
+        !(await pedir(E.frasco, '/api/notificaciones')).json.items.some(i => i.tipo === 'categoria_pedida') && (await pedir(E.frasco, '/api/proveedores/solicitudes-categoria')).status === 403
+        && (await SC(pide.json.id, { aprobar: true }, E.frasco)).status === 403 && (await SC(pide.json.id, { aprobar: true }, PC.frasco)).status === 403);
+      afirmar('M3.3: el gerente ve la solicitud pendiente con la empresa y quién la pidió', (await pedir(G2.frasco, '/api/proveedores/solicitudes-categoria')).json
+        .some(x => x.id === pide.json.id && x.empresa === cat0.empresa.nombre && x.categoria === ajena.nombre && x.pedida_por_nombre));
+      afirmar('M3.3: rechazar exige motivo, aprobar no lleva motivo (400) y una solicitud inexistente da 404', (await SC(pide.json.id, { aprobar: false })).status === 400
+        && (await SC(pide.json.id, { aprobar: true, motivo: 'Sí' })).status === 400 && (await SC(999999, { aprobar: true })).status === 404 && (await SC('abc', { aprobar: true })).status === 404);
+      const aprobada = await SC(pide.json.id, { aprobar: true });
+      afirmar('M3.3: el gerente la aprueba: la categoría pasa a la empresa y las dos cosas quedan en la auditoría', aprobada.status === 200 && aprobada.json.estado === 'aprobada'
+        && (await MC('GET')).json.mis_categorias.includes(ajena.id)
+        && (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" IN ('categoria_solicitada', 'categoria_aprobada') AND "AudEntId" = $1`, [cat0.empresa.id])).rowCount === 2, JSON.stringify(aprobada.json));
+      afirmar('M3.3: una solicitud ya respondida no se responde otra vez (409) y sale de la campana', (await SC(pide.json.id, { aprobar: false, motivo: 'Tarde' })).status === 409
+        && !(await pedir(G2.frasco, '/api/notificaciones')).json.items.some(i => i.id === `categoria_pedida:${pide.json.id}`));
+      const avisoSi = (await pedir(PC.frasco, '/api/notificaciones')).json.items.find(i => i.id === `categoria_respondida:${pide.json.id}`);
+      afirmar('M3.3: el proveedor recibe «Ya puedes usar la categoría…» y lo puede quitar', !!avisoSi && avisoSi.descartable && /Ya puedes usar/.test(avisoSi.titulo)
+        && (await pedir(PC.frasco, '/api/notificaciones/quitar', { method: 'POST', body: { id: avisoSi.id } })).status === 200, JSON.stringify(avisoSi));
+      // Rechazo con motivo; después la puede volver a pedir.
+      // EN: Rejection with a reason; it can be asked again later.
+      const ajena2 = cat0.categorias.find(c => !cat0.mis_categorias.includes(c.id) && c.id !== ajena.id);
+      const pide2 = await MC('POST', '/categorias', { categoria_id: ajena2.id });
+      const rechazo = await SC(pide2.json.id, { aprobar: false, motivo: '  No la manejamos con proveedores. ' });
+      const avisoNo = (await pedir(PC.frasco, '/api/notificaciones')).json.items.find(i => i.id === `categoria_respondida:${pide2.json.id}`);
+      afirmar('M3.3: el gerente la rechaza con motivo: el proveedor lo ve en su lista y en la campana, y la categoría no pasa', rechazo.status === 200
+        && rechazo.json.estado === 'rechazada' && (await MC('GET')).json.solicitudes.some(x => x.id === pide2.json.id && x.motivo === 'No la manejamos con proveedores.')
+        && /No aprobaron/.test(avisoNo?.titulo) && /No la manejamos/.test(avisoNo?.detalle) && !(await MC('GET')).json.mis_categorias.includes(ajena2.id), JSON.stringify(avisoNo));
+      const otraVez = await MC('POST', '/categorias', { categoria_id: ajena2.id });
+      afirmar('M3.3: tras un rechazo la puede volver a pedir', otraVez.status === 201 && otraVez.json.estado === 'pendiente');
+      // Si el vivero le agrega la categoría por otro camino, la pendiente queda aprobada sola.
+      // EN: If staff add the category some other way, the pending request is approved automatically.
+      const idsPrv = (await pedir(G2.frasco, '/api/proveedores')).json.find(x => x.id === cat0.empresa.id).categorias.map(c => c.id);
+      const conOtra = await pedir(G2.frasco, `/api/proveedores/${cat0.empresa.id}`, { method: 'PUT', body: { categorias: [...idsPrv, ajena2.id] } });
+      afirmar('M3.3: si el vivero le agrega la categoría desde la ficha, la solicitud pendiente queda aprobada', conOtra.status === 200
+        && (await MC('GET')).json.solicitudes.find(x => x.id === otraVez.json.id)?.estado === 'aprobada', JSON.stringify(conOtra.json).slice(0, 200));
+      await pedir(G2.frasco, `/api/proveedores/${cat0.empresa.id}`, { method: 'PUT', body: { categorias: idsPrv } });
       const nuevo = await MC('POST', '', { nombre: '  Bulto de  compost ', categoria_id: ajena.id, unidad_id: UNI.Bulto, precio: 25000, descripcion: 'Bulto de 40 kg' });
-      afirmar('5B.14: el proveedor crea un artículo de una categoría que NO tenía: se le agrega a su empresa', nuevo.status === 201 && nuevo.json.nombre === 'Bulto de compost' && nuevo.json.precio === 25000
-        && nuevo.json.categoria_nueva === true && (await MC('GET')).json.mis_categorias.includes(ajena.id), JSON.stringify(nuevo.json));
+      afirmar('5B.14: con la categoría aprobada, el proveedor crea el artículo', nuevo.status === 201 && nuevo.json.nombre === 'Bulto de compost' && nuevo.json.precio === 25000
+        && nuevo.json.categoria_nueva === false, JSON.stringify(nuevo.json));
       afirmar('5B.14: el precio queda tal cual (sin IVA ni ganancia) y el Inventario del vivero no cambia', (await ngDb.query('SELECT count(*)::int n FROM "Producto"')).rows[0].n === productosAntes);
       const mal = async (body, etiqueta, st = 400) => afirmar(`5B.14: validación: ${etiqueta} -> ${st}`, (await MC('POST', '', { nombre: 'Prueba Mal', categoria_id: ajena.id, unidad_id: UNI.Bulto, precio: 1000, ...body })).status === st);
       await mal({ precio: 0 }, 'precio cero'); await mal({ precio: -5 }, 'precio negativo'); await mal({ precio: '1000' }, 'precio como texto'); await mal({ precio: 10.555 }, 'precio con 3 decimales');
+      const enorme = await MC('POST', '', { nombre: 'Prueba Enorme', categoria_id: ajena.id, unidad_id: UNI.Bulto, precio: 99999999999 });
+      afirmar('M3.3: un precio enorme dice el tope real', enorme.status === 400 && /9\.999\.999\.999,99/.test(enorme.json?.error), enorme.json?.error);
       await mal({ unidad_id: 999999 }, 'unidad que no existe'); await mal({ unidad_id: 'Bulto' }, 'unidad escrita como texto'); await mal({ categoria_id: 999999 }, 'categoría inexistente'); await mal({ nombre: 'A' }, 'nombre de 1 letra');
       await mal({ stock: 5 }, 'campo que no existe (stock)'); await mal({ nombre: 'bulto de COMPOST' }, 'nombre repetido en su catálogo', 409);
       afirmar('5B.14: el proveedor NO crea categorías (no hay ruta para eso: 403)', (await pedir(PC.frasco, '/api/categorias', { method: 'POST', body: { nombre: 'Prueba Del Proveedor' } })).status === 403);
@@ -2507,8 +2690,8 @@ async function comoApp(c, db, sql) {
       afirmar('5B.14: la app no puede borrar artículos ni cambiar el historial de precios (permisos de la base)', !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "ProveedorArticulo"')).ok
         && !(await comoApp(cfg.negocio, cfg.negocio.database, 'UPDATE "ProveedorArticuloPrecio" SET "PrvArtPreNue" = 1')).ok && !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "ProveedorArticuloPrecio"')).ok);
       await MC('PUT', `/${art}`, { activo: true });
-      // Unidades de medida (6C): tabla paramétrica; se crean y se editan, no se desactivan ni se borran.
-      // EN: Units of measure (6C): parametric table; created and edited, never deactivated or deleted.
+      // Unidades de medida: tabla paramétrica; se crean y se editan, no se desactivan ni se borran.
+      // EN: Units of measure: parametric table; created and edited, never deactivated or deleted.
       {
         const U = (metodo, ruta = '', body, frasco = A.frasco) => pedir(frasco, `/api/unidades${ruta}`, { method: metodo, body });
         const lista = (await U('GET')).json;
@@ -2555,7 +2738,7 @@ async function comoApp(c, db, sql) {
       // EN: Bell: the company sees what the supplier did (not its own actions), and can dismiss it.
       const avisos = (await pedir(G2.frasco, '/api/notificaciones')).json.items.filter(i => i.tipo === 'catalogo');
       const nuevoAv = avisos.find(i => /^Nuevo artículo de/.test(i.titulo)), precioAv = avisos.find(i => /cambió un precio/.test(i.titulo));
-      afirmar('5B.14: campana del gerente: «Nuevo artículo de…» (con precio, unidad y categoría nueva) y «…cambió un precio»', !!nuevoAv && /\$25\.000 por bulto/.test(nuevoAv.detalle) && /categoría nueva/.test(nuevoAv.detalle)
+      afirmar('5B.14: campana del gerente: «Nuevo artículo de…» (con precio y unidad) y «…cambió un precio»', !!nuevoAv && /\$25\.000 por bulto/.test(nuevoAv.detalle)
         && !!precioAv && /antes \$25\.000, ahora \$27\.500/.test(precioAv.detalle) && !avisos.some(i => /Prueba Matera/.test(i.detalle)), JSON.stringify(avisos));
       afirmar('5B.14: el empleado no recibe esos avisos', !(await pedir(E.frasco, '/api/notificaciones')).json.items.some(i => i.tipo === 'catalogo'));
       const q = await pedir(G2.frasco, '/api/notificaciones/quitar', { method: 'POST', body: { id: nuevoAv.id } });
@@ -2604,7 +2787,8 @@ async function comoApp(c, db, sql) {
         && JSON.parse(aud.detalle).proveedores[1].includes(`${Z.nombre} («`) && JSON.parse(aud.detalle).proveedores[1].includes(`${X.nombre} («`), aud?.detalle);
       const nada = await PB('PUT', `/${pa.json.id}`, { ...base });
       afirmar('5B.15: sin enviar «proveedores» al editar, se conservan', nada.status === 200 && nada.json.proveedores.length === 2);
-      // Un artículo inactivo que no estaba enlazado no se puede enlazar. | EN: An inactive item not already linked cannot be linked.
+      // Un artículo inactivo que no estaba enlazado no se puede enlazar.
+      // EN: An inactive item not already linked cannot be linked.
       const artZ2 = (await pedir(G2.frasco, `/api/proveedores/${Z.id}/articulos`, { method: 'POST', body: { nombre: 'Prueba Planta A (otra)', categoria_id: X.categoria_id, unidad_id: UNI.Unidad, precio: 7000 } })).json;
       await pedir(G2.frasco, `/api/proveedores/${Z.id}/articulos/${artZ2.id}`, { method: 'PUT', body: { activo: false } });
       const artOff = await PB('PUT', `/${pa.json.id}`, { ...base, proveedores: [{ proveedor_id: X.id, articulo_id: artX.json.id }, { proveedor_id: Z.id, articulo_id: artZ2.id }] });
@@ -2616,8 +2800,8 @@ async function comoApp(c, db, sql) {
       const quitarCat = await pedir(G2.frasco, `/api/proveedores/${Z.id}`, { method: 'PUT', body: { categorias: [Z.categoria_id, ...catsZ.filter(c => c !== Z.categoria_id)] } });
       afirmar('5B.15: a Z no se le quita la categoría de un producto que suministra', quitarCat.status === 400 && /producto/.test(quitarCat.json?.error), quitarCat.json?.error);
 
-      // 6C.1: el proveedor sin artículo enlazado recibe uno hecho con el producto.
-      // EN: 6C.1: a supplier without a linked item gets one made from the product.
+      // El proveedor sin artículo enlazado recibe uno hecho con el producto.
+      // EN: A supplier without a linked item gets one made from the product.
       const artDe = nombre => ngDb.query(`SELECT a."PrvArtId" AS art, a."PrvArtCatId" AS cat, a."PrvArtDes" AS des, a."PrvArtPreUni"::float AS pre, m."UniMedNom" AS uni
         FROM "ProveedorArticulo" a JOIN "UnidadMedida" m ON m."UniMedId" = a."PrvArtUniMedId" WHERE a."PrvArtPrvId" = $1 AND a."PrvArtNom" = $2`, [X.id, nombre]).then(r => r.rows[0]);
       const auto = await PB('POST', '', { ...base, nombre: 'Prueba Catálogo Auto', descripcion: 'Planta de prueba para el catálogo', precio_base: 12345, costo_transporte: 500, proveedores: [{ proveedor_id: X.id }] });
@@ -2801,8 +2985,8 @@ async function comoApp(c, db, sql) {
 
     console.log('\n── Resiliencia: si identidad se cae ──');
     hijos[0].kill(); await pausa(800);
-    // 6J: se prefiere la seguridad: sin identidad no se puede comprobar la sesión y se pide entrar de nuevo.
-    // EN: 6J: security first: without identity the session cannot be checked, so log in again.
+    // Se prefiere la seguridad: sin identidad no se puede comprobar la sesión y se pide entrar de nuevo.
+    // EN: Security first: without identity the session cannot be checked, so log in again.
     const caida = await pedir(G2.frasco, '/api/productos');
     afirmar('6J: con identidad caída, la sesión no se puede comprobar: 401 y se pide entrar de nuevo', caida.status === 401 && caida.json?.codigo === 'IDENTIDAD_NO_DISPONIBLE', JSON.stringify(caida.json));
     afirmar('...pero iniciar sesión da un 502 claro, sin colgarse', (await pedir(null, '/api/auth/login', { method: 'POST', body: { email: 'a@b.co', password: 'x' } })).status === 502);
@@ -2813,7 +2997,7 @@ async function comoApp(c, db, sql) {
         const ids = (await idDb.query(`SELECT "CueId" FROM "Cuenta" WHERE "CueEma" LIKE 'test-%@vivero.test'`)).rows.map(r => r.id);
         await idDb.query(`DELETE FROM "BitacoraSeguridad" WHERE "BitSegCreEn" >= $1 AND ("BitSegTip" IN ('login_fallido','bloqueo') OR "BitSegEmaInt" LIKE 'test-%@vivero.test')`, [inicio]);
         await idDb.query('DELETE FROM "Sesion" WHERE "SesCueId" = ANY($1)', [ids]);
-        // Solicitudes de permisos (6B) de las cuentas de prueba. | EN: Permission requests (6B) of test accounts.
+        // Solicitudes de permisos de las cuentas de prueba. | EN: Permission requests of test accounts.
         await idDb.query('DELETE FROM "SolicitudPermiso" WHERE "SolPrmCrePor" = ANY($1) OR "SolPrmResPor" = ANY($1)', [ids]);
         await idDb.query('DELETE FROM "Cuenta" WHERE "CueId" = ANY($1)', [ids]);
         // Cuentas de empresa de prueba. | EN: Test company accounts.

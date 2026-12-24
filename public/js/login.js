@@ -9,8 +9,8 @@ aplicarMarca('Ingreso del personal');
 const formulario = document.getElementById('form'), err = document.getElementById('err'), boton = document.getElementById('submit');
 const email = document.getElementById('email'), pass = document.getElementById('password');
 
-// 6G: al volver de recuperar la contraseña. | EN: Back from recovering the password.
-// 6J: la sesión se cerró por inactividad. | EN: 6J: the session closed after inactivity.
+// Al volver de recuperar la contraseña. | EN: Back from recovering the password.
+// La sesión se cerró por inactividad. | EN: The session closed after inactivity.
 {
   const q = new URLSearchParams(location.search), aviso = document.getElementById('aviso');
   const texto = q.get('clave') === 'cambiada' ? 'Contraseña cambiada. Entra con la nueva.'
@@ -37,14 +37,14 @@ function entrarAlSistema(aviso = null) {
     // Un aviso para mostrar al llegar (p. ej. se usó un código de respaldo). | EN: A notice to show on arrival.
     if (aviso) sessionStorage.setItem('aviso:ingreso', aviso);
   } catch {   /* Sin almacenamiento. | EN: No storage. */ }
-  // 6J: vuelve a la pantalla donde se cerró la sesión. | EN: 6J: back to the screen where the session closed.
+  // Vuelve a la pantalla donde se cerró la sesión. | EN: Back to the screen where the session closed.
   let volver = '';
   try { volver = sessionStorage.getItem('volver') || ''; sessionStorage.removeItem('volver'); } catch {   /* Sin almacenamiento. | EN: No storage. */ }
   location.replace('/app.html' + (/^#\/[\w/?=&%.-]*$/.test(volver) ? volver : ''));
 }
 
-// Un paso a la vez: el ingreso, el código, la configuración o los códigos de respaldo (6I).
-// EN: One step at a time: login, code, set-up or backup codes (6I).
+// Un paso a la vez: el ingreso, el código, la configuración o los códigos de respaldo.
+// EN: One step at a time: login, code, set-up or backup codes.
 const $ = s => document.querySelector(s);
 const mostrar = id => ['#form', '#f-codigo', '#f-configurar', '#listo'].forEach(x => { $(x).hidden = x !== id; });
 const ocupado = (b, si, texto) => { b.disabled = si; b.innerHTML = si ? `<span class="spinner"></span> ${esc(texto)}` : esc(texto); };
@@ -57,12 +57,20 @@ function volver(mensaje = '') {
   pass.value = ''; pass.focus();
 }
 document.querySelectorAll('[data-volver]').forEach(b => b.addEventListener('click', () => volver()));
-// El paso pendiente venció o se gastaron sus intentos: de vuelta a la contraseña. | EN: Challenge gone: back to password.
+// El paso pendiente venció o se gastaron sus intentos: de vuelta a la contraseña.
+// EN: Challenge gone: back to password.
 const vencido = ex => ex.datos?.codigo === 'DESAFIO';
 
+// Al cambiar los datos, el error anterior ya no aplica. | EN: Once the data changes, the previous error no longer applies.
+formulario.addEventListener('input', () => { err.hidden = true; });
 formulario.addEventListener('submit', async e => {
   e.preventDefault();
-  err.hidden = true; boton.disabled = true;
+  err.hidden = true;
+  // Vacíos: se dice qué falta y el foco va al primero (el correo antes que la contraseña).
+  // EN: Empty: say what is missing and focus the first one (email before password).
+  const faltan = [[email, 'tu correo'], [pass, 'tu contraseña']].filter(([c]) => !c.value.trim());
+  if (faltan.length) return fallo(err, `Escribe ${faltan.map(([, t]) => t).join(' y ')}.`, faltan[0][0]);
+  boton.disabled = true;
   boton.innerHTML = '<span class="spinner"></span> Ingresando…';
   try {
     const r = await api('/auth/login', { method: 'POST', body: { email: email.value, password: pass.value } });
@@ -76,7 +84,7 @@ formulario.addEventListener('submit', async e => {
   }
 });
 
-// ── 6I: el código ── | EN: ── 6I: the code ──
+// ── El código ── | EN: ── The code ──
 let conRespaldo = false;
 function modoRespaldo(si) {
   conRespaldo = si;
@@ -115,7 +123,7 @@ $('#f-codigo').addEventListener('submit', async e => {
   }
 });
 
-// ── 6I: configurarla al entrar ── | EN: ── 6I: set-up at login ──
+// ── Configurarla al entrar ── | EN: ── Set-up at login ──
 let correoCuenta = '';
 async function configurar() {
   mostrar('#f-configurar');
@@ -156,5 +164,5 @@ $('#b-entrar').addEventListener('click', () => entrarAlSistema());
 // Cuentas de demostración: solo se muestran en un equipo local. | EN: Demo accounts: only shown on a local machine.
 if (['localhost', '127.0.0.1'].includes(location.hostname)) {
   const demo = document.getElementById('demo'); demo.hidden = false;
-  demo.querySelectorAll('button').forEach(b => b.onclick = () => { email.value = b.dataset.email; pass.value = 'Vivero2026!'; pass.focus(); });
+  demo.querySelectorAll('button').forEach(b => b.onclick = () => { email.value = b.dataset.email; pass.value = 'Vivero2026!'; err.hidden = true; pass.focus(); });
 }

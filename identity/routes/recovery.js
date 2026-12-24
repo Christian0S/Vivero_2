@@ -1,8 +1,8 @@
-// «Olvidé mi contraseña» (6G), rutas públicas (el negocio las expone en /api/auth/*):
-//   POST /olvide: pide el enlace. Siempre responde lo mismo, exista o no la cuenta; el correo sale después de responder.
+// «Olvidé mi contraseña», rutas públicas (el negocio las expone en /api/auth/*):
+// POST /olvide: pide el enlace. Siempre responde lo mismo, exista o no la cuenta; el correo sale después de responder.
 //   POST /recuperacion/abrir: con el enlace, las 3 preguntas que le tocaron.
 //   POST /recuperacion/completar: las 3 respuestas y la contraseña nueva. 5 fallos detienen la recuperación.
-// EN: «Forgot my password» (6G), public routes: request the link (same answer always), open it, complete it.
+// EN: «Forgot my password», public routes: request the link (same answer always), open it, complete it.
 const express = require('express');
 const db = require('../db');
 const { hash, validarNueva } = require('../lib/password');
@@ -93,9 +93,9 @@ r.post('/recuperacion/completar', async (req, res) => {
     return true;
   });
   if (!usado) return res.status(400).json(ENLACE_MALO);
-  // Cierra todas sus sesiones: entra de nuevo con la contraseña nueva. Los equipos de confianza (6I) se olvidan; la
+  // Cierra todas sus sesiones: entra de nuevo con la contraseña nueva. Los equipos de confianza se olvidan; la
   // verificación en dos pasos sigue: recuperar la contraseña no la salta.
-  // EN: Closes all sessions and forgets trusted devices (6I); two-step verification stays.
+  // EN: Closes all sessions and forgets trusted devices; two-step verification stays.
   await S.revocarCuenta(db, x.cuenta_id);
   await require('../lib/two-factor').olvidarEquipos(db, x.cuenta_id);
   await evento(db, req, { cuentaId: x.cuenta_id, email: x.email, tipo: 'recuperacion_completada' });

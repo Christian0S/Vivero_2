@@ -1,6 +1,6 @@
-// Menú configurable (6E): lee lo guardado (MenuGrupo y MenuPantalla), lo junta con las pantallas del código
+// Menú configurable: lee lo guardado (MenuGrupo y MenuPantalla), lo junta con las pantallas del código
 // (shared/screens.js), valida lo que manda la pantalla Menú y describe los cambios para la auditoría.
-// EN: Configurable menu (6E): reads the stored layout, merges it with the screens defined in code, validates what the
+// EN: Configurable menu: reads the stored layout, merges it with the screens defined in code, validates what the
 // Menu screen sends and describes the changes for the audit log.
 const crypto = require('crypto');
 const { PANTALLAS, POR_RUTA, GRUPOS_INICIALES } = require('../shared/screens');
@@ -117,7 +117,8 @@ function diferencias(antes, despues) {
   const movidas = PANTALLAS.map(p => p.ruta).filter(r => String(da.get(r)?.id ?? '') !== String(dd.get(r)?.id ?? ''))
     .map(r => `${titulo(r)}: ${da.get(r)?.nombre ?? 'Arriba'} → ${dd.get(r)?.nombre ?? 'Arriba'}`);
   if (movidas.length) d.pantallas_movidas = movidas;
-  // Grupos cuyas pantallas (las que siguen ahí) cambiaron de orden. | EN: Groups whose remaining screens were reordered.
+  // Grupos cuyas pantallas (las que siguen ahí) cambiaron de orden.
+  // EN: Groups whose remaining screens were reordered.
   const listas = l => [['', null, l.arriba], ...l.grupos.map(g => [String(g.id), g, g.pantallas])];
   const previas = new Map(listas(antes).map(([k, , p]) => [k, p]));
   const reordenados = listas(despues).filter(([k, , p]) => {
@@ -128,4 +129,4 @@ function diferencias(antes, despues) {
   return Object.keys(d).length ? d : null;
 }
 
-module.exports = { leer, version, componer, configuracion, validar, diferencias, MAX_GRUPOS };
+module.exports = { leer, version, componer, configuracion, validar, diferencias };

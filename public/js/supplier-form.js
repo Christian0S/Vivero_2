@@ -60,7 +60,7 @@ export function formularioProveedor({ p = {}, opciones, propio = false, alGuarda
   const pintarRepetido = () => {
     const caja = $('#v-repetido'), mismo = $('#v-mismo').checked;
     const lineas = [['El teléfono', res.tel], ['El WhatsApp', mismo ? null : res.wa]].filter(([, r]) => r?.proveedores?.length)
-      .map(([k, r]) => `<li>${k} <b>${esc(formatoTel(r.numero))}</b> también lo tiene ${r.proveedores.map(x => `<b>${esc(x.nombre)}</b> (${esc(x.campo)}${x.activo === false ? ', inactivo' : ''})`).join(', ')}.</li>`);
+      .map(([k, r]) => `<li>${k} <b>${esc(formatoTel(r.numero))}</b> también ${r.proveedores.length > 1 ? 'lo tienen' : 'lo tiene'} ${r.proveedores.map(x => `<b>${esc(x.nombre)}</b> (${esc(x.campo)}${x.activo === false ? ', inactivo' : ''})`).join(', ')}.</li>`);
     if (lineas.length) caja.innerHTML = `<b>${icon('alert')} Número repetido</b><ul>${lineas.join('')}</ul><span>Cada empresa debe tener sus propios números: deja aquí los de ${esc(p.nombre)}.</span>`;
     else caja.innerHTML = `<b>${icon('check')} Listo: los números ya no se repiten.</b> <span>Guarda los cambios para quitar la marca «Número repetido».</span>`;
     caja.classList.toggle('ok', !lineas.length); caja.hidden = false;

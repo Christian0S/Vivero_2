@@ -45,4 +45,4 @@ const esE164 = v => typeof v === 'string' && E164.test(v);
 // EN: WhatsApp needs a mobile; checked in Colombia (landlines start with 60), allowed elsewhere.
 const puedeWhatsapp = e164 => esE164(e164) && (!e164.startsWith('+' + PAIS) || CELULAR_CO.test(e164));
 
-module.exports = { normalizar, esE164, puedeWhatsapp, E164 };
+module.exports = { normalizar, puedeWhatsapp };

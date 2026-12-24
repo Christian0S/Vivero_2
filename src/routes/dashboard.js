@@ -42,7 +42,8 @@ module.exports = ({ negocio }) => {
         LEFT JOIN "Categoria" c ON c."CatId" = v."PrvCatId"
         ORDER BY d."PrvDesPro" DESC, d."PrvDesCan" DESC LIMIT 5`),
     ]);
-    // Calificaciones y mejores proveedores: solo con su permiso. | EN: Ratings and top suppliers: only with the permission.
+    // Calificaciones y mejores proveedores: solo con su permiso.
+    // EN: Ratings and top suppliers: only with the permission.
     res.json({ rol: req.usuario.rol, externo: false,
       kpis: { productos: productos.n, bajoStock: bajo.n, proveedores: proveedores.n, ordenesAbiertas: abiertas.n },
       ordenesPorEstado: porEstado, bajoStock: lista, topProveedores: tiene(req.usuario, 'proveedores.calificaciones') ? top : null });

@@ -1,4 +1,4 @@
-// Control de permisos propios (6B). Quien se da permisos a su propio rol, o da «Aprobar permisos» a cualquier rol, no
+// Control de permisos propios. Quien se da permisos a su propio rol, o da «Aprobar permisos» a cualquier rol, no
 // los recibe de inmediato: queda una solicitud que aprueba otra persona con «Aprobar permisos». El Administrador queda
 // fuera de la regla (ya tiene todos los permisos y siempre hay al menos uno activo).
 // Puede aprobar quien tenga el permiso desde hace los días de Parámetros (30 al empezar), sin cambio de rol en ese
@@ -27,7 +27,8 @@ async function diasParaAprobar(req) {
   } catch { return DIAS_POR_DEFECTO; }
 }
 
-// Cuentas activas con «Aprobar permisos» y desde cuándo lo tienen (lo último entre su rol actual y el permiso en ese rol).
+// Cuentas activas con «Aprobar permisos» y desde cuándo lo tienen (lo último entre su rol actual y el permiso en ese
+// rol).
 // EN: Active accounts holding «Aprobar permisos» and since when (latest of current role and the grant to that role).
 async function poseedores(db) {
   const roles = await S.rolesConPermiso(db, APROBAR);

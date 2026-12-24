@@ -1,8 +1,8 @@
-// Sesión validada en cada acción (6J). Antes de cada petición con sesión, el negocio le pregunta a identidad si la
+// Sesión validada en cada acción. Antes de cada petición con sesión, el negocio le pregunta a identidad si la
 // sesión del token sigue viva: una sesión cerrada (por inactividad, al salir o desde Usuarios) o una cuenta desactivada
 // se cortan al instante. Si identidad no responde, se pide entrar de nuevo: se prefiere la seguridad.
 // Los minutos sin actividad viven en Parámetros → Seguridad; viajan a identidad en la cabecera X-Minutos-Inactividad.
-// EN: Session checked on every action (6J). Before each request with a session, business asks identity whether the
+// EN: Session checked on every action. Before each request with a session, business asks identity whether the
 // token's session is still alive. If identity does not answer, the person logs in again (security first).
 const base = () => process.env.IDENTIDAD_URL || 'http://127.0.0.1:3001';
 const MINUTOS = { porDefecto: 10, min: 5, max: 120 };
@@ -24,8 +24,16 @@ async function minutos() {
 }
 const cabecera = async () => ({ 'x-minutos-inactividad': String(await minutos()) });
 
+// Con la contraseña temporal sin cambiar solo se puede lo que necesita la ventana que obliga a cambiarla: el perfil,
+// el menú, las notificaciones, la sesión y ver archivos (la foto). El cambio en sí va a identidad.
+// EN: With a pending temporary password only what the forced-change dialog needs is allowed.
+const CON_CLAVE_TEMPORAL = { GET: ['/api/me', '/api/menu', '/api/notificaciones', '/api/sesion', '/api/archivos'], POST: ['/api/sesion'] };
+const permitidaConClaveTemporal = req => (CON_CLAVE_TEMPORAL[req.method] || []).includes(req.baseUrl);
+
 // Comprobación para shared/auth.js. | EN: Check for shared/auth.js.
 async function comprobar(req, usuario, token) {
+  if (usuario.debeCambiarClave && !permitidaConClaveTemporal(req))
+    return { ok: false, status: 403, error: 'Primero cambia tu contraseña temporal', codigo: 'DEBE_CAMBIAR_CLAVE' };
   let r;
   try {
     r = await fetch(base() + '/interno/sesion', { headers: { Authorization: `Bearer ${token}`, ...(await cabecera()) }, signal: AbortSignal.timeout(5000) });

@@ -13,7 +13,7 @@ const COLUMNAS = {
     cuenta: { id: 'CueId', email: 'CueEma', password_hash: 'CuePas', rol: 'CueRolNom', activo: 'CueAct', creada_en: 'CueCreEn', ultimo_acceso: 'CueUltAcc', debe_cambiar_clave: 'CueDebCamCla', rol_desde: 'CueRolDes' },
     rol: { nombre: 'RolNom', descripcion: 'RolDes', etiqueta: 'RolEti', padre: 'RolPadNom', externo: 'RolExt', base: 'RolBas', activo: 'RolAct',
       creado_en: 'RolCreEn', creado_por: 'RolCrePor', actualizado_en: 'RolActEn', actualizado_por: 'RolActPor', exige_dos_pasos: 'RolExiDosPas' },
-    // 6I: verificación en dos pasos. | EN: 6I: two-step verification.
+    // Verificación en dos pasos. | EN: Two-step verification.
     verificacion_dos_pasos: { id: 'VerDosId', cuenta_id: 'VerDosCueId', secreto: 'VerDosSec', creada_en: 'VerDosCreEn', activada_en: 'VerDosActEn', ultimo_paso: 'VerDosUltPas',
       retirada_en: 'VerDosRetEn', retirada_por: 'VerDosRetPor', motivo: 'VerDosRetMot' },
     codigo_respaldo: { id: 'CodResId', verificacion_id: 'CodResVerDosId', huella: 'CodResHue', creado_en: 'CodResCreEn', usado_en: 'CodResUsaEn', retirado_en: 'CodResRetEn' },
@@ -50,6 +50,8 @@ const COLUMNAS = {
     proveedor_articulo_precio: { id: 'PrvArtPreId', articulo_id: 'PrvArtPrePrvArtId', antes: 'PrvArtPreAnt', despues: 'PrvArtPreNue', cuenta_id: 'PrvArtPreCueId', creado_en: 'PrvArtPreCreEn' },
     abastecimiento: { id: 'AbaId', producto_id: 'AbaProId', proveedor_id: 'AbaPrvId', articulo_id: 'AbaPrvArtId', activo: 'AbaAct', creado_en: 'AbaCreEn', creado_por: 'AbaCrePor', actualizado_en: 'AbaActEn', actualizado_por: 'AbaActPor' },
     proveedor_categoria: { proveedor_id: 'PrvCatPrvId', categoria_id: 'PrvCatCatId' },
+    solicitud_categoria: { id: 'SolCatId', proveedor_id: 'SolCatPrvId', categoria_id: 'SolCatCatId', nota: 'SolCatNot', estado: 'SolCatEst',
+      creada_por: 'SolCatCrePor', creada_en: 'SolCatCreEn', respondida_por: 'SolCatResPor', respondida_en: 'SolCatResEn', motivo: 'SolCatMot' },
     plantilla_mensaje: { id: 'PlaMenId', nombre: 'PlaMenNom', uso: 'PlaMenUso', texto: 'PlaMenTex', activo: 'PlaMenAct', creado_en: 'PlaMenCreEn', creado_por: 'PlaMenCrePor', actualizado_en: 'PlaMenActEn', actualizado_por: 'PlaMenActPor' },
     contacto_proveedor: { id: 'ConPrvId', proveedor_id: 'ConPrvPrvId', medio: 'ConPrvMed', fecha: 'ConPrvFec', persona_id: 'ConPrvPrvConId', nota: 'ConPrvNot', plantilla_id: 'ConPrvPlaMenId', plantilla: 'ConPrvPla',
       producto_id: 'ConPrvProId', producto: 'ConPrvPro', texto: 'ConPrvTex', creado_en: 'ConPrvCreEn', creado_por: 'ConPrvCrePor', anulado_en: 'ConPrvAnuEn', anulado_por: 'ConPrvAnuPor', anulado_motivo: 'ConPrvAnuMot' },

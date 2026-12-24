@@ -9,6 +9,22 @@ const DOC = /^[A-Za-z0-9.\-]{3,30}$/;
 // Texto obligatorio: devuelve el texto recortado o null si no cumple.
 // EN: Required text: returns the trimmed text, or null if invalid.
 const texto = (v, min, max) => (typeof v === 'string' && v.trim().length >= min && v.trim().length <= max ? v.trim() : null);
+// Nombre o apellidos de una persona: espacios de más fuera y mayúsculas arregladas solo donde se ven mal: todo en
+// mayúsculas («ANTONIO»), todo en minúsculas («antonio») o dos mayúsculas al empezar («ANtonio»). «McDonald» y
+// «de la Cruz» quedan como se escribieron (las partículas en minúscula, salvo al comienzo).
+// EN: A person's name: extra spaces removed and capitals fixed only where they look wrong; «McDonald» stays as is.
+const PARTICULAS = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'e']);
+const nombrePersona = (v, min, max) => {
+  const t = texto(v, min, max);
+  if (t === null) return null;
+  return t.replace(/\s+/g, ' ').split(' ').map((palabra, i) => palabra.split(/(?=[-'’])|(?<=[-'’])/).map(p => {
+    if (!/\p{L}/u.test(p)) return p;
+    const minus = p.toLocaleLowerCase('es-CO');
+    if (i > 0 && PARTICULAS.has(minus) && p === minus) return p;
+    const mal = p === minus || (p === p.toLocaleUpperCase('es-CO') && p.length > 1) || /^\p{Lu}{2,}\p{Ll}/u.test(p);
+    return mal ? minus.charAt(0).toLocaleUpperCase('es-CO') + minus.slice(1) : p;
+  }).join('')).join(' ');
+};
 // Texto opcional: '' si viene vacío, null si es inválido. | EN: Optional text: '' when empty, null when invalid.
 const opcional = (v, max) => (v == null || v === '' ? '' : (typeof v === 'string' && v.trim().length <= max ? v.trim() : null));
 
@@ -48,4 +64,4 @@ function numeroDoc(v, tipo) {
   return DOC.test(n) ? n : { error: 'El número de documento no es válido (letras, números, puntos y guiones)' };
 }
 
-module.exports = { TIPOS_DOC, EMAIL, texto, opcional, telefono, whatsapp, correo, tipoDoc, numeroDoc };
+module.exports = { nombrePersona, TIPOS_DOC, EMAIL, texto, opcional, telefono, whatsapp, correo, tipoDoc, numeroDoc };

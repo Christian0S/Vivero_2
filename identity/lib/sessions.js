@@ -23,7 +23,8 @@ function quitarCookies(res) { res.clearCookie('access', { path: '/' }); res.clea
 // no da permisos y un permiso retirado no se da a nadie.
 // EN: The administrator always has ALL current permissions (including future ones). A general permission («full
 // control» of a screen) grants every current action of its group. Fixed rule: external roles only get portal
-// permissions and internal ones only main-app ones. A deactivated role grants nothing; retired permissions go to nobody.
+// permissions and internal ones only main-app ones. A deactivated role grants nothing; retired permissions go to
+// nobody.
 async function permisosDe(db, rol) {
   const filas = await db.all(`SELECT p."PrmCod" AS permiso FROM "Permiso" p JOIN "Rol" r ON r."RolNom" = $1 AND r."RolAct"
     WHERE p."PrmAct" AND (r."RolNom" = $2 OR (EXISTS (SELECT 1 FROM "RolPermiso" rp JOIN "Permiso" q ON q."PrmCod" = rp."RolPrmPrmCod" AND q."PrmAct"
@@ -40,14 +41,15 @@ async function rolesConPermiso(db, permiso) {
   for (const r of roles) if ((await permisosDe(db, r.nombre)).includes(permiso)) con.push(r.nombre);
   return con;
 }
-// El token lleva el nombre visible del rol, si es externo y su sesión (familia, 6J).
-// EN: The token carries the role's visible name, whether it is external and its session (family, 6J).
+// El token lleva el nombre visible del rol, si es externo y su sesión (familia).
+// EN: The token carries the role's visible name, whether it is external and its session (family).
 async function emitirAcceso(db, u, familia) {
   const r = await db.get('SELECT "RolEti", "RolExt" FROM "Rol" WHERE "RolNom" = $1', [u.rol]);
   return firmarAcceso({ id: u.id, email: u.email, rol: u.rol, rolNombre: r?.etiqueta || u.rol, externo: !!r?.externo,
     permisos: await permisosDe(db, u.rol), debeCambiarClave: u.debe_cambiar_clave, sesion: familia });
 }
-// Devuelve el token de renovación y la familia (la sesión). | EN: Returns the refresh token and the family (the session).
+// Devuelve el token de renovación y la familia (la sesión).
+// EN: Returns the refresh token and the family (the session).
 async function iniciarFamilia(db, cuentaId, req) {
   const token = nuevoToken(), familia = crypto.randomUUID();
   await db.run(`INSERT INTO "Sesion"("SesCueId", "SesFam", "SesRefHue", "SesFamIni", "SesExpEn", "SesIp", "SesAge")

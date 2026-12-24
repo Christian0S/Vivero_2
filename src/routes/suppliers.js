@@ -1,5 +1,6 @@
-// Proveedores. Un permiso por acción: proveedores.ver (incluye la calificación, que es INTERNA), .crear, .editar (datos,
-// logo y artículos del catálogo) y .desactivar (y activar); proveedores.total los da todos.
+// Proveedores. Un permiso por acción: proveedores.ver (incluye la calificación, que es INTERNA), .crear, .editar
+// (datos, logo, artículos del catálogo y solicitudes de categoría) y .desactivar (y activar); proveedores.total los
+// da todos.
 // EN: Suppliers. One permission per action: ver (includes the INTERNAL rating), crear, editar (data, logo, catalog
 // items) and desactivar; proveedores.total grants them all.
 const express = require('express');
@@ -7,6 +8,7 @@ const { exigirSesion, exigirPermiso, tiene } = require('../../shared/auth');
 const V = require('../../shared/validation');
 const U = require('../supplier-utils');
 const A = require('../items');   // Catálogo del proveedor. | EN: Supplier catalog.
+const S = require('../category-requests');
 
 module.exports = ({ negocio }) => {
   const r = express.Router();
@@ -22,7 +24,9 @@ module.exports = ({ negocio }) => {
         (SELECT nullif(trim(coalesce(f."PerNom", '') || ' ' || coalesce(f."PerApe", '')), '') FROM "Perfil" f WHERE f."PerCueId" = p."PrvInaPor") AS inactivo_quien, p."PrvCiu", p."PrvTel", p."PrvWha", p."PrvCor", c."CatNom" AS categoria, d."PrvDesPro" AS promedio, d."PrvDesCan" AS calificaciones, ${U.CATEGORIAS},
         '/img/' || p."PrvLogArc" AS logo_url,
         (SELECT count(*)::int FROM "Abastecimiento" a JOIN "Producto" x ON x."ProId" = a."AbaProId" WHERE a."AbaPrvId" = p."PrvId" AND a."AbaAct" AND x."ProAct") AS productos,
-        EXISTS (SELECT 1 FROM "Proveedor" o WHERE o."PrvId" <> p."PrvId" AND (o."PrvTel" IN (p."PrvTel", p."PrvWha") OR o."PrvWha" IN (p."PrvTel", p."PrvWha"))) AS numero_repetido
+        EXISTS (SELECT 1 FROM "Proveedor" o WHERE o."PrvId" <> p."PrvId" AND (o."PrvTel" IN (p."PrvTel", p."PrvWha") OR o."PrvWha" IN (p."PrvTel", p."PrvWha"))) AS numero_repetido,
+        EXISTS (SELECT 1 FROM "Perfil" f WHERE f."PerTel" IN (p."PrvTel", p."PrvWha") AND f."PerCueId" IS DISTINCT FROM p."PrvCueId" AND f."PerCueId" IS DISTINCT FROM p."PrvTitCueId"
+          AND NOT EXISTS (SELECT 1 FROM "ProveedorContacto" k WHERE k."PrvConPrvId" = p."PrvId" AND k."PrvConCueId" = f."PerCueId")) AS numero_de_usuario
         ${editor ? ', p."PrvTipDoc", p."PrvNumDoc", p."PrvPai", p."PrvDir", p."PrvCatId"' : ''}
       FROM "Proveedor" p
       LEFT JOIN "Categoria" c ON c."CatId" = p."PrvCatId"
@@ -40,6 +44,16 @@ module.exports = ({ negocio }) => {
         UNION ALL SELECT "PrvArtCatId", count(*) FROM "ProveedorArticulo" WHERE "PrvArtPrvId" = $1 AND "PrvArtAct" GROUP BY 1) x GROUP BY categoria_id`, [id]) : [];
     res.json({ categorias: await negocio.all('SELECT "CatId", "CatNom" FROM "Categoria" WHERE "CatAct" ORDER BY "CatNom"'), tiposDoc: V.TIPOS_DOC, unidades: await A.unidades(negocio),
       enUso: Object.fromEntries(enUso.map(x => [x.categoria_id, x.n])) });
+  });
+
+  // Categorías que piden los proveedores: las ve y responde quien edita proveedores.
+  // EN: Categories requested by suppliers: listed and answered by supplier editors.
+  r.get('/solicitudes-categoria', exigirPermiso('proveedores.editar'), async (req, res) => res.json(await S.pendientes(negocio)));
+  r.post('/solicitudes-categoria/:sid', exigirPermiso('proveedores.editar'), async (req, res) => {
+    const id = idValido(req.params.sid);
+    const out = id ? await S.responder(negocio, req, id, req.body || {}) : { status: 404, error: 'La solicitud no existe' };
+    if (out.error) return res.status(out.status).json({ error: out.error });
+    res.json(out.fila);
   });
 
   // Productos del inventario que suministra el proveedor (para su ficha; puede haber otros proveedores).

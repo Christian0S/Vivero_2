@@ -12,7 +12,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
   // Cada botón según su permiso. | EN: Each button by its permission.
   const puede = p => usuario.permisos.includes(p);
   const puedeCrear = puede('proveedores.crear'), puedeEditar = puede('proveedores.editar'), puedeDesactivar = puede('proveedores.desactivar');
-  const puedeContactar = puede('proveedores.contactar');   // WhatsApp y «Anotar contacto». | EN: WhatsApp and «Anotar contacto».
+  const puedeContactar = puede('proveedores.contactar');   // WhatsApp y «Anotar contacto». | EN: WhatsApp, notes.
   let [data, categorias] = await Promise.all([api('/proveedores'), api('/categorias').catch(() => [])]);
   if (!vivo()) return;
   // Un proveedor puede tener varias categorías. | EN: A supplier may have several categories.
@@ -31,6 +31,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
   const cats = [...porId.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
   const st = { q: '' };
   root.innerHTML = `<div class="page-head"><div><h1>Proveedores</h1><p id="count"></p></div>${puedeCrear ? '<button class="btn primary" id="nuevo" type="button">Nuevo proveedor</button>' : ''}</div>
+    <section class="card card-pad sol-cat" id="sol-cat" tabindex="-1" hidden></section>
     <div class="toolbar"><input class="input" id="q" type="search" placeholder="Buscar por nombre o ciudad…" aria-label="Buscar">
       <div id="f-cat"></div><div id="estados"></div></div>
     <div class="grid cards" id="list"></div>`;
@@ -41,7 +42,8 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
   // En el computador no se «llama»: el número se muestra y, al pulsarlo, se copia.
   // EN: Desktops cannot «call»: the number is shown and copied on click.
   const numero = p => p.telefono
-    ? `<button class="copiable" type="button" data-copiar="${esc(p.telefono)}" title="Copiar teléfono">${esc(formatoTel(p.telefono))}</button>${!p.whatsapp ? ' <span class="badge">Sin WhatsApp</span>' : ''}${p.numero_repetido ? ' <span class="badge warn" title="Otro proveedor tiene el mismo teléfono o WhatsApp. Edítalo y deja el número de esta empresa.">Número repetido</span>' : ''}`
+    ? `<button class="copiable" type="button" data-copiar="${esc(p.telefono)}" title="Copiar teléfono">${esc(formatoTel(p.telefono))}</button>${!p.whatsapp ? ' <span class="badge">Sin WhatsApp</span>' : ''}${p.numero_repetido ? ' <span class="badge warn" title="Otro proveedor tiene el mismo teléfono o WhatsApp. Edítalo y deja el número de esta empresa.">Número repetido</span>' : ''}${p.numero_de_usuario
+      ? ' <span class="badge warn" title="Un usuario que no es de esta empresa tiene el mismo número. Revisa que no sea un duplicado.">Número de un usuario</span>' : ''}`
     : '<span class="muted">Sin teléfono</span>';
   // Acciones con íconos (con globo de ayuda) para ahorrar espacio en la tarjeta.
   // EN: Icon actions (with tooltips) to save space on the card.
@@ -187,7 +189,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
       <section class="fic-panel" role="tabpanel" id="fic-contactos" aria-labelledby="fic-tab-contactos" hidden></section>
       <div class="dlg-actions">${usuario.permisos.includes('auditoria.ver') ? `<a class="btn" href="#/auditoria?modulo=proveedor&registro=${p.id}" data-historial>Ver su historial</a>` : ''}<button class="btn primary" type="button" data-cerrar>Cerrar</button></div>`, { clase: 'wide ficha-prv' });
     marcarImagenesCargadas(d);
-    // Pestañas (con flechas del teclado, como en Parámetros)
+    // Pestañas (con flechas del teclado, como en Parámetros) | EN: Tabs (with arrow keys, as in Parámetros)
     const pestanas = [...d.querySelectorAll('.fic-tab')];
     const abrir = id => pestanas.forEach(t => { const sel = t.dataset.tab === id; t.setAttribute('aria-selected', String(sel)); t.tabIndex = sel ? 0 : -1; d.querySelector(`#fic-${t.dataset.tab}`).hidden = !sel; });
     d.querySelector('.fic-tabs').addEventListener('click', e => { const t = e.target.closest('.fic-tab'); if (t) abrir(t.dataset.tab); });
@@ -196,7 +198,8 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
       const t = pestanas[(i + (e.key === 'ArrowRight' ? 1 : pestanas.length - 1)) % pestanas.length]; abrir(t.dataset.tab); t.focus(); e.preventDefault();
     });
     abrir(PESTANAS.some(([id]) => id === inicial) ? inicial : 'datos');
-    // 5B.14: catálogo del proveedor (lo ve quien ve proveedores; lo corrige quien los edita)
+    // Catálogo del proveedor (lo ve quien ve proveedores; lo corrige quien los edita)
+    // EN: Supplier's catalog (seen by who sees suppliers; fixed by who edits them)
     const base = `/proveedores/${p.id}/articulos`;
     listaArticulos(d.querySelector('#catalogo-prv'), { base, editable: puedeEditar, propio: false, compacta: true,
       cargar: () => api(base),
@@ -208,7 +211,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     const panel = panelContactos(d.querySelector('#fic-contactos'), { proveedor: p, personas, datos: hist, anotar: puedeContactar,
       alCambiar: lista => { d.querySelector('#fic-ultimo').innerHTML = ultimo(lista); d.querySelector('#fic-n-contactos').textContent = lista.filter(c => !c.anulado_en).length; } });
     d.querySelector('[data-cerrar]').onclick = () => d.close();
-    // «Ver su historial» lleva a la Auditoría filtrada por este proveedor (6D). | EN: Opens the audit for this supplier.
+    // «Ver su historial» lleva a la Auditoría filtrada por este proveedor. | EN: Opens the audit for this supplier.
     d.querySelector('[data-historial]')?.addEventListener('click', () => d.close());
     d.querySelector('[data-wa-detalle]')?.addEventListener('click', async () => {
       const w = await escribirWhatsapp({ proveedor: p, usuario });
@@ -234,4 +237,54 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
   // EN: The bell links to #/proveedores?detalle=ID: opens that supplier's card on Artículos.
   const pedido = data.find(x => x.id === Number(parametros?.get('detalle')));
   if (pedido) detalle(pedido, 'articulos');
+
+  // Categorías que piden los proveedores (solo quien edita proveedores las responde). Desde la campana llega
+  // #/proveedores?categorias=1 y el foco va a este panel.
+  // EN: Categories requested by suppliers (answered by supplier editors); the bell link focuses this panel.
+  const cajaSol = root.querySelector('#sol-cat');
+  const pintarSolicitudes = async () => {
+    let lista; try { lista = await api('/proveedores/solicitudes-categoria'); } catch (ex) { mostrarAviso(ex.message, 'error'); return; }
+    if (!vivo()) return;
+    cajaSol.hidden = !lista.length;
+    cajaSol.innerHTML = `<h2 style="margin:0 0 .6rem">Categorías que piden los proveedores (${lista.length})</h2>
+      <div class="table-wrap"><table><thead><tr><th>Proveedor</th><th>Categoría</th><th>Pedida</th><th></th></tr></thead><tbody>
+      ${lista.map(x => `<tr data-sol="${x.id}"><td><strong>${esc(x.empresa)}</strong>${x.pedida_por_nombre ? `<small class="muted" style="display:block">${esc(x.pedida_por_nombre)}</small>` : ''}</td>
+        <td><span class="badge">${esc(x.categoria)}</span>${x.nota ? `<small class="muted" style="display:block">${esc(x.nota)}</small>` : ''}</td>
+        <td class="nowrap">${esc(fechaHora(x.creada_en))}</td>
+        <td class="acciones nowrap"><button class="btn sm primary" type="button" data-aprobar>Aprobar</button> <button class="btn sm" type="button" data-rechazar>Rechazar</button></td></tr>`).join('')}
+      </tbody></table></div>`;
+  };
+  const responderSol = async (id, cuerpo) => {
+    const s = await api(`/proveedores/solicitudes-categoria/${id}`, { method: 'POST', body: cuerpo });
+    mostrarAviso(s.estado === 'aprobada' ? `«${s.categoria}» se agregó a ${s.empresa}` : `Rechazaste «${s.categoria}» para ${s.empresa}`);
+    await pintarSolicitudes(); await recargar();
+  };
+  cajaSol.addEventListener('click', async e => {
+    const tr = e.target.closest('tr[data-sol]'); if (!tr) return;
+    const id = Number(tr.dataset.sol);
+    if (e.target.closest('[data-aprobar]')) {
+      const b = e.target.closest('button'); b.disabled = true;
+      try { await responderSol(id, { aprobar: true }); } catch (ex) { mostrarAviso(ex.message, 'error'); b.disabled = false; }
+    }
+    if (e.target.closest('[data-rechazar]')) {
+      const d = dialogo(`<h2>Rechazar la solicitud</h2><form class="form-grid" novalidate style="margin-top:1rem">
+          <div class="form-error" role="alert" hidden></div>
+          <div class="field"><label for="sol-mot">Motivo</label><textarea class="input" id="sol-mot" rows="2" maxlength="300" placeholder="El proveedor lo verá en su aviso"></textarea></div>
+          <div class="dlg-actions"><button class="btn" type="button" data-cancel>Cancelar</button><button class="btn danger-solid" type="submit">Rechazar</button></div></form>`);
+      const err = d.querySelector('.form-error');
+      d.querySelector('[data-cancel]').onclick = () => d.close();
+      d.querySelector('form').addEventListener('submit', async ev => {
+        ev.preventDefault(); err.hidden = true;
+        const motivo = d.querySelector('#sol-mot').value.trim();
+        if (motivo.length < 3) { err.textContent = 'Escribe el motivo (al menos 3 caracteres).'; err.hidden = false; return d.querySelector('#sol-mot').focus(); }
+        const b = ev.submitter; b.disabled = true;
+        try { await responderSol(id, { aprobar: false, motivo }); d.close(true); } catch (ex) { err.textContent = ex.message; err.hidden = false; b.disabled = false; }
+      });
+      d.querySelector('#sol-mot').focus();
+    }
+  });
+  if (puedeEditar) {
+    await pintarSolicitudes();
+    if (parametros?.has('categorias') && !cajaSol.hidden) cajaSol.focus();
+  }
 }

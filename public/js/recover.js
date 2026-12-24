@@ -1,7 +1,7 @@
-// «Olvidé mi contraseña» (6G). Sin enlace: se pide con el correo (siempre el mismo mensaje). Con enlace
+// «Olvidé mi contraseña». Sin enlace: se pide con el correo (siempre el mismo mensaje). Con enlace
 // (recover.html#t=…, que no llega a los registros del servidor): las 3 preguntas y la contraseña nueva; al terminar, al
 // ingreso con «Contraseña cambiada».
-// EN: «Forgot my password» (6G): request the link, or with it answer 3 questions and set a new password.
+// EN: «Forgot my password»: request the link, or with it answer 3 questions and set a new password.
 import { api } from './api.js';
 import { esc, vigilarImagenes, ojosClave } from './ui.js';
 import { aplicarMarca } from './brand.js';

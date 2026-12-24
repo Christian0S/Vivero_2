@@ -1,7 +1,7 @@
-// «Solicita tu cuenta» (6H), para empleados nuevos. Sin enlace: el formulario (siempre el mismo mensaje al enviarlo).
+// «Solicita tu cuenta», para empleados nuevos. Sin enlace: el formulario (siempre el mismo mensaje al enviarlo).
 // Con enlace (register.html#t=…, que no llega a los registros del servidor): confirma el correo y la solicitud queda en
 // revisión.
-// EN: «Request your account» (6H): the form, or with the emailed link the email confirmation.
+// EN: «Request your account»: the form, or with the emailed link the email confirmation.
 import { api } from './api.js';
 import { esc, vigilarImagenes, ojosClave } from './ui.js';
 import { aplicarMarca } from './brand.js';

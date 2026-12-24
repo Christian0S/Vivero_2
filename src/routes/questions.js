@@ -1,8 +1,8 @@
-// Preguntas de seguridad (6F) en la API del negocio. Todo vive en identidad (las respuestas nunca pasan por aquí
+// Preguntas de seguridad en la API del negocio. Todo vive en identidad (las respuestas nunca pasan por aquí
 // guardadas); esta capa reenvía con el token de quien pide y deja en la auditoría los cambios al banco.
 //   /api/preguntas: el banco (pantalla Configuración → Preguntas de seguridad);
 //   /api/mis-preguntas: las propias (diálogo obligatorio y Mi perfil).
-// EN: Security questions (6F) in the business API: proxied to identity; bank changes go to the audit log.
+// EN: Security questions in the business API: proxied to identity; bank changes go to the audit log.
 const express = require('express');
 const { exigirSesion, exigirPermiso } = require('../../shared/auth');
 const { identidad } = require('../identity');

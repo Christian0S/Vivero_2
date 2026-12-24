@@ -9,7 +9,8 @@ import { filtroEstado, filtroCategoria } from '../filters.js';
 import { escribirWhatsapp } from '../whatsapp.js';
 export const titulo = 'Inventario';
 
-// Nivel de unidades: Alto (más del doble del mínimo), Medio (hasta el doble), Bajo (en el mínimo o menos), Agotado (0).
+// Nivel de unidades frente al mínimo de cada producto (que se muestra al lado): Alto (más del doble del mínimo), Medio
+// (hasta el doble), Bajo (en el mínimo o menos), Agotado (0).
 // El color y la palabra van juntos: no se depende solo del color.
 const nivelUnidades = p => p.stock <= 0 ? ['agotado', 'Agotado'] : p.stock <= p.stock_minimo ? ['bajo', 'Bajo']
   : p.stock <= p.stock_minimo * 2 ? ['medio', 'Medio'] : ['alto', 'Alto'];
@@ -54,7 +55,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
         desactivar ? botonIcono(inactivo ? 'eye' : 'eyeOff', verbo, 'data-acc="activo"', `${verbo} ${p.nombre}`) : ''}</div></td>` : '';
       return `<tr class="${inactivo ? 'row-off' : ''}" data-id="${p.id}">${acciones}<td><button class="prod prod-abrir" type="button" data-acc="detalle" aria-label="Ver detalle de ${esc(p.nombre)}">${img(p.foto_mini_url || p.imagen_url, '')}<span><strong>${esc(p.nombre)}</strong>${p.alias ? `<small>${esc(p.alias)}</small>` : ''}</span>${inactivo ? ' <span class="badge">Inactivo</span>' : ''}</button></td>
         <td class="num precio-col">${moneda(p.precio_venta)}</td>
-        <td class="num"><span class="uds ${nivel}" title="Mínimo: ${p.stock_minimo.toLocaleString('es-CO')}">${p.stock.toLocaleString('es-CO')} <small>${etiqueta}</small></span></td>
+        <td class="num"><span class="uds ${nivel}">${p.stock.toLocaleString('es-CO')} <small>${etiqueta}</small></span><small class="uds-min">mínimo ${p.stock_minimo.toLocaleString('es-CO')}</small></td>
         <td>${esc(p.categoria || '—')}</td><td>${esc(p.proveedor || '—')}</td></tr>`;
     }).join('') || `<tr><td colspan="${editor ? 6 : 5}" class="empty">No hay productos con esos filtros.</td></tr>`;
     marcarImagenesCargadas(filas);
@@ -180,7 +181,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
         + (ok(pv) && pv !== sug ? ' <button type="button" class="btn sm" id="f-usar">Usar sugerido</button>' : '');
       $('#f-usar')?.addEventListener('click', () => { ponerNumero($('#f-precio'), sug); precioAMano(); revisar(); });
       const real = ok(pv) ? gananciaDesdePrecio(pv, a, i) : null;
-      nG.textContent = real !== null && Math.abs(real - g) >= 0.005 ? `Ganancia real con este precio: ${pct(real)}` : '';
+      nG.textContent = real !== null && pv !== sug && Math.abs(real - g) >= 0.005 ? `Ganancia real con este precio: ${pct(real)}` : '';
       nG.classList.toggle('error', real !== null && real < 0);
     };
     const vista = () => {
@@ -196,7 +197,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     };
     // Proveedores que suministran el producto (ninguno, uno o varios). Cada uno enlaza un artículo de su catálogo
     // (así se ve su precio por unidad al lado del de los demás) o, si no lo tiene, se le crea uno con el producto al
-    // guardar (6C.1). Si un proveedor no tiene la categoría del producto, se le agrega al guardar.
+    // guardar. Si un proveedor no tiene la categoría del producto, se le agrega al guardar.
     // [{ proveedor_id, nombre, activo, articulo_id, articulo, precio, unidad, articulo_activo }]
     // EN: one entry per supplier with its linked catalog item.
     const provs = (v.proveedores || []).map(x => ({ ...x }));
@@ -281,9 +282,12 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     pintarProveedores(); pintarCars();
     ['#f-base', '#f-tra', '#f-gan', '#f-iva'].forEach(id => $(id).addEventListener('input', vista));
     $('#f-precio').addEventListener('input', precioAMano);
-    if (p) notas(); else vista();   // al editar se respeta el precio guardado; al crear se propone el sugerido
+    // al editar se respeta el precio guardado; al crear se propone el sugerido
+    // EN: editing keeps the saved price; creating proposes the suggested one
+    if (p) notas(); else vista();
     if (p) ctrl = guardarSoloConCambios($('form'), { extra: () => fotoPendiente || quitarPrincipal });
-    $('form').addEventListener('input', () => { err.hidden = true; });   // el aviso se va apenas empiezas a corregir
+    // el aviso se va apenas empiezas a corregir | EN: the warning goes away as soon as you start fixing
+    $('form').addEventListener('input', () => { err.hidden = true; });
     $('[data-cancel]').onclick = () => d.close();
     $('form').addEventListener('submit', async e => {
       e.preventDefault(); err.hidden = true; const botonEnvio = e.submitter; botonEnvio.disabled = true;
@@ -294,12 +298,16 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
         if (control.dataset.tipo === 'numero') { const n = leerNumero(control.value); if (Number.isNaN(n)) { err.textContent = `Revisa el número en «${control.closest('.field').querySelector('label').firstChild.textContent}»`; err.hidden = false; botonEnvio.disabled = false; return; } cuerpo.caracteristicas[control.dataset.car] = n; }
         else cuerpo.caracteristicas[control.dataset.car] = control.value || null;
       }
-      // Sin permiso de costos no se envían: el servidor conserva los guardados. | EN: Without cost permission they are not sent.
+      // Sin permiso de costos no se envían: el servidor conserva los guardados.
+      // EN: Without cost permission they are not sent.
       if (!costos) for (const k of ['precio_base', 'costo_transporte', 'pct_ganancia', 'pct_iva', 'precio_venta', 'proveedores']) delete cuerpo[k];
       let guardado;
       try { guardado = await api(p ? `/productos/${p.id}` : '/productos', { method: p ? 'PUT' : 'POST', body: cuerpo }); }
       catch (ex) { err.textContent = ex.message; err.hidden = false; botonEnvio.disabled = false; revisar(); return; }
-      // Primero se guardan los datos; solo si salió bien se sube la foto pendiente (la nueva queda principal y la anterior como evidencia)
+      // Primero se guardan los datos; solo si salió bien se sube la foto pendiente (la nueva queda principal y la
+      // anterior como evidencia)
+      // EN: Data is saved first; only then is the pending photo uploaded (the new one becomes main, the old one stays
+      // as evidence)
       if (fotoPendiente) {
         try {
           await api(`/productos/${p.id}/fotos?reemplazar=1`, { method: 'POST',
@@ -309,7 +317,8 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
       if (quitarPrincipal) {
         try {
           const principal = (await api(`/productos/${p.id}/fotos`)).find(f => f.principal);
-          if (principal) await api(`/productos/${p.id}/fotos/${principal.id}`, { method: 'DELETE' });   // queda guardada como evidencia
+          // queda guardada como evidencia | EN: kept as evidence
+          if (principal) await api(`/productos/${p.id}/fotos/${principal.id}`, { method: 'DELETE' });
         } catch (ex) { mostrarAviso(`Los datos se guardaron, pero la foto no se pudo quitar: ${ex.message}`, 'error'); }
       }
       const agregada = guardado?.categoria_agregada_a || [], creados = guardado?.articulos_creados || [];
@@ -320,6 +329,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
   }
 
   // ── Detalle del producto: galería, descripción y datos. Quien edita administra aquí la galería. ──
+  // EN: ── Product detail: gallery, description and data. Editors manage the gallery here. ──
   async function detalle(p) {
     let fotos;
     let cars;
@@ -331,7 +341,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
         <div class="detalle-info">
           <span class="muted">${esc(p.categoria || '')}${p.activo === false ? ' · <span class="badge">Inactivo</span>' : ''}</span>
           <h2>${esc(p.nombre)}</h2>${p.alias ? `<p class="muted">Alias: ${esc(p.alias)}</p>` : ''}
-          <div class="row"><span class="price">${moneda(p.precio_venta)}</span><span class="uds ${nivel}">${p.stock.toLocaleString('es-CO')} · ${aviso}</span></div>
+          <div class="row"><span class="price">${moneda(p.precio_venta)}</span><span class="uds ${nivel}">${p.stock.toLocaleString('es-CO')} · ${aviso} (mín. ${p.stock_minimo.toLocaleString('es-CO')})</span></div>
           ${p.descripcion ? `<p class="detalle-desc">${esc(p.descripcion)}</p>` : '<p class="muted">Sin descripción.</p>'}
           ${listaCaracteristicas(cars)}
           <dl class="detalle-datos">${dato('Mínimo de unidades', p.stock_minimo.toLocaleString('es-CO'))}${costos ? '' : dato('Proveedores', esc(p.proveedor || '—'))}
@@ -344,16 +354,19 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     pintar(fotos.map(f => ({ grande: f.grandeUrl, mini: f.miniUrl })));
     let cambio = false, gal = null;
     // la galería de arriba muestra cómo QUEDARÍA mientras hay cambios pendientes
+    // EN: the gallery above shows how it WOULD look while changes are pending
     if (editar) gal = seccionFotos(d.querySelector('#d-fotos'), p.id, { inicial: fotos, onVista: pintar, onCambio: () => { cambio = true; }, quitar: eliminar });
     // con cambios sin guardar en la galería, cerrar pide confirmación (la X también)
+    // EN: with unsaved gallery changes, closing asks first (the X too)
     const salir = async () => !gal?.pendientes() || confirmar('Hay cambios en la galería sin guardar. Si sales ahora, se pierden.',
       { titulo: '¿Descartar los cambios de la galería?', aceptar: 'Salir sin guardar', cancelar: 'Seguir editando', peligro: true });
     d.puedeCerrar = salir;
     d.addEventListener('close', () => { if (cambio) cargar(); });
     d.querySelector('[data-cerrar]').onclick = async () => { if (await salir()) d.close(); };
-    // «Ver su historial» lleva a la Auditoría filtrada por este producto (6D). | EN: Opens the audit for this product.
+    // «Ver su historial» lleva a la Auditoría filtrada por este producto. | EN: Opens the audit for this product.
     d.querySelector('[data-historial]')?.addEventListener('click', async e => { e.preventDefault(); if (await salir()) { d.close(); location.hash = e.currentTarget.getAttribute('href'); } });
-    // 5C: escribir a un proveedor sobre este producto (la plantilla de disponibilidad ya trae el producto y su artículo)
+    // Escribir a un proveedor sobre este producto (la plantilla de disponibilidad ya trae el producto y su artículo)
+    // EN: Message a supplier about this product (the availability template already brings the product and its item)
     d.querySelector('.provs-detalle')?.addEventListener('click', e => {
       const b = e.target.closest('[data-wa-prv]'); if (!b) return;
       const x = p.proveedores.find(v => v.proveedor_id === Number(b.dataset.waPrv));
@@ -362,12 +375,15 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     d.querySelector('[data-editar]')?.addEventListener('click', async () => {
       if (!(await salir())) return;
       const recargar = cambio; cambio = false; d.close();
-      if (recargar) await cargar();   // el formulario debe mostrar la foto principal recién elegida
+      // el formulario debe mostrar la foto principal recién elegida
+      // EN: the form must show the newly chosen main photo
+      if (recargar) await cargar();
       formulario(data.find(x => x.id === p.id) || p);
     });
   }
 
-  // 5B.15: quién lo suministra y a qué precio (el de su catálogo, por su unidad; el más barato primero)
+  // Quién lo suministra y a qué precio (el de su catálogo, por su unidad; el más barato primero)
+  // EN: Who supplies it and at what price (from their catalog, per their unit; cheapest first)
   function seccionProveedores(p) {
     const l = p.proveedores || [];
     return `<section class="card card-pad provs-detalle" aria-labelledby="d-provs"><h3 id="d-provs">Proveedores que lo suministran</h3>

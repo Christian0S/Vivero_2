@@ -1,8 +1,8 @@
-// Sesión que se cierra por inactividad (6J). Usar la pantalla (clic, tecla, rueda o toque) es actividad: se le avisa al
+// Sesión que se cierra por inactividad. Usar la pantalla (clic, tecla, rueda o toque) es actividad: se le avisa al
 // servidor como máximo una vez por minuto. Un minuto antes del cierre sale «Tu sesión se cerrará por inactividad» con
 // «Seguir aquí». El plazo lo lleva identidad; aquí solo se muestra, y antes de avisar o de cerrar se le pregunta al
 // servidor (otra pestaña pudo tener actividad). Al cerrarse, api.js lleva al ingreso y recuerda la pantalla.
-// EN: Inactivity timeout (6J). Using the screen counts as activity, reported at most once a minute. One minute before
+// EN: Inactivity timeout. Using the screen counts as activity, reported at most once a minute. One minute before
 // closing, a warning offers «Seguir aquí». Identity owns the countdown; before warning or closing, the server is asked.
 import { api } from './api.js';
 
@@ -21,6 +21,8 @@ async function consultar() {
   try { programar(await api('/sesion')); } catch {   /* api.js ya llevó al ingreso. | EN: api.js already went to login. */ }
   finally { consultando = false; }
 }
+// Vuelve a preguntar (p. ej. después de cambiar los minutos en Parámetros). | EN: Asks again (e.g. after changing the minutes).
+export const revisarSesion = () => consultar();
 async function reportar() {
   pendiente = false; ultimoReporte = Date.now();
   try { programar(await api('/sesion/actividad', { method: 'POST', sinBloqueo: true })); } catch {   /* api.js ya llevó al ingreso. */ }
@@ -46,7 +48,8 @@ function seguir() { cerrarAviso(); reportar(); }
 // EN: Any use of the screen: counts at once while warning; otherwise once a minute.
 function actividad() {
   pendiente = true;
-  if (aviso) return;   // Con el aviso abierto, solo «Seguir aquí» (o Esc) lo cierra. | EN: While warning, only the button.
+  // Con el aviso abierto, solo «Seguir aquí» (o Esc) lo cierra. | EN: While warning, only the button closes it.
+  if (aviso) return;
   if (Date.now() - ultimoReporte >= REPORTE_MS) reportar();
 }
 
@@ -60,7 +63,8 @@ async function cadaSegundo() {
     return;
   }
   if (quedan <= AVISO_SEG) {
-    // Antes de avisar, el servidor confirma (otra pestaña pudo seguir usándola). | EN: Confirm first (another tab may be active).
+    // Antes de avisar, el servidor confirma (otra pestaña pudo seguir usándola).
+    // EN: Confirm first (another tab may be active).
     await consultar();
     if (quedanSeg() <= AVISO_SEG && !aviso) mostrarAvisoDeCierre();
   }

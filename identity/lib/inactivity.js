@@ -1,8 +1,8 @@
-// Sesión que se cierra por inactividad (6J). Cada sesión (familia de renovaciones) guarda su última actividad: usar la
+// Sesión que se cierra por inactividad. Cada sesión (familia de renovaciones) guarda su última actividad: usar la
 // pantalla, que el navegador avisa como máximo una vez por minuto. Si pasan los minutos de Parámetros → Seguridad sin
 // actividad, la sesión se cierra (solo eso: la cuenta no se bloquea) y queda en la bitácora. Cada acción comprueba aquí
 // que la sesión siga viva, así una sesión cerrada o una cuenta desactivada se cortan al instante.
-// EN: Sessions closed after inactivity (6J). Each session keeps its last activity; past the configured minutes without
+// EN: Sessions closed after inactivity. Each session keeps its last activity; past the configured minutes without
 // it, the session is closed (nothing else) and logged. Every action checks here that the session is still alive.
 const { evento } = require('./events');
 
@@ -29,7 +29,7 @@ async function cerrarPorInactividad(db, req, familia, cuentaId, minutos) {
 // ¿Sigue viva la sesión del token? Devuelve { ok, minutos, restanteSeg } o el motivo para pedir entrar de nuevo.
 // EN: Is the token's session still alive? Returns { ok, minutos, restanteSeg } or the reason to log in again.
 async function comprobar(db, req, u) {
-  if (!u.sesion) return CERRADA;   // Token anterior a la 6J. | EN: Token from before 6J.
+  if (!u.sesion) return CERRADA;   // Token sin sesión (versión anterior). | EN: Token without a session (older version).
   const s = await db.get(`SELECT s."SesRev", c."CueAct", EXTRACT(EPOCH FROM (now() - s."SesUltAct"))::int AS "quietaSeg"
     FROM "Sesion" s JOIN "Cuenta" c ON c."CueId" = s."SesCueId"
     WHERE s."SesFam" = $1 AND s."SesCueId" = $2 ORDER BY s."SesId" DESC LIMIT 1`, [u.sesion, u.id]);
@@ -48,4 +48,4 @@ async function registrarActividad(db, req, u) {
   return { minutos, restanteSeg: minutos * 60 };
 }
 
-module.exports = { MINUTOS, INACTIVA, minutosDe, comprobar, registrarActividad, cerrarPorInactividad };
+module.exports = { MINUTOS, INACTIVA, minutosDe, comprobar, registrarActividad };

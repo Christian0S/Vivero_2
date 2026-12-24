@@ -8,7 +8,7 @@ const db = require('./db');
 const { iniciarVerificador } = require('../shared/jwt');
 const { iniciarFirmador } = require('./lib/tokens');
 const { verificarOrigen, alComprobarSesion } = require('../shared/auth');
-// 6J: cada acción con sesión comprueba en la base que siga viva. | EN: 6J: every action checks the session in the DB.
+// Cada acción con sesión comprueba en la base que siga viva. | EN: Every action checks the session in the DB.
 const inactividad = require('./lib/inactivity');
 alComprobarSesion((req, u) => inactividad.comprobar(db, req, u));
 
@@ -16,8 +16,8 @@ alComprobarSesion((req, u) => inactividad.comprobar(db, req, u));
   await iniciarVerificador(); await iniciarFirmador();
   try { await db.get('SELECT 1'); }
   catch (e) { console.error(`Identidad: no se pudo conectar a PostgreSQL: ${e.message}\n¿Docker está abierto? Enciéndelo con npm run db:up (en una instalación nueva, prepara la base con npm run db:inicio -- tu@correo.com).`); process.exit(1); }
-  // El correo del .env pasa a la base una sola vez (6C); si la base aún no tiene la tabla, se avisa y se sigue.
-  // EN: The .env mail settings move to the DB once (6C); if the table is missing yet, warn and continue.
+  // El correo del .env pasa a la base una sola vez; si la base aún no tiene la tabla, se avisa y se sigue.
+  // EN: The .env mail settings move to the DB once; if the table is missing yet, warn and continue.
   await require('./lib/mail-settings').importarDelEnv().catch(e => console.warn(`Identidad: no se pudo revisar el correo del .env (${e.message}). ¿Falta npm run db:migrate?`));
 
   const appPort = process.env.APP_PORT || 3000;

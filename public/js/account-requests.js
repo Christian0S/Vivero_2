@@ -1,7 +1,7 @@
-// Solicitudes de cuenta (6H): las que llegan desde «Solicita tu cuenta» en el ingreso. Se abren desde Usuarios ›
+// Solicitudes de cuenta: las que llegan desde «Solicita tu cuenta» en el ingreso. Se abren desde Usuarios ›
 // «Solicitudes». Quien crea usuarios las aprueba (eligiendo un rol interno y, si quiere, el cargo) o las rechaza (con
 // motivo). Nada se borra: las respondidas y las vencidas quedan para consulta.
-// EN: Sign-up requests (6H), opened from Users › «Requests»: approve (internal role, optional job title) or reject.
+// EN: Sign-up requests, opened from Users › «Requests»: approve (internal role, optional job title) or reject.
 import { api } from './api.js';
 import { esc, dialogo, mostrarAviso, fechaHora, formatoTel } from './ui.js';
 

@@ -2,7 +2,7 @@
 // Nada se borra: categorías y características se desactivan.
 import { api } from '../api.js';
 import { filtroEstado } from '../filters.js';
-import { esc, img, dialogo, mostrarAviso, marcarImagenesCargadas, botonIcono, guardarSoloConCambios } from '../ui.js';
+import { esc, img, dialogo, mostrarAviso, marcarImagenesCargadas, botonIcono, guardarSoloConCambios, plural } from '../ui.js';
 import { editorLogo } from '../logo-editor.js';
 export const titulo = 'Categorías';
 
@@ -12,8 +12,8 @@ export async function mostrar(root, { usuario, vivo }) {
   // Cada botón según su permiso. | EN: Each button by its permission.
   const puede = p => usuario.permisos.includes(p);
   const crear = puede('categorias.crear'), editar = puede('categorias.editar'), desactivar = puede('categorias.desactivar');
-  // Unidades de medida para las características numéricas (se eligen de la tabla, 6C.1).
-  // EN: Units of measure for numeric features (picked from the table, 6C.1).
+  // Unidades de medida para las características numéricas (se eligen de la tabla).
+  // EN: Units of measure for numeric features (picked from the table).
   const [cats0, unidades] = await Promise.all([api('/categorias?todas=1'), crear || editar ? api('/categorias/unidades') : []]);
   let cats = cats0;
   if (!vivo()) return;
@@ -26,14 +26,14 @@ export async function mostrar(root, { usuario, vivo }) {
   const fEstado = filtroEstado(root.querySelector('#estados'), { pantalla: 'categorias', femenino: true, alCambiar: () => repintar() });
 
   const chipCar = (k) => `<li class="${k.activo ? '' : 'off'}"><div><strong>${esc(k.nombre)}</strong>${k.unidad ? ` <span class="muted">(${esc(k.unidad)})</span>` : ''}
-      <small>${TIPOS[k.tipo]}${k.tipo === 'opciones' ? `: ${esc(k.opciones.join(', '))}` : ''}${k.publico ? '' : ' · interna'}${k.activo ? '' : ' · inactiva'}${k.usos ? ` · en ${k.usos} producto(s)` : ''}</small></div>
+      <small>${TIPOS[k.tipo]}${k.tipo === 'opciones' ? `: ${esc(k.opciones.join(', '))}` : ''}${k.publico ? '' : ' · interna'}${k.activo ? '' : ' · inactiva'}${k.usos ? ` · en ${plural(k.usos, 'producto', 'productos')}` : ''}</small></div>
       ${editar ? botonIcono('edit', 'Editar característica', `data-car="${k.id}"`, `Editar la característica ${k.nombre}`) : ''}</li>`;
   function repintar() {
     fEstado.contar(cats.filter(c => !c.activo).length);
     lista.innerHTML = cats.filter(c => fEstado.coincide(c.activo)).map(c => `<article class="card cat-card ${c.activo ? '' : 'row-off'}" data-id="${c.id}">
         <header>${img(c.imagen_url || '', '')}<div><h2>${esc(c.nombre)} ${c.activo ? '' : '<span class="badge">Inactiva</span>'}</h2>
           <p class="muted">${esc(c.descripcion || 'Sin descripción')}</p>
-          <p class="cat-cuentas">${c.productos} producto(s) activos · ${c.proveedores} proveedor(es) activos</p></div>
+          <p class="cat-cuentas">${plural(c.productos, 'producto activo', 'productos activos')} · ${plural(c.proveedores, 'proveedor activo', 'proveedores activos')}</p></div>
           <div class="acts">${editar ? botonIcono('edit', 'Editar categoría', 'data-acc="editar"', `Editar la categoría ${c.nombre}`) : ''}${
             desactivar ? botonIcono(c.activo ? 'eyeOff' : 'eye', c.activo ? 'Desactivar' : 'Activar', 'data-acc="activo"', `${c.activo ? 'Desactivar' : 'Activar'} ${c.nombre}`) : ''}</div></header>
         <div class="cat-cars"><div class="cat-cars-head"><strong>Características</strong>${editar ? '<button class="btn sm" type="button" data-acc="car">Agregar característica</button>' : ''}</div>
@@ -43,7 +43,7 @@ export async function mostrar(root, { usuario, vivo }) {
   }
   const reemplazar = c => { cats = cats.some(x => x.id === c.id) ? cats.map(x => (x.id === c.id ? c : x)) : [...cats, c].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')); repintar(); };
 
-  // ── Categoría: crear o editar ──
+  // ── Categoría: crear o editar ── | EN: ── Category: create or edit ──
   function formCategoria(c) {
     const d = dialogo(`<h2>${c ? `Editar ${esc(c.nombre)}` : 'Nueva categoría'}</h2>
       <form class="form-grid" novalidate style="margin-top:1rem"><div class="form-error" role="alert" hidden></div>

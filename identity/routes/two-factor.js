@@ -1,4 +1,4 @@
-// Verificación en dos pasos (6I).
+// Verificación en dos pasos.
 //   publico (el negocio lo expone en /api/auth/*):
 //     POST /dos-pasos/verificar: el segundo paso al entrar (código de la aplicación o de respaldo);
 //     POST /dos-pasos/configurar/iniciar y /confirmar: quien está obligado y aún no la tiene la configura al entrar;
@@ -6,7 +6,7 @@
 //     GET /mis-dos-pasos y POST /mis-dos-pasos/iniciar, /activar, /codigos, /desactivar, /olvidar-equipos: la propia;
 //     POST /cuentas/:id/reiniciar-dos-pasos (permiso usuarios.reiniciar_2fa; nunca la propia).
 // Todo queda en la bitácora de seguridad y los cambios se avisan por correo.
-// EN: Two-step verification (6I): the login second step, set-up at login when required, own management (My profile)
+// EN: Two-step verification: the login second step, set-up at login when required, own management (My profile)
 // and resetting someone else's (usuarios.reiniciar_2fa). Everything is logged and changes are emailed.
 const express = require('express');
 const db = require('../db');
@@ -84,7 +84,8 @@ publico.post('/dos-pasos/configurar/confirmar', async (req, res) => {
 });
 
 // ── La propia (Mi perfil) ── | EN: ── Own (My profile) ──
-// La cuenta al día (el rol del token puede tener hasta 10 minutos). | EN: Fresh account (the token's role may be stale).
+// La cuenta al día (el rol del token puede tener hasta 10 minutos).
+// EN: Fresh account (the token's role may be stale).
 const yo = req => db.get('SELECT "CueId", "CueEma", "CuePas", "CueRolNom", "CueAct" FROM "Cuenta" WHERE "CueId" = $1', [req.usuario.id]);
 const conCuenta = fn => async (req, res) => {
   const u = await yo(req);
@@ -145,7 +146,7 @@ interno.post('/mis-dos-pasos/desactivar', conCuenta(async (req, res, u) => {
 
 interno.post('/mis-dos-pasos/olvidar-equipos', conCuenta(async (req, res, u) => {
   const n = (await D.olvidarEquipos(db, u.id)).rowCount;
-  if (n) await evento(db, req, { cuentaId: u.id, email: u.email, tipo: 'dos_pasos_equipos_olvidados', detalle: `${n} equipo(s)` });
+  if (n) await evento(db, req, { cuentaId: u.id, email: u.email, tipo: 'dos_pasos_equipos_olvidados', detalle: `${n} ${n === 1 ? 'equipo' : 'equipos'}` });
   res.json({ olvidados: n, ...(await D.estado(db, u)) });
 }));
 

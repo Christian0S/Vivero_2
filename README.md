@@ -46,7 +46,7 @@ Los clientes entran a la página principal, buscan por nombre o categoría, ven 
 | Rol | Qué hace |
 |---|---|
 | **Cliente** (sin cuenta) | Consulta el catálogo y escribe al vivero. |
-| **Administrador** | Configura el sistema: usuarios, permisos y parámetros. |
+| **Administrador** | Configura el sistema: usuarios, roles, permisos, menú y parámetros. |
 | **Gerente** | Representante legal. Gestiona el negocio: inventario, proveedores, pedidos, calificaciones. Hace también las funciones del empleado. |
 | **Empleado** | Opera el día a día: consulta inventario, recibe pedidos. |
 | **Proveedor** | Usuario externo y opcional, con acceso limitado a lo suyo. Si no quiere usar la aplicación, todo sigue funcionando por WhatsApp. |
@@ -60,16 +60,18 @@ Lo que puede hacer cada rol no está escrito en el código: son **permisos que e
 - **Inventario**: consulta con filtros (categoría, estado, pocas unidades) y alertas de stock bajo; creación y edición de productos, cada uno con **los proveedores que lo suministran** y el artículo del catálogo de cada uno; precio de venta sugerido y redondeado para dar cambio (editable; la ganancia se recalcula sola), hasta 6 fotos por producto con una principal, activar y desactivar, e historial de cada cambio.
 - **Proveedores**: ficha por pestañas (datos, artículos, personas y **historial de contacto**: los WhatsApp entran solos y las llamadas o visitas se anotan; nada se borra, se anula con motivo), contacto directo (WhatsApp, copiar el teléfono o correo), varias categorías, calificación interna, filtros por categoría y estado, y **desactivar con motivo** (nada se borra). Cada empresa proveedora tiene su **Titular** y su **Personal**, actualiza su contacto desde **Mi empresa** y mantiene su **catálogo de artículos** con precios e historial de precios.
 - **Mensajes de WhatsApp**: plantillas editables (saludo, disponibilidad, cotización, seguimiento) que se llenan solas con los datos del proveedor, del producto y de quien escribe; se revisan, se ajustan y se abren en WhatsApp con un toque desde Proveedores o desde un producto.
-- **Usuarios y permisos**: cuentas por rol con sus datos completos (documento, cargo, teléfono, ciudad, dirección), permisos editables por el administrador, clave temporal con cambio obligatorio al primer ingreso y desbloqueo de cuentas.
+- **Usuarios, roles y permisos**: cuentas por rol con sus datos completos (documento, cargo, teléfono, ciudad, dirección), clave temporal con cambio obligatorio al primer ingreso y desbloqueo de cuentas. Los **roles se crean y se ajustan** desde la aplicación, con permisos por acción; lo que alguien se da a sí mismo lo aprueba otra persona. Los **empleados nuevos piden su cuenta** desde el ingreso y quien maneja usuarios la aprueba o la rechaza.
+- **Menú configurable**: grupos y orden de las pantallas, con vista previa por rol.
+- **Auditoría**: pantalla con todo lo que pasó (cambios y bitácora de seguridad), con filtros, exportación y verificación de archivos exportados.
 - **Categorías** administrables, cada una con su imagen y sus características (altura, material, luz…).
-- **Mi perfil**: datos personales, foto, documentos y cambio de contraseña.
-- **Parámetros del sistema**: nombre, logo e imágenes de la empresa, contacto del vivero, redes sociales, correo, valores por defecto y plazos de alerta.
+- **Mi perfil**: datos personales, foto, documentos, cambio de contraseña, preguntas de seguridad y verificación en dos pasos.
+- **Acceso seguro**: preguntas de seguridad, «Olvidé mi contraseña» con enlace al correo, **verificación en dos pasos** con una aplicación del celular (obligatoria por rol, con códigos de respaldo y equipos de confianza) y **cierre de sesión por inactividad** con aviso un minuto antes.
+- **Configuración**: Empresa (nombre, logo, imágenes, contacto del vivero y redes sociales), Correo, Unidades de medida y Parámetros (valores por defecto, plazos de alerta y seguridad).
 - **Repositorios de archivos**: dónde se guarda cada tipo de archivo, su tamaño máximo y los tipos permitidos.
-- **Notificaciones**: campana en el encabezado (stock bajo, datos de contacto sin llenar, números repetidos, cambios de contraseña, proveedores desactivados), con avisos que se pueden quitar.
+- **Notificaciones**: campana en el encabezado (stock bajo, datos de contacto sin llenar, números repetidos, cambios de contraseña, proveedores desactivados, solicitudes de permisos y de cuentas, recuperaciones detenidas), con avisos que se pueden quitar.
 - **Cimientos de evidencia**: auditoría inalterable y archivos con huella digital; lo que se quita sale del disco, pero su registro queda como historial.
 
 ### En construcción
-- Roles, menú y recuperación de acceso administrables; pantalla de auditoría; verificación en dos pasos para administrador y gerente.
 - Pedidos: selección de productos y proveedor, PDF con consecutivo y envío por WhatsApp.
 - Recepción con soporte y costo real, facturas, reclamos con evidencia y calificación del proveedor.
 - Cotizaciones comparativas, reposición sugerida, desempeño de proveedores y alertas automáticas (entregas por confirmar, proveedores inactivos).
@@ -79,7 +81,7 @@ Lo que puede hacer cada rol no está escrito en el código: son **permisos que e
 - **El canal es el del proveedor, no el nuestro.** La aplicación se adapta a WhatsApp, no al revés.
 - **La evidencia no se altera.** Cada archivo lleva su huella SHA-256; al quitarlo se borra del disco pero su registro queda como historial, y la auditoría es de solo inserción.
 - **Cada pieza ve solo lo que necesita.** Identidad y negocio son servicios separados con bases de datos y credenciales distintas, y cada usuario de base de datos tiene los mínimos permisos.
-- **Seguridad desde el diseño**: sesiones con renovación rotativa, tokens firmados que el negocio solo puede verificar, contraseñas con argon2id, límites de intentos y archivos que solo se descargan con sesión.
+- **Seguridad desde el diseño**: sesiones con renovación rotativa que se cierran por inactividad y se comprueban en cada acción, tokens firmados que el negocio solo puede verificar, contraseñas con argon2id, verificación en dos pasos, límites de intentos y archivos que solo se descargan con sesión.
 - **Simple de operar.** Software libre (Node.js, PostgreSQL, Docker), dos servicios y un solo servidor pequeño.
 - **Todo cambio de estructura queda versionado**, y cada capacidad nueva llega con pruebas automáticas.
 

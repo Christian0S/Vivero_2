@@ -23,7 +23,8 @@ function detectarPdf(b) {
 module.exports = ({ negocio }) => {
   const r = express.Router();
   r.use(exigirSesion());
-  // Los propios, siempre; los de otra persona: ver con usuarios.ver, subir con usuarios.editar y quitar con usuarios.eliminar.
+  // Los propios, siempre; los de otra persona: ver con usuarios.ver, subir con usuarios.editar y quitar con
+  // usuarios.eliminar.
   // EN: Own ones always; someone else's: view (usuarios.ver), upload (usuarios.editar), remove (usuarios.eliminar).
   const puede = (req, cuentaId, permiso) => cuentaId === req.usuario.id || tiene(req.usuario, permiso);
   const listar = cuentaId => negocio.all(`SELECT d."UsuDocId", d."UsuDocTip", d."UsuDocTit", d."UsuDocCreEn", a."ArcMim", a."ArcByt", a."ArcId" AS archivo_id,

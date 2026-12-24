@@ -1,6 +1,8 @@
 // Plantillas de mensajes de WhatsApp para escribir a los proveedores. Usarlas: quien puede escribir a los proveedores
-// (proveedores.contactar; solo las activas). Un permiso por acción: plantillas.ver (pantalla, también las desactivadas), .crear, .editar y .desactivar.
-// Nada se borra: una plantilla se desactiva. Cada mensaje que se abre en WhatsApp queda en la auditoría y en el historial de contacto.
+// (proveedores.contactar; solo las activas). Un permiso por acción: plantillas.ver (pantalla, también las
+// desactivadas), .crear, .editar y .desactivar.
+// Nada se borra: una plantilla se desactiva. Cada mensaje que se abre en WhatsApp queda en la auditoría y en el
+// historial de contacto.
 const express = require('express');
 const { exigirSesion, exigirPermiso, exigirEditarODesactivar, tiene } = require('../../shared/auth');
 const V = require('../../shared/validation');

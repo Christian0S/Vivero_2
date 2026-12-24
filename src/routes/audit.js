@@ -1,8 +1,8 @@
-// Pantalla Auditoría (6D), solo lectura. Dos pestañas: «Cambios» (auditoría del negocio, auditoria.ver) y «Seguridad»
+// Pantalla Auditoría, solo lectura. Dos pestañas: «Cambios» (auditoría del negocio, auditoria.ver) y «Seguridad»
 // (bitácora de identidad, auditoria.seguridad). Exportar a Excel o PDF pide auditoria.exportar y queda registrado con
 // la huella SHA-256 del archivo; «Verificar archivo» compara la huella de un archivo con las exportaciones registradas.
 // Nada aquí cambia ni borra la auditoría (la base tampoco lo deja: solo agregar y leer).
-// EN: Audit screen (6D), read only: Changes and Security tabs, export with SHA-256 fingerprint and file verification.
+// EN: Audit screen, read only: Changes and Security tabs, export with SHA-256 fingerprint and file verification.
 const express = require('express');
 const crypto = require('crypto');
 const { exigirSesion, exigirPermiso, tiene } = require('../../shared/auth');

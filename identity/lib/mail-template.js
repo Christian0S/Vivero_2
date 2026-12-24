@@ -23,6 +23,7 @@ const B = {
   pasos: lista => `<p style="margin:0 0 6px;${fuente};font-size:14px;font-weight:600;color:${TEXTO}">Qué sigue</p>
     <ol style="margin:0 0 16px;padding-left:20px;${fuente};font-size:13px;line-height:1.65;color:${TEXTO}">${lista.map(p => `<li>${esc(p)}</li>`).join('')}</ol>`,
   // Aviso destacado: tono 'info' (verde) o 'alerta' (ámbar)
+  // EN: Highlighted notice: 'info' tone (green) or 'alerta' (amber)
   aviso: (titulo, texto, tono = 'info') => {
     const [fondo, borde, color] = tono === 'alerta' ? ['#fdf0d2', '#f0b955', '#6b4507'] : [VERDE_CLARO, VERDE, VERDE_OSCURO];
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px"><tr>
@@ -31,7 +32,7 @@ const B = {
   },
 };
 
-// Página completa del correo
+// Página completa del correo | EN: Full email page
 function pagina({ empresa, conLogo, titulo, resumen, bloques, enlace }) {
   const anio = new Date().getFullYear();
   return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -66,9 +67,9 @@ function pagina({ empresa, conLogo, titulo, resumen, bloques, enlace }) {
 </body></html>`;
 }
 
-// Pie del texto plano (mismo contenido que el del HTML)
+// Pie del texto plano (mismo contenido que el del HTML) | EN: Plain-text footer (same content as the HTML one)
 const pieTexto = empresa => '\n\n— — —\nEste es un mensaje automático, por favor no lo respondas: nadie revisa este buzón.\n'
   + 'Si necesitas ayuda, comunícate con el administrador.\n'
   + `${empresa} nunca te pedirá tu contraseña por correo, teléfono ni WhatsApp.\n© ${new Date().getFullYear()} ${empresa}`;
 
-module.exports = { B, pagina, pieTexto, esc, CID_LOGO };
+module.exports = { B, pagina, pieTexto, esc };

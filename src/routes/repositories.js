@@ -17,7 +17,7 @@ module.exports = ({ negocio }) => {
   const listar = async () => (await negocio.all(`SELECT r."RepSec", r."RepCod", r."RepNom", r."RepUbi", r."RepCar", r."RepMaxByt", r."RepTip", r."RepTipPos", r."RepDes", r."RepActEn", r."RepEliEn",
       (SELECT count(*)::int FROM "Archivo" a WHERE a."ArcRepSec" = r."RepSec" AND a."ArcBorEn" IS NULL AND a."ArcEliEn" IS NULL) AS archivos,
       (SELECT coalesce(sum(a."ArcByt"), 0)::bigint FROM "Archivo" a WHERE a."ArcRepSec" = r."RepSec" AND a."ArcBorEn" IS NULL AND a."ArcEliEn" IS NULL) AS bytes_usados
-    FROM "Repositorio" r ORDER BY r."RepEliEn" NULLS FIRST, r."RepSec"`)).map(x => ({ ...x, eliminado: !!x.eliminado_en, estado: repos.estadoUbicacion(x) }));
+    FROM "Repositorio" r ORDER BY r."RepEliEn" NULLS FIRST, r."RepSec"`)).map(x => ({ ...x, eliminado: !!x.eliminado_en, en_uso: repos.EN_USO.includes(x.codigo), estado: repos.estadoUbicacion(x) }));
   const uno = async sec => (await listar()).find(x => x.secuencia === sec);
   const secDe = s => (/^[1-9][0-9]{0,8}$/.test(s) ? Number(s) : null);
 
@@ -85,6 +85,7 @@ module.exports = ({ negocio }) => {
     // Si la base falla, los archivos vuelven a su lugar. | EN: If the DB fails, files go back to their place.
     } catch (e) { traslado.deshacer(); throw e; }
     repos.olvidar();   // La nueva configuración rige de inmediato. | EN: The new settings apply immediately.
+    traslado.limpiar();   // Sin carpetas vacías de más. | EN: No leftover empty folders.
     res.json({ ...(await uno(antes.secuencia)), trasladados: traslado.movidos.length });
   });
 

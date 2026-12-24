@@ -97,7 +97,7 @@ module.exports = ({ negocio }) => {
     // EN: Deactivating would leave products or suppliers in an unselectable category.
     if (datos.activo === false && antes.activo) {
       const { p, v } = await negocio.get('SELECT (SELECT count(*)::int FROM "Producto" WHERE "ProCatId" = $1 AND "ProAct") p, (SELECT count(*)::int FROM "ProveedorCategoria" pc JOIN "Proveedor" v ON v."PrvId" = pc."PrvCatPrvId" WHERE pc."PrvCatCatId" = $1 AND v."PrvAct") v', [id]);
-      if (p || v) return res.status(409).json({ error: `No se puede desactivar: tiene ${p} producto(s) y ${v} proveedor(es) activos. Desactívalos o cámbialos de categoría primero.` });
+      if (p || v) return res.status(409).json({ error: `No se puede desactivar: tiene ${[p && `${p} ${p === 1 ? 'producto activo' : 'productos activos'}`, v && `${v} ${v === 1 ? 'proveedor activo' : 'proveedores activos'}`].filter(Boolean).join(' y ')}. Desactívalos o cámbialos de categoría primero.` });
     }
     const cambios = {};
     for (const [k, v] of Object.entries(datos)) if (String(antes[k] ?? '') !== String(v ?? '')) cambios[k] = [antes[k], v];
@@ -160,7 +160,7 @@ module.exports = ({ negocio }) => {
     if (error) return res.status(400).json({ error });
     if (!(await unidadExiste(datos))) return res.status(400).json({ error: 'Elige una unidad de la lista' });
     const usos = (await negocio.get('SELECT count(*)::int n FROM "ProductoCaracteristica" WHERE "ProCarCarId" = $1', [cid])).n;
-    if (datos.tipo && datos.tipo !== antes.tipo && usos) return res.status(409).json({ error: `No se puede cambiar el tipo: ${usos} producto(s) ya tienen un valor. Crea otra característica.` });
+    if (datos.tipo && datos.tipo !== antes.tipo && usos) return res.status(409).json({ error: `No se puede cambiar el tipo: ${usos === 1 ? '1 producto ya tiene' : `${usos} productos ya tienen`} un valor. Crea otra característica.` });
     // No se puede quitar una opción que algún producto usa. | EN: An option in use by a product cannot be removed.
     if (datos.opciones && antes.tipo === 'opciones' && usos) {
       const usadas = (await negocio.all('SELECT DISTINCT "ProCarVal" FROM "ProductoCaracteristica" WHERE "ProCarCarId" = $1', [cid])).map(x => x.valor);

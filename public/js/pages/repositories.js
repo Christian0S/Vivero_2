@@ -5,10 +5,10 @@
 // sus archivos se siguen leyendo de allí y otro repositorio con el mismo código recibe lo nuevo («Crear reemplazo»).
 import { api } from '../api.js';
 import { filtroEstado } from '../filters.js';
-import { esc, dialogo, mostrarAviso, confirmar, fechaHora, botonIcono, guardarSoloConCambios } from '../ui.js';
+import { esc, dialogo, mostrarAviso, confirmar, fechaHora, botonIcono, guardarSoloConCambios, plural } from '../ui.js';
 export const titulo = 'Repositorios';
 
-const tam = n => (n >= 1048576 ? `${(n / 1048576).toLocaleString('es-CO', { maximumFractionDigits: 1 })} MB` : `${Math.max(0, Math.round(n / 1024)).toLocaleString('es-CO')} KB`);
+const tam = n => (n >= 1048576 ? `${(n / 1048576).toLocaleString('es-CO', { maximumFractionDigits: 1 })} MB` : `${Math.max(n > 0 ? 1 : 0, Math.round(n / 1024)).toLocaleString('es-CO')} KB`);
 const ESTADO = {
   ok: '',
   sin_ubicacion: '<span class="badge danger">Sin ubicación</span>',
@@ -48,7 +48,7 @@ export async function mostrar(root, { usuario, vivo }) {
     const malos = info.repositorios.filter(r => !r.eliminado && r.estado !== 'ok');
     // Código sin repositorio activo: lo nuevo de esa clase no se guarda hasta crear su reemplazo.
     // EN: Code with no active repository: new files of that class cannot be saved until replaced.
-    const sinActivo = [...new Set(info.repositorios.filter(r => r.eliminado && !hayActivo(r.codigo)).map(r => r.codigo))];
+    const sinActivo = [...new Set(info.repositorios.filter(r => r.eliminado && r.en_uso && !hayActivo(r.codigo)).map(r => r.codigo))];
     root.querySelector('#aviso').innerHTML = [
       malos.length && `<div class="notice warn" style="margin-bottom:1rem">No se pueden guardar archivos en: ${malos.map(r => `<strong>${esc(r.nombre)}</strong>`).join(', ')}. Revisa su ubicación.</div>`,
       sinActivo.length && `<div class="notice warn" style="margin-bottom:1rem">Sin repositorio activo: ${sinActivo.map(c => `<code>${esc(c)}</code>`).join(', ')}. Los archivos nuevos de esa clase no se pueden guardar: usa «Crear reemplazo» en Eliminados.</div>`,
@@ -58,22 +58,24 @@ export async function mostrar(root, { usuario, vivo }) {
     const ver = info.repositorios.filter(r => fEstado.coincide(!r.eliminado));
     filas.innerHTML = ver.map(r => `<tr data-sec="${r.secuencia}" class="${r.eliminado ? 'fila-eliminada' : ''}">
       <td class="acts-col"><div class="acts">${r.eliminado
-        ? `${hayActivo(r.codigo) ? '' : `${crear ? botonIcono('plus', 'Crear reemplazo', 'data-acc="reemplazo"', `Crear un repositorio nuevo con el código ${r.codigo}`) : ''}${eliminar ? botonIcono('upload', 'Restaurar', 'data-acc="restaurar"', `Restaurar el repositorio ${r.nombre}`) : ''}`}`
+        ? `${hayActivo(r.codigo) || !r.en_uso ? '' : `${crear ? botonIcono('plus', 'Crear reemplazo', 'data-acc="reemplazo"', `Crear un repositorio nuevo con el código ${r.codigo}`) : ''}${eliminar ? botonIcono('upload', 'Restaurar', 'data-acc="restaurar"', `Restaurar el repositorio ${r.nombre}`) : ''}`}`
         : `${editar ? botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar el repositorio ${r.nombre}`) : ''}${eliminar ? botonIcono('trash', 'Eliminar', 'data-acc="eliminar"', `Eliminar el repositorio ${r.nombre}`) : ''}`}
         ${r.ubicacion && (crear || editar) ? botonIcono('shield', 'Probar ubicación', 'data-acc="probar"', `Probar la ubicación del repositorio ${r.nombre}`) : ''}</div></td>
-      <td>${r.secuencia}</td><td><code>${esc(r.codigo)}</code></td><td><strong>${esc(r.nombre)}</strong>${r.eliminado ? ` <span class="badge danger" title="Eliminado el ${esc(fechaHora(r.eliminado_en))}">Eliminado</span>` : ''}${r.descripcion ? `<small class="muted" style="display:block">${esc(r.descripcion)}</small>` : ''}</td>
+      <td>${r.secuencia}</td><td><code>${esc(r.codigo)}</code></td><td><strong>${esc(r.nombre)}</strong>${r.eliminado ? ` <span class="badge danger" title="Eliminado el ${esc(fechaHora(r.eliminado_en))}">Eliminado</span>` : ''}${r.en_uso ? '' : ' <span class="badge" title="La aplicación ya no guarda archivos aquí; los que tiene se siguen leyendo">Ya no se usa</span>'}${r.descripcion ? `<small class="muted" style="display:block">${esc(r.descripcion)}</small>` : ''}</td>
       <td>${r.ubicacion ? `<code>${esc(r.ubicacion)}</code> ` : ''}${r.eliminado ? '' : ESTADO[r.estado] || ''}</td>
       <td><code>${esc(r.carpeta)}</code></td><td>${tam(r.max_bytes)}</td><td>${esc(r.tipos.join(', '))}</td>
-      <td>${r.archivos.toLocaleString('es-CO')} archivo(s) · ${tam(r.bytes_usados)}</td></tr>`).join('')
+      <td>${plural(r.archivos, 'archivo', 'archivos')} · ${tam(r.bytes_usados)}</td></tr>`).join('')
       || `<tr><td colspan="9" class="empty">${fEstado.valor() === 'inactivos' ? 'No hay repositorios eliminados.' : 'Sin repositorios.'}</td></tr>`;
   };
 
-  // r = null -> nuevo repositorio; base = repositorio eliminado que se reemplaza (se copian su código y su configuración)
+  // r = null -> nuevo repositorio; base = repositorio eliminado que se reemplaza (se copian su código y su
+  // configuración)
+  // EN: r = null -> new repository; base = deleted repository being replaced (its code and settings are copied)
   function formulario(r, base = null) {
     const nuevo = !r, posibles = nuevo ? info.formatos : r.tipos_posibles, v = r || base;
     const d = dialogo(`<h2>${base ? `Reemplazo de ${esc(base.codigo)}` : nuevo ? 'Nuevo repositorio' : 'Editar repositorio'}</h2>
       ${nuevo ? '' : `<p class="muted" style="margin-top:.2rem">Código <code>${esc(r.codigo)}</code> · lo usa el sistema para encontrarlo; no se cambia.</p>`}
-      ${base ? `<p class="muted" style="margin-top:.2rem">Los archivos nuevos de <code>${esc(base.codigo)}</code> se guardarán aquí. Los ${base.archivos} archivo(s) que ya están en
+      ${base ? `<p class="muted" style="margin-top:.2rem">Los archivos nuevos de <code>${esc(base.codigo)}</code> se guardarán aquí. ${base.archivos === 1 ? 'El archivo que ya está' : `Los ${base.archivos} archivos que ya están`} en
         <code>${esc(base.ubicacion || '')}</code> se quedan allí y se siguen consultando. Escribe la <strong>nueva ubicación</strong>.</p>` : ''}
       <form class="form-grid" novalidate style="margin-top:1rem"><div class="form-error" role="alert" hidden></div>
         ${nuevo ? `<div class="field"><label for="r-cod">Código</label><input class="input" id="r-cod" maxlength="6" autocapitalize="characters" placeholder="FACPRV" value="${esc(base?.codigo || '')}" ${base ? 'readonly' : ''}>
@@ -98,11 +100,12 @@ export async function mostrar(root, { usuario, vivo }) {
         <div class="dlg-actions"><button class="btn" type="button" data-cancel>Cancelar</button><button class="btn primary" type="submit">${nuevo ? 'Crear repositorio' : 'Guardar cambios'}</button></div>
       </form>`, { clase: 'wide' });
     const $ = s => d.querySelector(s), err = $('.form-error');
+    // ¿Cambia el lugar de los archivos que ya tiene? | EN: Does the place of its existing files change?
+    const mueve = () => !nuevo && r.archivos > 0 && ($('#r-ubi').value.trim() !== (r.ubicacion || '') || $('#r-car').value.trim() !== r.carpeta);
     if (!nuevo) {   // avisa que se moverán archivos si cambia la ubicación o la carpeta
       const avisar = () => {
-        const mueve = $('#r-ubi').value.trim() !== (r.ubicacion || '') || $('#r-car').value.trim() !== r.carpeta;
-        $('#r-aviso').hidden = !mueve || !r.archivos;
-        $('#r-aviso').textContent = `Al guardar se moverán los ${r.archivos} archivo(s) de este repositorio al nuevo lugar. Si algo falla, quedan donde estaban.`;
+        $('#r-aviso').hidden = !mueve();
+        $('#r-aviso').textContent = `Al guardar se moverán ${r.archivos === 1 ? 'el archivo' : `los ${r.archivos} archivos`} de este repositorio al nuevo lugar. Si algo falla, quedan donde estaban.`;
       };
       $('#r-ubi').addEventListener('input', avisar); $('#r-car').addEventListener('input', avisar);
     } else $('#r-cod').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().normalize('NFD').replace(/[^A-Z]/g, '').slice(0, 6); });
@@ -115,10 +118,16 @@ export async function mostrar(root, { usuario, vivo }) {
       catch (ex) { $('#r-prueba').innerHTML = resultado({ ok: false, mensaje: ex.message, pasos: [], servidor: srv.so, ms: 0 }); }
       finally { b.disabled = false; b.textContent = 'Probar'; }
     };
-    if (!nuevo) guardarSoloConCambios($('form'));   // «Guardar cambios» deshabilitado mientras no cambie nada
+    // «Guardar cambios» deshabilitado mientras no cambie nada | EN: «Guardar cambios» disabled while nothing changes
+    if (!nuevo) guardarSoloConCambios($('form'));
     $('[data-cancel]').onclick = () => d.close();
     $('form').addEventListener('submit', async e => {
-      e.preventDefault(); const boton = e.submitter, txt = boton.textContent; boton.disabled = true; boton.textContent = 'Guardando…';
+      e.preventDefault(); const boton = e.submitter || $('[type="submit"]'), txt = boton.textContent;
+      // Mover archivos se confirma antes, con cuántos son y cuánto pesan. | EN: Moving files is confirmed first, with count and size.
+      const moviendo = mueve(), destino = `la carpeta «${$('#r-car').value.trim()}» de ${$('#r-ubi').value.trim()}`;
+      if (moviendo && !(await confirmar(`Se ${r.archivos === 1 ? 'va a mover 1 archivo' : `van a mover ${r.archivos} archivos`} (${tam(r.bytes_usados || 0)}) a ${destino}. Si algo falla, quedan donde estaban.`,
+        { titulo: 'Mover archivos', aceptar: r.archivos === 1 ? 'Mover el archivo y guardar' : 'Mover los archivos y guardar' }))) return;
+      boton.disabled = true; boton.textContent = 'Guardando…';
       const cuerpo = { nombre: $('#r-nom').value, ubicacion: $('#r-ubi').value, carpeta: $('#r-car').value,
         max_kb: Number($('#r-max').value.replace(/\D/g, '')) || 0, tipos: $('#r-tip').value, descripcion: $('#r-des').value };
       if (nuevo) cuerpo.codigo = $('#r-cod').value;
@@ -127,7 +136,7 @@ export async function mostrar(root, { usuario, vivo }) {
         info.repositorios = nuevo ? [res, ...info.repositorios] : info.repositorios.map(x => (x.secuencia === r.secuencia ? res : x));
         if (nuevo && fEstado.valor() === 'inactivos') fEstado.poner('activos');
         repintar(); d.close();
-        mostrarAviso(base ? `Reemplazo creado: los archivos nuevos de ${res.codigo} se guardan aquí` : nuevo ? 'Repositorio creado' : res.trasladados ? `Repositorio guardado; ${res.trasladados} archivo(s) trasladados` : 'Repositorio guardado');
+        mostrarAviso(base ? `Reemplazo creado: los archivos nuevos de ${res.codigo} se guardan aquí` : nuevo ? 'Repositorio creado' : moviendo ? `Listo: ${res.trasladados === 1 ? 'se movió 1 archivo' : `se movieron ${res.trasladados} archivos`} a ${destino}` : 'Repositorio guardado');
       } catch (ex) { err.textContent = ex.message; err.hidden = false; boton.disabled = false; boton.textContent = txt; }
     });
     $(base ? '#r-ubi' : nuevo ? '#r-cod' : '#r-nom').focus();
@@ -141,7 +150,7 @@ export async function mostrar(root, { usuario, vivo }) {
     if (b.dataset.acc === 'eliminar' || b.dataset.acc === 'restaurar') {
       const eliminar = b.dataset.acc === 'eliminar';
       const ok = await confirmar(eliminar
-        ? `No se borra nada: sus ${r.archivos} archivo(s) se quedan en ${r.ubicacion || 'su ubicación'} y se siguen consultando. Ya no recibirá archivos nuevos: para que la clase ${r.codigo} siga guardando, crea su reemplazo (mismo código, otra ubicación).`
+        ? `No se borra nada: ${r.archivos === 1 ? 'su archivo se queda' : `sus ${r.archivos} archivos se quedan`} en ${r.ubicacion || 'su ubicación'} y se siguen consultando. Ya no recibirá archivos nuevos: para que la clase ${r.codigo} siga guardando, crea su reemplazo (mismo código, otra ubicación).`
         : `Volverá a recibir los archivos nuevos de la clase ${r.codigo}.`,
       { titulo: eliminar ? `¿Eliminar el repositorio ${r.nombre}?` : `¿Restaurar el repositorio ${r.nombre}?`, aceptar: eliminar ? 'Eliminar' : 'Restaurar', peligro: eliminar });
       if (!ok) return;

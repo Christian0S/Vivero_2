@@ -39,11 +39,11 @@ module.exports = ({ negocio }) => {
     const extra = Object.keys(b).filter(k => !CAMPOS.includes(k));
     if (extra.length) return res.status(400).json({ error: `No puedes cambiar: ${extra.join(', ')}. Eso lo modifica el administrador.` });
     const c = {};
-    if ('nombre' in b) { c.nombre = V.texto(b.nombre, 1, 80); if (!c.nombre) return res.status(400).json({ error: 'El nombre no puede estar vacío (máximo 80 caracteres)' }); }
-    if ('apellidos' in b) { c.apellidos = V.texto(b.apellidos, 1, 80); if (!c.apellidos) return res.status(400).json({ error: 'Los apellidos no pueden estar vacíos (máximo 80 caracteres)' }); }
-    if ('telefono' in b) { const t = V.telefono(b.telefono); if (t?.error) return res.status(400).json({ error: t.error }); c.telefono = t; }
-    if ('ciudad' in b) { c.ciudad = V.opcional(b.ciudad, 80); if (c.ciudad === null) return res.status(400).json({ error: 'La ciudad admite hasta 80 caracteres' }); }
-    if ('direccion' in b) { c.direccion = V.opcional(b.direccion, 160); if (c.direccion === null) return res.status(400).json({ error: 'La dirección admite hasta 160 caracteres' }); }
+    if ('nombre' in b) { c.nombre = V.nombrePersona(b.nombre, 1, 80); if (!c.nombre) return res.status(400).json({ error: 'El nombre no puede estar vacío (máximo 80 caracteres)', campo: 'nombre' }); }
+    if ('apellidos' in b) { c.apellidos = V.nombrePersona(b.apellidos, 1, 80); if (!c.apellidos) return res.status(400).json({ error: 'Los apellidos no pueden estar vacíos (máximo 80 caracteres)', campo: 'apellidos' }); }
+    if ('telefono' in b) { const t = V.telefono(b.telefono); if (t?.error) return res.status(400).json({ error: t.error, campo: 'telefono' }); c.telefono = t; }
+    if ('ciudad' in b) { c.ciudad = V.opcional(b.ciudad, 80); if (c.ciudad === null) return res.status(400).json({ error: 'La ciudad admite hasta 80 caracteres', campo: 'ciudad' }); }
+    if ('direccion' in b) { c.direccion = V.opcional(b.direccion, 160); if (c.direccion === null) return res.status(400).json({ error: 'La dirección admite hasta 160 caracteres', campo: 'direccion' }); }
     if (!Object.keys(c).length) return res.status(400).json({ error: 'No hay cambios para guardar' });
     const asignaciones = [], vals = [];
     // Las columnas salen de la lista fija CAMPOS. | EN: Columns come from the fixed CAMPOS list.

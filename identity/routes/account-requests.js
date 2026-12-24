@@ -1,7 +1,7 @@
-// Solicitudes de cuenta (6H), rutas internas: las ve, aprueba y rechaza quien tiene usuarios.crear (aprobar es crear
+// Solicitudes de cuenta, rutas internas: las ve, aprueba y rechaza quien tiene usuarios.crear (aprobar es crear
 // una cuenta). Al aprobar, la cuenta nace con la contraseña que la persona eligió (sin clave temporal) y con el rol
 // interno elegido; el negocio crea luego su perfil con los datos de la solicitud.
-// EN: Sign-up requests (6H), internal routes for usuarios.crear: list, approve (creates the account) and reject.
+// EN: Sign-up requests, internal routes for usuarios.crear: list, approve (creates the account) and reject.
 const express = require('express');
 const db = require('../db');
 const { evento } = require('../lib/events');

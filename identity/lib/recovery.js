@@ -1,7 +1,7 @@
-// Recuperación de la contraseña (6G). Un enlace de un solo uso (30 minutos) lleva a responder 3 de las 5 preguntas de
+// Recuperación de la contraseña. Un enlace de un solo uso (30 minutos) lleva a responder 3 de las 5 preguntas de
 // seguridad. 5 respuestas fallidas detienen la recuperación de esa cuenta hasta que alguien con usuarios.desbloquear
 // (o usuarios.seguridad) la desbloquee. Todo se cuenta con la bitácora de seguridad: no se borra nada.
-// EN: Password recovery (6G): single-use link, 3 of the 5 security questions, 5 failures stop it until unlocked.
+// EN: Password recovery: single-use link, 3 of the 5 security questions, 5 failures stop it until unlocked.
 const crypto = require('crypto');
 const { verificar } = require('./password');
 const Q = require('./questions');
@@ -75,4 +75,4 @@ async function acierta(db, cuentaId, ids, respuestas) {
   return ok;
 }
 
-module.exports = { MINUTOS, INTENTOS, PREGUNTAS, huella, fallosSql, bloqueadaSql, fallos, bloqueada, demasiadosPedidos, elegir, crear, vigente, textos, acierta };
+module.exports = { MINUTOS, INTENTOS, huella, bloqueadaSql, fallos, bloqueada, demasiadosPedidos, elegir, crear, vigente, textos, acierta };

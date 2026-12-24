@@ -21,7 +21,7 @@ async function verificar(token) {
   return {
     id: payload.sub, email: payload.email, rol: payload.rol, rolNombre: payload.rn || payload.rol, externo: payload.ext === true,
     permisos: Array.isArray(payload.perm) ? payload.perm : [], debeCambiarClave: !!payload.dcc,
-    sesion: typeof payload.sid === 'string' ? payload.sid : null,   // 6J: la sesión (familia) del token. | EN: the token's session.
+    sesion: typeof payload.sid === 'string' ? payload.sid : null,   // La sesión (familia) del token. | EN: the token's session.
   };
 }
 module.exports = { iniciarVerificador, verificar, EMISOR, AUDIENCE, ruta };

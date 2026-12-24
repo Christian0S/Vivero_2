@@ -11,7 +11,7 @@ const etiqueta = mime => mime === 'application/pdf' ? 'PDF' : OFFICE[mime] || 'I
 
 // Vista previa dentro de la app: el archivo se trae con la sesión y se muestra desde la memoria del navegador (blob),
 // así el PDF se ve sin abrirlo como página de la aplicación. Desde ahí también se puede descargar.
-export async function verDocumento(d) {
+async function verDocumento(d) {
   const v = dialogo(`<h2>${esc(d.titulo)}</h2><p class="muted" style="margin:.2rem 0 .8rem">${esc(d.tipoTexto || '')}</p>
     <div class="doc-visor"><p class="muted">Cargando…</p></div>
     <div class="dlg-actions"><a class="btn" href="${esc(d.url)}" download>Descargar</a><button class="btn primary" type="button" data-cerrar>Cerrar</button></div>`, { clase: 'wide doc-dlg' });
@@ -56,11 +56,12 @@ export async function seccionDocumentos(cont, cuentaId, { propios = true, subir:
   function enlazar() {
     const f = cont.querySelector('.doc-subir'), err = f.querySelector('.form-error');
     f.addEventListener('input', () => { err.hidden = true; });
-    // «Subir documento» deshabilitado hasta elegir un archivo
+    // «Subir documento» deshabilitado hasta elegir un archivo | EN: «Subir documento» disabled until a file is chosen
     const subir = f.querySelector('[type="submit"]');
     const revisar = () => { const hay = !!f.querySelector('#d-arch').files[0]; subir.disabled = !hay; subir.title = hay ? '' : 'Elige primero el archivo'; };
     f.addEventListener('change', revisar); revisar();
     // Vista previa del archivo elegido ANTES de subirlo (no se guarda nada hasta «Subir documento»)
+    // EN: Preview of the chosen file BEFORE uploading (nothing is saved until «Subir documento»)
     let previa = null;
     f.querySelector('#d-arch').addEventListener('change', e => {
       const a = e.target.files[0], caja = f.querySelector('#d-previa');

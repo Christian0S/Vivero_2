@@ -42,11 +42,11 @@ function revisar(lista) {
 }
 
 const catalogo = () => Object.entries(REDES).map(([red, r]) => ({ red, nombre: r.nombre, base: r.base }));
-// Las que ve el cliente: visibles, en orden, máximo tres; sin enlace propio, la página de la red.
-// EN: What customers see: visible, in order, three max; no own link, the network's home page.
+// Las que ve el cliente: visibles y con enlace propio, en orden, máximo tres.
+// EN: What customers see: visible and with their own link, in order, three max.
 async function publicas(negocio) {
-  const filas = await negocio.all(`SELECT "RedTip", "RedUrl" FROM "RedSocial" WHERE "RedVis" ORDER BY "RedOrd" LIMIT ${MAX_VISIBLES}`);
-  return filas.filter(f => REDES[f.red]).map(f => ({ red: f.red, nombre: REDES[f.red].nombre, url: f.url || REDES[f.red].base }));
+  const filas = await negocio.all(`SELECT "RedTip", "RedUrl" FROM "RedSocial" WHERE "RedVis" AND COALESCE(TRIM("RedUrl"), '') <> '' ORDER BY "RedOrd" LIMIT ${MAX_VISIBLES}`);
+  return filas.filter(f => REDES[f.red]).map(f => ({ red: f.red, nombre: REDES[f.red].nombre, url: f.url }));
 }
 
-module.exports = { REDES, MAX_VISIBLES, revisar, catalogo, publicas };
+module.exports = { MAX_VISIBLES, revisar, catalogo, publicas };

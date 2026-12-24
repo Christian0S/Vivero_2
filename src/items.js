@@ -2,11 +2,13 @@
 // Lo usan dos rutas: «Mis artículos» del proveedor (routes/my-catalog.js) y la ficha del proveedor
 // (routes/suppliers.js).
 // Reglas:
-//   - la categoría es una de las de la empresa (activa); si el proveedor aún no la tenía, se le agrega;
+//   - la categoría es una de las de la empresa (activa); el proveedor solo usa las suyas (las demás las pide, ver
+//     category-requests.js); si el vivero elige una que el proveedor aún no tenía, se le agrega;
 //   - el precio es el precio por UNIDAD del proveedor, tal cual (sin IVA ni ganancia); cada cambio queda en el
 //     historial;
 //   - nada se borra: un artículo se desactiva («ya no lo ofrezco») y se puede volver a activar.
 const logos = require('./logos');
+const solicitudes = require('./category-requests');
 
 const SELECT = `a."PrvArtId", a."PrvArtPrvId", a."PrvArtCatId", c."CatNom" AS categoria, a."PrvArtNom", a."PrvArtDes", a."PrvArtUniMedId", m."UniMedNom" AS unidad, a."PrvArtPreUni",
   a."PrvArtAct", a."PrvArtCreEn", a."PrvArtActEn", CASE WHEN a."PrvArtImaArc" IS NOT NULL THEN '/img/' || a."PrvArtImaArc" END AS imagen_url,
@@ -56,7 +58,8 @@ async function validar(negocio, b, actual) {
   }
   if ('precio' in b) {
     const p = typeof b.precio === 'number' ? b.precio : NaN;
-    if (!Number.isFinite(p) || p <= 0 || p > PRECIO_MAX || Math.round(p * 100) !== p * 100) return falla('El precio por unidad debe ser un número mayor que cero (hasta 2 decimales)');
+    if (Number.isFinite(p) && p > PRECIO_MAX) return falla('El precio por unidad no puede pasar de $9.999.999.999,99');
+    if (!Number.isFinite(p) || p <= 0 || Math.round(p * 100) !== p * 100) return falla('El precio por unidad debe ser un número mayor que cero (hasta 2 decimales)');
     d.precio = p;
   }
   if ('activo' in b) {
@@ -70,18 +73,22 @@ const auditar = (t, req, proveedorId, accion, detalle) => t.run(`INSERT INTO "Au
   [req.usuario.id, accion, proveedorId, JSON.stringify(detalle)]);
 // La categoría pasa a ser de la empresa si aún no lo era (devuelve true si se agregó).
 // EN: The category is added to the company if missing (returns true if added).
-const agregarCategoria = async (t, proveedorId, categoriaId) =>
-  !!(await t.get('INSERT INTO "ProveedorCategoria"("PrvCatPrvId", "PrvCatCatId") VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING "PrvCatCatId"', [proveedorId, categoriaId]));
+const agregarCategoria = async (t, req, proveedorId, categoriaId) => {
+  const nueva = !!(await t.get('INSERT INTO "ProveedorCategoria"("PrvCatPrvId", "PrvCatCatId") VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING "PrvCatCatId"', [proveedorId, categoriaId]));
+  if (nueva) await solicitudes.cerrarResueltas(t, req.usuario.id);
+  return nueva;
+};
 const repetido = e => e.code === '23505' ? { status: 409, error: 'Ya hay un artículo con ese nombre en este catálogo' } : null;
 
-// Crea el artículo dentro de una transacción ya abierta (la usa también el Inventario, 6C.1).
-// por: 'proveedor' (desde «Mis artículos»), 'vivero' (desde la ficha del proveedor) o 'inventario' (al guardar un producto).
-// EN: Creates the item inside an open transaction (also used by Inventory, 6C.1). por: who created it.
+// Crea el artículo dentro de una transacción ya abierta (la usa también el Inventario).
+// por: 'proveedor' (desde «Mis artículos»), 'vivero' (desde la ficha del proveedor) o 'inventario' (al guardar un
+// producto).
+// EN: Creates the item inside an open transaction (also used by Inventory). por: who created it.
 async function crearEn(t, req, empresa, datos, por) {
   const n = await t.get(`INSERT INTO "ProveedorArticulo"("PrvArtPrvId", "PrvArtCatId", "PrvArtNom", "PrvArtDes", "PrvArtUniMedId", "PrvArtPreUni", "PrvArtCrePor", "PrvArtActPor")
     VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING "PrvArtId"`, [empresa.id, datos.categoria_id, datos.nombre, datos.descripcion ?? null, datos.unidad_id, datos.precio, req.usuario.id]);
   await t.run('INSERT INTO "ProveedorArticuloPrecio"("PrvArtPrePrvArtId", "PrvArtPreAnt", "PrvArtPreNue", "PrvArtPreCueId") VALUES ($1, NULL, $2, $3)', [n.id, datos.precio, req.usuario.id]);
-  const categoriaNueva = await agregarCategoria(t, empresa.id, datos.categoria_id);
+  const categoriaNueva = await agregarCategoria(t, req, empresa.id, datos.categoria_id);
   const fila = await uno(t, empresa.id, n.id);
   await auditar(t, req, empresa.id, 'articulo_creado', { articulo: n.id, nombre: fila.nombre, empresa: empresa.nombre, precio: fila.precio, unidad: fila.unidad, categoria: fila.categoria, categoriaNueva, por });
   return { fila: { ...fila, categoria_nueva: categoriaNueva } };
@@ -112,7 +119,7 @@ async function actualizar(negocio, req, empresa, id, datos, por) {
       await t.run(`UPDATE "ProveedorArticulo" SET ${cols.map((k, i) => `"${COL[k]}" = $${i + 3}`).join(', ')}, "PrvArtActEn" = now(), "PrvArtActPor" = $${cols.length + 3}
         WHERE "PrvArtPrvId" = $1 AND "PrvArtId" = $2`, [empresa.id, id, ...cols.map(k => cambios[k]), req.usuario.id]);
       if ('precio' in cambios) await t.run('INSERT INTO "ProveedorArticuloPrecio"("PrvArtPrePrvArtId", "PrvArtPreAnt", "PrvArtPreNue", "PrvArtPreCueId") VALUES ($1, $2, $3, $4)', [id, antes.precio, cambios.precio, req.usuario.id]);
-      const categoriaNueva = 'categoria_id' in cambios && await agregarCategoria(t, empresa.id, cambios.categoria_id);
+      const categoriaNueva = 'categoria_id' in cambios && await agregarCategoria(t, req, empresa.id, cambios.categoria_id);
       const fila = await uno(t, empresa.id, id);
       const detalle = Object.fromEntries(cols.map(k => [k, [antes[k], fila[k]]]));
       if (detalle.categoria_id) detalle.categoria = [antes.categoria, fila.categoria];
@@ -137,7 +144,7 @@ async function cambiarFoto(negocio, req, empresa, id, quitar) {
   const destino = logos.articulo(a.id, a.nombre);
   if (quitar) { if (!(await logos.quitar(negocio, req, destino)).quitado) return { fila: a }; }
   else { const salida = await logos.guardar(negocio, req, destino); if (salida.error) return salida; }
-  // Cada cambio de foto queda en la auditoría (6D). | EN: Every photo change is audited (6D).
+  // Cada cambio de foto queda en la auditoría. | EN: Every photo change is audited.
   await auditar(negocio, req, empresa.id, 'articulo_foto', { articulo: a.id, nombre: a.nombre, empresa: empresa.nombre, foto: quitar ? 'quitada' : 'nueva',
     por: req.usuario.externo ? 'proveedor' : 'vivero' });
   return { fila: await uno(negocio, empresa.id, id) };

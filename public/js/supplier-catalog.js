@@ -18,7 +18,7 @@ const porUnidad = a => `${pesos(a.precio)} <small class="muted">/ ${esc(String(a
 
 // opciones: { categorias, unidades: [{ id, nombre }], misCategorias }; propio: lo usa el proveedor (textos en «tú»).
 // EN: opciones: { categorias, unidades: [{ id, nombre }], misCategorias }; propio: used by the supplier («tú» wording).
-export function formularioArticulo({ a = null, base, opciones, propio, alGuardar }) {
+function formularioArticulo({ a = null, base, opciones, propio, alGuardar }) {
   const nuevo = !a, v = k => esc(a?.[k] ?? '');
   const d = dialogo(`<h2>${nuevo ? 'Nuevo artículo' : `Editar ${esc(a.nombre)}`}</h2>
     <form class="form-grid" novalidate style="margin-top:1rem">
@@ -42,16 +42,19 @@ export function formularioArticulo({ a = null, base, opciones, propio, alGuardar
   const foto = editorLogo($('#a-foto'), { nombre: a?.nombre || 'Artículo', url: a?.imagen_url || null, forma: 'ancha', proporcion: '4 / 3', lado: 900,
     ayuda: 'Foto del artículo (opcional). PNG, JPG o WebP.', urlDe: r => r.imagen_url ?? null, alCambiar: () => { d.marcarCambios(); cambios?.revisar(); } });
   const deEmpresa = id => opciones.misCategorias.includes(id);
-  const cats = selectorCategorias($('#a-cat-caja'), { id: 'a-cat', etiqueta: 'Categoría', unica: true, opciones: opciones.categorias,
+  // El proveedor solo ve las de su empresa (y la que el artículo ya tenía); las demás las pide aparte.
+  // EN: The supplier only sees its company's categories (plus the item's current one); others are requested.
+  const lista = propio ? opciones.categorias.filter(c => deEmpresa(c.id) || c.id === a?.categoria_id) : opciones.categorias;
+  const cats = selectorCategorias($('#a-cat-caja'), { id: 'a-cat', etiqueta: 'Categoría', unica: true, opciones: lista,
     elegidas: a ? [a.categoria_id] : [], principal: a?.categoria_id,
-    hint: propio ? 'Las categorías las definimos nosotros. Si eliges una que tu empresa aún no tiene, se agrega a tu empresa.' : 'Si el proveedor aún no tiene esa categoría, se le agrega.' });
-  // Aviso en el momento: la categoría elegida es nueva para la empresa.
-  // EN: Instant notice: the chosen category is new for the company.
+    hint: propio ? 'Solo las categorías de tu empresa. Si necesitas otra, pídela con «Pedir otra categoría».' : 'Si el proveedor aún no tiene esa categoría, se le agrega.' });
+  // Aviso en el momento (personal interno): la categoría elegida es nueva para el proveedor.
+  // EN: Instant notice (staff): the chosen category is new for the supplier.
   const ayuda = $('#a-cat-caja .hint'), ayudaBase = ayuda.textContent;
   const revisarCat = () => {
-    const c = cats.valor()[0], nombre = opciones.categorias.find(x => x.id === c)?.nombre;
-    ayuda.textContent = c && !deEmpresa(c) ? `«${nombre}» aún no es de ${propio ? 'tu empresa' : 'este proveedor'}: se agregará al guardar.` : ayudaBase;
-    ayuda.classList.toggle('aviso-cat', !!c && !deEmpresa(c));
+    const c = cats.valor()[0], nombre = lista.find(x => x.id === c)?.nombre, nueva = !propio && !!c && !deEmpresa(c);
+    ayuda.textContent = nueva ? `«${nombre}» aún no es de este proveedor: se agregará al guardar.` : ayudaBase;
+    ayuda.classList.toggle('aviso-cat', nueva);
   };
   $('#a-cat-caja').addEventListener('change', revisarCat); revisarCat();
 
@@ -65,6 +68,7 @@ export function formularioArticulo({ a = null, base, opciones, propio, alGuardar
     if ($('#a-nom').value.trim().length < 2) return falla('Escribe el nombre del artículo.', $('#a-nom'));
     if (!categoria) { falla('Elige la categoría del artículo.'); return cats.foco(); }
     if (!(precio > 0)) return falla('Escribe el precio por unidad (mayor que cero).', $('#a-pre'));
+    if (precio > 9999999999.99) return falla('El precio por unidad no puede pasar de $9.999.999.999,99.', $('#a-pre'));
     const cuerpo = { nombre: $('#a-nom').value, categoria_id: categoria, unidad_id: Number($('#a-uni').value), precio, descripcion: $('#a-des').value };
     if (!nuevo) cuerpo.activo = $('#a-act').checked;
     const boton = e.submitter; boton.disabled = true;
@@ -74,14 +78,14 @@ export function formularioArticulo({ a = null, base, opciones, propio, alGuardar
       if (foto.cambio()) { try { fila = { ...fila, imagen_url: (await foto.guardar(`${base}/${fila.id}/foto`)).imagen_url ?? null }; } catch (ex) { error = ex.message; } }
       d.close(true);
       if (error) mostrarAviso(`Artículo guardado, pero la foto no se pudo guardar: ${error}`, 'error');
-      else mostrarAviso(fila.categoria_nueva ? `Artículo guardado. «${fila.categoria}» se agregó a las categorías de ${propio ? 'tu empresa' : 'el proveedor'}.` : nuevo ? 'Artículo agregado' : 'Artículo actualizado');
+      else mostrarAviso(fila.categoria_nueva ? `Artículo guardado. «${fila.categoria}» se agregó a las categorías del proveedor.` : nuevo ? 'Artículo agregado' : 'Artículo actualizado');
       alGuardar(fila);
     } catch (ex) { falla(ex.message); boton.disabled = false; }
   });
   $('#a-nom').focus();
 }
 
-export async function historialPrecios(a, base) {
+async function historialPrecios(a, base) {
   let filas; try { filas = await api(`${base}/${a.id}/precios`); } catch (ex) { mostrarAviso(ex.message, 'error'); return; }
   const d = dialogo(`<h2>Precios de ${esc(a.nombre)}</h2><p class="muted" style="margin:.3rem 0 1rem">Precio por ${esc(String(a.unidad).toLowerCase())}. Cada cambio queda guardado.</p>
     <div class="table-wrap"><table><thead><tr><th>Fecha</th><th class="num">Antes</th><th class="num">Ahora</th><th>Quién</th></tr></thead><tbody>

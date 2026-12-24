@@ -1,8 +1,9 @@
-// Unidades de medida (6C): tabla paramétrica que usan los proveedores en su catálogo (Unidad, Docena, Bulto…) y, desde
-// la 6C.1, las características de las categorías (cm, kg). Sus registros se crean y se editan; no se desactivan ni se
+// Unidades de medida: tabla paramétrica que usan los proveedores en su catálogo (Unidad, Docena, Bulto…) y
+// también las características de las categorías (cm, kg). Sus registros se crean y se editan; no se desactivan ni se
 // borran. Al editar una, los artículos y las características que la usan la muestran corregida (apuntan a su id).
 // Permisos: unidades.ver, unidades.crear y unidades.editar.
-// EN: Units of measure (6C): parametric table used in supplier catalogs. Created and edited only; items point to the id.
+// EN: Units of measure: parametric table used in supplier catalogs. Created and edited only; items point to the
+// id.
 const express = require('express');
 const { exigirSesion, exigirPermiso } = require('../../shared/auth');
 

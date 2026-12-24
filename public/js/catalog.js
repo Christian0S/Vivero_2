@@ -11,6 +11,23 @@ const cajaLista = document.getElementById('list'), contador = document.getElemen
 const st = { q: '', cat: '' };
 let info = {};
 
+// Sin conexión con el servidor: un aviso arriba, hasta que vuelva (también si el equipo pierde la red).
+// EN: No connection to the server: a notice on top until it comes back (also when the device goes offline).
+const SIN_CONEXION = 'No pudimos conectar. Revisa tu conexión e inténtalo de nuevo.';
+function avisoConexion(texto) {
+  let a = document.getElementById('sin-conexion');
+  if (!a) { a = document.createElement('div'); a.id = 'sin-conexion'; a.className = 'aviso-conexion'; a.setAttribute('role', 'alert'); document.body.prepend(a); }
+  a.textContent = texto || ''; a.hidden = !texto;
+}
+window.addEventListener('offline', () => avisoConexion(SIN_CONEXION));
+window.addEventListener('online', () => avisoConexion(''));
+// «maceta» y «matera» son lo mismo para el buscador (también en plural).
+// EN: «maceta» and «matera» are the same for the search (plural too).
+const buscable = t => norm(t).replace(/macet(a|as)\b/g, 'mater$1');
+// En el celular las tarjetas se muestran por partes («Ver más»); en pantallas grandes, todas.
+// EN: On phones cards are shown in parts («Ver más»); on large screens, all of them.
+const POR_PARTE = typeof matchMedia === 'function' && matchMedia('(max-width: 720px)').matches ? 12 : Infinity;
+
 // ── Contacto de la empresa (lo define el administrador en Parámetros: datos de la empresa y redes sociales) ──
 // Se muestra en el encabezado (WhatsApp y «Contacto»), en el banner y en el pie de página, que lo reúne todo.
 // Un dato vacío simplemente no aparece (tampoco su columna).
@@ -39,8 +56,8 @@ function pintarContacto() {
   // El horario no es una acción: va como texto junto a la marca.
   // EN: Opening hours are not an action: shown as text next to the brand.
   ].filter(Boolean);
-  // Las redes que eligió el administrador (máx. tres), ya validadas; sin enlace propio, la página de la red.
-  // EN: Networks chosen by the admin (three max), already validated; no own link, the network's home page.
+  // Las redes que eligió el administrador (máx. tres), ya validadas; una red sin enlace propio no se muestra.
+  // EN: Networks chosen by the admin (three max), already validated; a network without its own link is hidden.
   const redes = (info.redes || []).slice(0, 3).filter(r => r.url?.startsWith('https://'))
     .map(r => `<a class="pie-red" href="${esc(r.url)}" ${fuera} aria-label="${esc(r.nombre)} de ${esc(nombre)}" title="${esc(r.nombre)}">${icon(r.red)}</a>`);
 
@@ -49,7 +66,9 @@ function pintarContacto() {
   const hayContacto = tarjetas.length > 0;
   document.getElementById('hero-contacto').innerHTML = [
     enlace && boton(enlace, `${icon('chat')}<span>Escríbenos por WhatsApp</span>`, 'primary'),
-    hayContacto && `<a class="btn" href="#pie">${icon('pin')}<span>Dónde estamos</span></a>`,
+    // Con dirección abre el mapa (como «Cómo llegar»); sin ella, baja al contacto.
+    // EN: With an address it opens the map (like «Cómo llegar»); without one, it scrolls to the contact.
+    hayContacto && (mapa ? `<a class="btn" href="${esc(mapa)}" ${fuera}>${icon('pin')}<span>Dónde estamos</span></a>` : `<a class="btn" href="#pie">${icon('pin')}<span>Contacto</span></a>`),
     info.horario && `<span class="hero-horario">${icon('clock')}${esc(info.horario)}</span>`,
   ].filter(Boolean).join('');
   if (hayContacto) document.getElementById('ir-contacto').hidden = false;
@@ -66,18 +85,24 @@ function pintarContacto() {
     <div class="pie-base"><p>© ${new Date().getFullYear()}${nombre ? ` ${esc(nombre)}` : ''} · La disponibilidad puede cambiar durante el día.</p></div>`;
 }
 const infoLista = (async () => {
-  aplicarMarca('Catálogo');   // nombre y logo en el encabezado y la pestaña
-  info = await infoEmpresa();   // si falla llega vacío: el catálogo funciona sin estos datos
+  // nombre y logo en el encabezado y la pestaña | EN: name and logo in the header and the tab
+  aplicarMarca('Catálogo');
+  // si falla llega vacío: el catálogo funciona sin estos datos
+  // EN: empty on failure: the catalog works without this data
+  info = await infoEmpresa();
   pintarContacto();
-  // Presentación bajo el título: la escribe el administrador en Parámetros (ninguna categoría queda escrita en el código)
+  // Presentación bajo el título: la escribe el administrador en Parámetros (ninguna categoría queda escrita en el
+  // código)
+  // EN: Intro under the title: written by the administrator in Parámetros (no category hard-coded)
   const pres = document.getElementById('hero-presentacion');
   pres.textContent = info.presentacion || ''; pres.hidden = !info.presentacion;
 })();
 
 // Detalle: foto grande, galería, descripción y consulta por WhatsApp. La foto grande solo se descarga al abrirlo.
+// EN: Detail: large photo, gallery, description and WhatsApp inquiry. The large photo downloads only when opened.
 async function detalle(id) {
   let p;
-  try { p = await api(`/catalogo/${id}`); } catch (e) { return alert(e.message); }
+  try { p = await api(`/catalogo/${id}`); avisoConexion(''); } catch (e) { return avisoConexion(e.status === 0 ? SIN_CONEXION : e.message); }
   const [t, c] = DISP[p.disponibilidad] || ['', ''];
   const enlace = wa(`Hola, quiero consultar por: ${p.nombre} (${moneda(p.precio_venta)}).`);
   const d = dialogo(`<article class="detalle">
@@ -98,25 +123,34 @@ async function detalle(id) {
 (async () => {
   let productos, categorias;
   try { [productos, categorias] = await Promise.all([api('/catalogo'), api('/catalogo/categorias').catch(() => [])]); }
-  catch (e) { cajaLista.innerHTML = `<div class="card empty" style="grid-column:1/-1"><h2>No pudimos cargar el catálogo</h2><p>${esc(e.message)}</p></div>`; return; }
+  catch (e) {
+    if (e.status === 0) avisoConexion(SIN_CONEXION);
+    cajaLista.innerHTML = `<div class="card empty" style="grid-column:1/-1"><h2>No pudimos cargar el catálogo</h2><p>${esc(e.status === 0 ? SIN_CONEXION : e.message)}</p></div>`; return;
+  }
 
   // Filtros desde las categorías activas (también las nuevas, aún sin productos); respaldo: las de los productos
+  // EN: Filters from active categories (new ones too, even without products); fallback: those of the products
   const cats = categorias.length ? categorias.map(c => c.nombre) : [...new Set(productos.map(p => p.categoria).filter(Boolean))].sort();
   // La descripción para buscadores y el ejemplo del buscador se arman con las categorías activas
+  // EN: The search-engine description and the search example are built from active categories
   if (cats.length) {
     await infoLista;
     const lista = new Intl.ListFormat('es', { type: 'conjunction' }).format(cats);
     document.querySelector('meta[name="description"]').content = `${lista} disponibles${info.nombre ? ` en ${info.nombre}` : ''}.`;
     // ejemplo del buscador: las tres categorías con más productos
+    // EN: search example: the three categories with most products
     const masVendidas = categorias.length ? [...categorias].sort((a, b) => b.productos - a.productos).map(c => c.nombre) : cats;
     document.getElementById('q').placeholder = `Buscar ${masVendidas.slice(0, 3).map(c => c.toLowerCase()).join(', ')}…`;
   }
-  // 5B.13: el ejemplo del buscador sigue a la categoría elegida («Buscar en» y el nombre de la categoría); con «Todo» vuelve el general
+  // El ejemplo del buscador sigue a la categoría elegida («Buscar en» y el nombre de la categoría); con «Todo» vuelve
+  // el general
+  // EN: The search example follows the chosen category; with «Todo» the general one returns
   const ejemploGeneral = document.getElementById('q').placeholder;
   const ponerEjemplo = () => { document.getElementById('q').placeholder = st.cat ? `Buscar en ${st.cat}…` : ejemploGeneral; };
   fichas.innerHTML = ['', ...cats].map(c => `<button class="chip" type="button" data-c="${esc(c)}" aria-pressed="${c === ''}">${esc(c || 'Todo')}</button>`).join('');
 
   // Categoría sin productos todavía: se presenta y se invita a preguntar, en vez de un «sin resultados» seco
+  // EN: Category without products yet: it is presented with an invitation to ask, instead of a bare «no results»
   const vacio = () => {
     const c = !st.q && categorias.find(x => x.nombre === st.cat);
     if (c && !c.productos) {
@@ -126,10 +160,12 @@ async function detalle(id) {
     }
     return '<div class="card empty" style="grid-column:1/-1"><h2>Sin resultados</h2><p>Prueba con otra búsqueda o categoría.</p></div>';
   };
+  let mostrados = POR_PARTE;
   function repintar() {
-    const q = norm(st.q);
-    const filas = productos.filter(p => (!st.cat || p.categoria === st.cat) && (!q || norm(p.nombre + ' ' + (p.alias || '') + ' ' + (p.categoria || '')).includes(q)));
-    contador.textContent = `${filas.length} productos`;
+    const q = buscable(st.q);
+    const todas = productos.filter(p => (!st.cat || p.categoria === st.cat) && (!q || buscable(p.nombre + ' ' + (p.alias || '') + ' ' + (p.categoria || '')).includes(q)));
+    const filas = todas.slice(0, mostrados), faltan = todas.length - filas.length;
+    contador.textContent = `${todas.length} ${todas.length === 1 ? 'producto' : 'productos'}`;
     // Toda la tarjeta abre el detalle: foto real si la tiene; si no, la de su categoría.
     // EN: The whole card opens the detail: real photo if any; otherwise its category's.
     cajaLista.innerHTML = filas.map(p => { const [t, c] = DISP[p.disponibilidad] || ['', '']; return `<article class="card pcard">
@@ -137,13 +173,18 @@ async function detalle(id) {
       ${img(p.foto_mini || p.imagen_url, p.nombre)}<div class="body"><span class="muted" style="font-size:.8rem">${esc(p.categoria || '')}</span><h3>${esc(p.nombre)}</h3>
       <div class="row"><span class="price">${moneda(p.precio_venta)}</span><span class="badge ${c}">${esc(t)}</span></div></div></button></article>`; }).join('')
       || vacio();
+    if (faltan > 0) cajaLista.insertAdjacentHTML('beforeend', `<div class="ver-mas"><button class="btn" type="button" data-ver-mas>Ver más productos (${faltan})</button></div>`);
     marcarImagenesCargadas(cajaLista);
   }
-  cajaLista.addEventListener('click', e => { const b = e.target.closest('[data-detalle]'); if (b) detalle(b.dataset.detalle); });
-  document.getElementById('q').addEventListener('input', conPausa(e => { st.q = e.target.value; repintar(); }));
+  cajaLista.addEventListener('click', e => {
+    if (e.target.closest('[data-ver-mas]')) { mostrados += POR_PARTE; return repintar(); }
+    const b = e.target.closest('[data-detalle]'); if (b) detalle(b.dataset.detalle);
+  });
+  // Otra búsqueda o categoría empieza de nuevo por la primera parte. | EN: A new search or category starts over.
+  document.getElementById('q').addEventListener('input', conPausa(e => { st.q = e.target.value; mostrados = POR_PARTE; repintar(); }));
   fichas.addEventListener('click', e => {
     const b = e.target.closest('.chip'); if (!b) return;
-    st.cat = b.dataset.c; fichas.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c === b))); ponerEjemplo(); repintar();
+    st.cat = b.dataset.c; mostrados = POR_PARTE; fichas.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c === b))); ponerEjemplo(); repintar();
   });
   repintar();
 })();

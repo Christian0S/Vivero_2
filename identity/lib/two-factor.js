@@ -1,18 +1,19 @@
-// Verificación en dos pasos (6I). Después de la contraseña se pide un código de 6 dígitos que cambia cada 30 segundos
+// Verificación en dos pasos. Después de la contraseña se pide un código de 6 dígitos que cambia cada 30 segundos
 // (TOTP, RFC 6238: el mismo que calculan Google Authenticator, Microsoft Authenticator y similares) o uno de los 10
 // códigos de respaldo. Aquí vive la lógica; las rutas están en routes/two-factor.js.
 //   - La clave secreta se guarda cifrada (lib/secret.js); los códigos de respaldo, el paso pendiente del ingreso y la
 //     marca del equipo de confianza, solo como huella.
 //   - Un código ya aceptado no sirve otra vez (se guarda el último intervalo usado).
 //   - Nada se borra: una configuración, un código o un equipo se retiran.
-// EN: Two-step verification (6I): TOTP (RFC 6238) or one of 10 backup codes. Secrets are encrypted; codes, login
-// challenges and trusted-device marks are stored only as hashes. An accepted code never works twice. Nothing is deleted.
+// EN: Two-step verification: TOTP (RFC 6238) or one of 10 backup codes. Secrets are encrypted; codes, login
+// challenges and trusted-device marks are stored only as hashes. An accepted code never works twice. Nothing is
+// deleted.
 const crypto = require('crypto');
 const QR = require('qrcode');
 const { cifrar, descifrar } = require('./secret');
 const { huella, nuevoToken } = require('./sessions');
 
-const PERIODO = 30, DIGITOS = 6, VENTANA = 1;             // ±1 intervalo: relojes algo desfasados | EN: ±1 step for clock drift
+const PERIODO = 30, DIGITOS = 6, VENTANA = 1;   // ±1 intervalo: relojes desfasados | EN: ±1 step for clock drift
 const CODIGOS = 10, DIAS_EQUIPO = 30;
 const MINUTOS = { codigo: 5, configurar: 15 };              // vigencia del paso pendiente | EN: challenge lifetime
 const INTENTOS = 5;                                         // por paso pendiente | EN: per challenge
@@ -36,7 +37,7 @@ function deBase32(s) {
   return Buffer.from(salida);
 }
 
-// ── TOTP ──
+// ── TOTP ── | EN: ── TOTP ──
 const pasoActual = (ms = Date.now()) => Math.floor(ms / 1000 / PERIODO);
 function codigoEn(secreto, paso) {
   const contador = Buffer.alloc(8); contador.writeBigUInt64BE(BigInt(paso));
@@ -140,7 +141,8 @@ async function comprobar(db, v, codigo, { respaldo = true } = {}) {
 const restantes = async (db, verificacionId) => (await db.get(`SELECT count(*)::int AS n FROM "CodigoRespaldo" WHERE "CodResVerDosId" = $1 AND "CodResUsaEn" IS NULL AND "CodResRetEn" IS NULL`,
   [verificacionId])).n;
 
-// Retira la configuración (activa y pendientes), sus códigos y los equipos de confianza. motivo: desactivada o reiniciada.
+// Retira la configuración (activa y pendientes), sus códigos y los equipos de confianza. motivo: desactivada o
+// reiniciada.
 // EN: Retires the set-up (active and pending), its codes and the trusted devices.
 async function retirar(t, cuentaId, motivo, porId = null) {
   const r = await t.run(`UPDATE "VerificacionDosPasos" SET "VerDosRetEn" = now(), "VerDosRetMot" = CASE WHEN "VerDosActEn" IS NULL THEN 'sin_confirmar' ELSE $2 END, "VerDosRetPor" = $3
@@ -200,6 +202,6 @@ async function estado(db, cuenta) {
     codigosRestantes: v ? await restantes(db, v.id) : 0, equipos: await equiposVigentes(db, cuenta.id), diasEquipo: DIAS_EQUIPO };
 }
 
-module.exports = { PERIODO, CODIGOS, DIAS_EQUIPO, INTENTOS, FALLOS_CUENTA, aBase32, deBase32, codigoEn, pasoActual, pasoDelCodigo, uri, codigoRespaldo,
-  activa, pendiente, exigida, iniciar, confirmar, comprobar, nuevosCodigos, restantes, retirar, nuevoDesafio, desafio, fallo, usarDesafio, quitarDesafio, cuentaFrenada,
+module.exports = { DIAS_EQUIPO, INTENTOS, codigoEn, pasoActual, activa, pendiente, exigida, iniciar, confirmar, comprobar,
+  nuevosCodigos, restantes, retirar, nuevoDesafio, desafio, fallo, usarDesafio, quitarDesafio, cuentaFrenada,
   recordarEquipo, equipoDeConfianza, olvidarEquipos, estado };

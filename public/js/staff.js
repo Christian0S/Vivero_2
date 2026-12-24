@@ -49,7 +49,7 @@ export function dialogoPersonal({ empresa, actual, url, cuenta, porTitular = fal
 
 // La clave temporal llega por correo; si no salió, quien hizo el cambio la ve para entregarla.
 // EN: The temporary password is emailed; if that failed, whoever made the change sees it to hand over.
-// titulo y nota (6G): para «Restablecer contraseña» del Personal. | EN: titulo/nota for the Personal's password reset.
+// titulo y nota: para «Restablecer contraseña» del Personal. | EN: Titulo/nota for the Personal's password reset.
 export function mostrarClavePersonal(r, { titulo, nota } = {}) {
   const enviado = r.correo === 'enviado';
   const d = dialogo(`<h2>${esc(titulo || `Personal ${r.nueva ? 'agregado' : 'cambiado'}`)}</h2>

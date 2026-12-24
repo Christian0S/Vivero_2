@@ -10,18 +10,21 @@ const BASES = [
     // Roles: se crean, se editan y se desactivan; un permiso quitado queda inactivo. Nada se borra.
     // EN: Roles: created, edited and deactivated; a removed grant stays inactive. Nothing is deleted.
     soloColumnas: { Rol: ['RolEti', 'RolDes', 'RolPadNom', 'RolExt', 'RolAct', 'RolActEn', 'RolActPor', 'RolExiDosPas'], RolPermiso: ['RolPrmAct', 'RolPrmActEn', 'RolPrmActPor'],
-      // Solicitudes de permisos (6B): solo se responden o se retiran. | EN: Permission requests: only answered or withdrawn.
+      // Solicitudes de permisos: solo se responden o se retiran. | EN: Permission requests: only answered or withdrawn.
       SolicitudPermiso: ['SolPrmEst', 'SolPrmResPor', 'SolPrmResEn', 'SolPrmMot'],
-      // Servidor de correo (6C): se edita, nunca se borra. | EN: Mail server (6C): edited, never deleted.
+      // Servidor de correo: se edita, nunca se borra. | EN: Mail server: edited, never deleted.
       ServidorCorreo: ['SerCorHos', 'SerCorPue', 'SerCorUsu', 'SerCorCla', 'SerCorRem', 'SerCorActEn', 'SerCorActPor'],
-      // Preguntas de seguridad (6F): el banco se corrige y se desactiva; una respuesta solo se deja sin efecto (su huella no cambia).
-      // EN: Security questions (6F): the bank is fixed and deactivated; an answer is only retired (its hash never changes).
+      // Preguntas de seguridad: el banco se corrige y se desactiva; una respuesta solo se deja sin efecto (su huella no
+      // cambia).
+      // EN: Security questions: the bank is fixed and deactivated; an answer is only retired (its hash never
+      // changes).
       PreguntaSeguridad: ['PreSegTex', 'PreSegAct', 'PreSegActEn', 'PreSegActPor'], CuentaPregunta: ['CuePreAct', 'CuePreDesEn', 'CuePreDesPor'],
       RecuperacionClave: ['RecClaUsaEn', 'RecClaAnuEn'],
-      // Solicitudes de cuenta (6H): solo se confirman, se responden o se anulan. | EN: Sign-up requests: only confirmed, answered or voided.
+      // Solicitudes de cuenta: solo se confirman, se responden o se anulan.
+      // EN: Sign-up requests: only confirmed, answered or voided.
       SolicitudCuenta: ['SolCueConEn', 'SolCueEst', 'SolCueResPor', 'SolCueResEn', 'SolCueRolNom', 'SolCueCueId', 'SolCueMot'],
-      // Verificación en dos pasos (6I): la clave secreta y las huellas nunca cambian; solo se activan, se usan o se
-      // retiran. | EN: Two-step verification (6I): secrets and hashes never change; only activated, used or retired.
+      // Verificación en dos pasos: la clave secreta y las huellas nunca cambian; solo se activan, se usan o se
+      // retiran. | EN: Two-step verification: secrets and hashes never change; only activated, used or retired.
       VerificacionDosPasos: ['VerDosActEn', 'VerDosUltPas', 'VerDosRetEn', 'VerDosRetPor', 'VerDosRetMot'], CodigoRespaldo: ['CodResUsaEn', 'CodResRetEn'],
       DesafioIngreso: ['DesIngInt', 'DesIngUsaEn', 'DesIngAnuEn'], EquipoConfianza: ['EquConRetEn'] } },
   // Archivo: la app puede insertar y leer, y solo marcar como eliminado (nunca borrar ni cambiar la huella)
@@ -39,8 +42,8 @@ const BASES = [
       // Historial de contacto: no se borra ni se cambia; solo se anula (con motivo).
       ContactoProveedor: ['ConPrvAnuEn', 'ConPrvAnuPor', 'ConPrvAnuMot'],
       PlantillaMensaje: ['PlaMenNom', 'PlaMenUso', 'PlaMenTex', 'PlaMenAct', 'PlaMenActEn', 'PlaMenActPor'],
-      // Unidades de medida (6C): se crean y se editan; no se desactivan ni se borran.
-      // EN: Units of measure (6C): created and edited; never deactivated or deleted.
+      // Unidades de medida: se crean y se editan; no se desactivan ni se borran.
+      // EN: Units of measure: created and edited; never deactivated or deleted.
       UnidadMedida: ['UniMedNom', 'UniMedAbr', 'UniMedActEn', 'UniMedActPor'],
       ProveedorArticulo: ['PrvArtCatId', 'PrvArtNom', 'PrvArtDes', 'PrvArtUniMedId', 'PrvArtPreUni', 'PrvArtImaArc', 'PrvArtAct', 'PrvArtActEn', 'PrvArtActPor'],
       ProveedorContacto: ['PrvConHas', 'PrvConFinPor', 'PrvConNom', 'PrvConApe', 'PrvConTel', 'PrvConEma', 'PrvConTipDoc', 'PrvConNumDoc', 'PrvConCar', 'PrvConCiu', 'PrvConDir'] },

@@ -140,4 +140,4 @@ async function enviarCategoria(negocio, req, res, id) {
   return enviar(req, res, { subida: c.imagen_archivo, instalacion: c.imagen_url, generica: 'categoria.svg' }, req.query.base === '1');
 }
 
-module.exports = { RAIZ_SUBIDAS, cuerpo, guardar, quitar, EMPRESA, deEmpresa, empresa, enviarEmpresa, proveedor, articulo, urlProveedor, categoria, urlCategoria, enviarCategoria, version, esSubida };
+module.exports = { cuerpo, guardar, quitar, EMPRESA, deEmpresa, empresa, enviarEmpresa, proveedor, articulo, urlProveedor, categoria, urlCategoria, enviarCategoria, version };

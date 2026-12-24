@@ -1,6 +1,6 @@
-// Verificación en dos pasos (6I) en la interfaz: el código QR con su clave, los códigos de respaldo (copiar y descargar)
+// Verificación en dos pasos en la interfaz: el código QR con su clave, los códigos de respaldo (copiar y descargar)
 // y las ventanas de Mi perfil (activar, códigos nuevos y desactivar). El ingreso (login.js) usa las mismas piezas.
-// EN: Two-step verification (6I) UI: QR with its key, backup codes (copy and download) and My profile dialogs.
+// EN: Two-step verification UI: QR with its key, backup codes (copy and download) and My profile dialogs.
 import { api } from './api.js';
 import { esc, copiar, dialogo, ojosClave } from './ui.js';
 
@@ -20,7 +20,7 @@ export const htmlQr = d => `<div class="dp-qr">
       <p class="hint">«Abrir en la aplicación» sirve si estás en el celular.</p></div></div>`;
 
 // Campo del código. respaldo: también acepta un código de respaldo. | EN: Code input; respaldo: backup codes too.
-export const campoCodigo = (id, etiqueta = 'Código de 6 dígitos') => `<div class="field"><label for="${id}">${etiqueta}</label>
+const campoCodigo = (id, etiqueta = 'Código de 6 dígitos') => `<div class="field"><label for="${id}">${etiqueta}</label>
     <input class="input dp-input" id="${id}" inputmode="numeric" autocomplete="one-time-code" maxlength="9" spellcheck="false" autocapitalize="off" required></div>`;
 
 export const htmlCodigos = codigos => `<ol class="dp-codigos">${codigos.map(c => `<li><code>${esc(c)}</code></li>`).join('')}</ol>
@@ -58,7 +58,7 @@ const ocupado = (b, si, texto) => { b.disabled = si; b.innerHTML = si ? `<span c
 
 // Los códigos recién generados: la ventana solo se cierra al confirmar que se guardaron.
 // EN: Freshly generated codes: the dialog closes only after confirming they were saved.
-export function mostrarCodigos(codigos, email, { titulo = 'Guarda tus códigos de respaldo' } = {}) {
+function mostrarCodigos(codigos, email, { titulo = 'Guarda tus códigos de respaldo' } = {}) {
   return new Promise(listo => {
     const d = dialogo(`<h2>${esc(titulo)}</h2>
       <p class="muted">Si pierdes el celular, entra con uno de estos códigos. Cada uno sirve una sola vez y no se vuelven a mostrar: cópialos o descárgalos y guárdalos en un lugar seguro.</p>

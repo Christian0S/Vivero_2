@@ -73,9 +73,9 @@ module.exports = ({ negocio }) => {
     res.json(salida);
   });
 
-  // 6G: el Titular restablece la contraseña de su Personal: le llega una clave temporal y al entrar crea una propia.
+  // El Titular restablece la contraseña de su Personal: le llega una clave temporal y al entrar crea una propia.
   // Identidad vuelve a confirmar aquí que quien pide es el Titular. El Titular solo ve la clave si el correo no salió.
-  // EN: 6G: the Titular resets their Personal's password (temporary password by email).
+  // EN: The Titular resets their Personal's password (temporary password by email).
   r.post('/personal/restablecer-clave', exigirPermiso('proveedor.cambiar_contacto'), async (req, res) => {
     const p = await propio(req.usuario.id);
     if (!p) return res.status(404).json(NO_VINCULADA);

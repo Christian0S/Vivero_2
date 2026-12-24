@@ -46,7 +46,8 @@ export async function mostrar(root, { vivo }) {
           ${fila('WhatsApp', p.whatsapp ? `<a href="${esc(urlWhatsapp(p.whatsapp))}" target="_blank" rel="noopener noreferrer">${esc(formatoTel(p.whatsapp))}</a>` : '')}
           ${fila('Correo', esc(p.correo || ''))}
         </dl></section>${seccionContacto()}`;
-    // 5B.1: el logo es la imagen de la empresa en el sistema (también la de su cuenta); se cambia en el formulario (5B.2)
+    // El logo es la imagen de la empresa en el sistema (también la de su cuenta); se cambia en el formulario
+    // EN: The logo is the company image in the system (also its account image); it is changed in the form
     root.querySelector('#editar').onclick = () => formularioProveedor({ p, opciones: null, propio: true,
       alGuardar: fila => { const otroLogo = fila.logo_url !== p.logo_url; p = { ...p, ...fila }; pintar(); if (otroLogo) window.dispatchEvent(new Event('perfil:cambio')); } });
     root.querySelector('[data-copiar]')?.addEventListener('click', e => copiar(e.currentTarget.dataset.copiar, 'Teléfono copiado exitosamente'));
@@ -54,8 +55,8 @@ export async function mostrar(root, { vivo }) {
     root.querySelector('#restablecer-personal')?.addEventListener('click', restablecerPersonal);
   };
 
-  // 6G: si el Personal olvidó su contraseña, el Titular le da una clave temporal (le llega por correo).
-  // EN: 6G: if the Personal forgot their password, the Titular gives them a temporary one (by email).
+  // Si el Personal olvidó su contraseña, el Titular le da una clave temporal (le llega por correo).
+  // EN: If the Personal forgot their password, the Titular gives them a temporary one (by email).
   async function restablecerPersonal(e) {
     const quien = p.contacto ? `${p.contacto.nombre} ${p.contacto.apellidos}`.trim() : 'tu personal';
     const ok = await confirmar(`${quien} recibirá por correo una clave temporal y, al entrar, creará una contraseña propia. Sus sesiones abiertas se cerrarán.`,
@@ -69,7 +70,8 @@ export async function mostrar(root, { vivo }) {
     finally { b.disabled = false; }
   }
 
-  // 5B.4 y 5B.10: el titular agrega al Personal (si la empresa no tiene: se crea su cuenta) o lo cambia
+  // El titular agrega al Personal (si la empresa no tiene: se crea su cuenta) o lo cambia
+  // EN: The Titular adds the Personal (creating its account if there is none) or changes it
   async function cambiarContacto() {
     const r = await dialogoPersonal({ empresa: p.nombre, porTitular: true, url: '/mi-proveedor/contacto',
       actual: p.contacto ? { nombre: `${p.contacto.nombre} ${p.contacto.apellidos}`.trim() } : null });

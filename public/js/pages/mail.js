@@ -1,7 +1,7 @@
-// Correo (6C): el servidor por el que salen la clave temporal y los avisos de la cuenta. Se ve con correo.ver; se
+// Correo: el servidor por el que salen la clave temporal y los avisos de la cuenta. Se ve con correo.ver; se
 // cambia con correo.editar (pide la contraseña propia y prueba la conexión antes de guardar) y se prueba con
 // correo.probar. La clave del servidor nunca vuelve a la pantalla: solo se sabe si está guardada.
-// EN: Mail (6C): the server that sends temporary passwords and account notices. The password never comes back.
+// EN: Mail: the server that sends temporary passwords and account notices. The password never comes back.
 import { api } from '../api.js';
 import { esc, mostrarAviso, fechaHora, icon, dialogo, ojosClave, guardarSoloConCambios } from '../ui.js';
 export const titulo = 'Correo';
@@ -10,6 +10,9 @@ export async function mostrar(root, { usuario, vivo }) {
   const puede = p => usuario.permisos.includes(p);
   const editar = puede('correo.editar'), probar = puede('correo.probar');
   let c = await api('/admin/correo');
+  // La prueba va por defecto a la misma cuenta que envía, no a la de quien está en la pantalla (puede ser de otra empresa).
+  // EN: The test goes to the sending account by default, not to the signed-in person's address.
+  const cuentaQueEnvia = () => [c.usuario, /<([^>]+)>/.exec(c.remitente || '')?.[1]].find(x => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(x || '')) || '';
   if (!vivo()) return;
 
   const estado = () => (c.configurado ? '<span class="badge ok">Configurado</span>' : '<span class="badge warn">Sin configurar</span>')
@@ -56,8 +59,8 @@ export async function mostrar(root, { usuario, vivo }) {
         <h2>Correo de prueba</h2>
         <form id="form-prueba" class="con-boton" novalidate>
           <div class="field" style="flex:1"><label for="prueba-para">Enviar un correo de prueba a</label>
-            <input class="input" id="prueba-para" type="email" maxlength="120" value="${esc(usuario.email || '')}" required>
-            <span class="hint">Llega en menos de un minuto; si no lo ves, revisa la carpeta de spam.</span></div>
+            <input class="input" id="prueba-para" type="email" maxlength="120" value="${esc(cuentaQueEnvia())}" required>
+            <span class="hint">Viene con la cuenta que envía, así la prueba no le llega a nadie más. Llega en menos de un minuto; si no lo ves, revisa la carpeta de spam.</span></div>
           <button class="btn primary" type="submit" ${c.configurado ? '' : 'disabled title="Primero configura el servidor"'}>${icon('mail')} Enviar prueba</button>
         </form>
         <div id="prueba-res" class="notice" role="status" hidden></div>

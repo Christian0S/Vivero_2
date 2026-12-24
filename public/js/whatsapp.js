@@ -9,7 +9,7 @@ import { esc, dialogo, formatoTel, urlWhatsapp, mostrarAviso } from './ui.js';
 // EN: { variables, usos, plantillas, ... } for the page's lifetime.
 let cache = null;
 export const olvidarPlantillas = () => { cache = null; };
-export const cargarPlantillas = async () => (cache ??= await api('/plantillas'));
+const cargarPlantillas = async () => (cache ??= await api('/plantillas'));
 let empresa = null;
 const nombreEmpresa = async () => (empresa ??= (await api('/catalogo/info').catch(() => ({}))).nombre || 'nuestra empresa');
 
@@ -73,7 +73,7 @@ export async function escribirWhatsapp({ proveedor, producto = null, usuario }) 
     const texto = txt.value.trim();
     if (!texto) { e.preventDefault(); txt.focus(); return; }
     // el enlace abre WhatsApp por sí solo; el registro va aparte y, si falla, no lo impide
-    // 5D: d.registro deja esperar el registro (la ficha del proveedor recarga su historial de contacto al cerrar)
+    // D.registro deja esperar el registro (la ficha del proveedor recarga su historial de contacto al cerrar)
     d.registro = api('/plantillas/envio', { method: 'POST', body: { proveedor_id: proveedor.id, plantilla_id: plantilla()?.id ?? null, producto_id: producto?.id ?? null, texto } })
       .catch(ex => mostrarAviso(`El mensaje se abrió, pero no quedó registrado: ${ex.message}`, 'error'));
     setTimeout(() => d.close(true), 0);

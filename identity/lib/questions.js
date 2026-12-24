@@ -1,6 +1,6 @@
-// Preguntas de seguridad (6F): cada cuenta responde 5 del banco. La respuesta se normaliza (sin mayúsculas, tildes ni
+// Preguntas de seguridad: cada cuenta responde 5 del banco. La respuesta se normaliza (sin mayúsculas, tildes ni
 // espacios de más) y se guarda con huella salada (argon2id, como la contraseña): nadie puede leerla.
-// EN: Security questions (6F): each account answers 5 from the bank. Answers are normalized (case, accents, spaces)
+// EN: Security questions: each account answers 5 from the bank. Answers are normalized (case, accents, spaces)
 // and stored as salted hashes (argon2id), so nobody can read them.
 const { hash } = require('./password');
 
@@ -20,7 +20,8 @@ async function estado(db, cuentaId) {
 // Las preguntas activas, para que cada persona elija las suyas. | EN: Active questions, for each person to choose.
 const opciones = async db => (await db.all('SELECT "PreSegId", "PreSegTex" FROM "PreguntaSeguridad" WHERE "PreSegAct" ORDER BY "PreSegTex"')).map(p => ({ id: p.id, texto: p.texto }));
 
-// Revisa las 5 respuestas. Devuelve { error, indice?, campo? } (campo: pregunta o respuesta) o { items: [{ pregunta_id, respuesta (normalizada) }] }.
+// Revisa las 5 respuestas. Devuelve { error, indice?, campo? } (campo: pregunta o respuesta) o { items: [{ pregunta_id,
+// respuesta (normalizada) }] }.
 // EN: Checks the 5 answers. Returns { error, indice? } or { items }.
 async function validar(db, lista) {
   if (!Array.isArray(lista) || lista.length !== CUANTAS) return { error: `Responde las ${CUANTAS} preguntas` };

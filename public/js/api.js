@@ -14,10 +14,10 @@ const refrescar = () => (refrescando ??= fetch('/api/auth/refresh', { method: 'P
   .then(async r => ({ estado: r.status, codigo: (await r.json().catch(() => null))?.codigo }))
   .catch(() => ({ estado: 0 })).finally(() => { refrescando = null; }));
 
-// Sesión cerrada (6J): al ingreso, recordando la pantalla para volver a ella al entrar (solo en esta pestaña).
-// EN: Closed session (6J): back to login, remembering the screen to return to it (this tab only).
+// Sesión cerrada: al ingreso, recordando la pantalla para volver a ella al entrar (solo en esta pestaña).
+// EN: Closed session: back to login, remembering the screen to return to it (this tab only).
 const CERRADA = ['SESION_INACTIVA', 'SESION_CERRADA'];
-export function salirAlIngreso(inactividad = false) {
+function salirAlIngreso(inactividad = false) {
   if (!location.pathname.endsWith('app.html')) return;
   try { if (/^#\/[\w/?=&%.-]*$/.test(location.hash)) sessionStorage.setItem('volver', location.hash); } catch {   /* Sin almacenamiento. | EN: No storage. */ }
   window.dispatchEvent(new Event('sesion:cerrada'));
@@ -39,8 +39,8 @@ let guardando = 0, terminoEn = 0;
 export const guardadoEnCurso = () => guardando > 0 || Date.now() - terminoEn < 600;
 
 export async function api(ruta, opciones = {}) {
-  // sinBloqueo: envíos de fondo (la actividad, 6J) que no deben frenar los clics de la persona.
-  // EN: sinBloqueo: background sends (activity, 6J) that must not block the person's clicks.
+  // sinBloqueo: envíos de fondo (la actividad) que no deben frenar los clics de la persona.
+  // EN: sinBloqueo: background sends (activity) that must not block the person's clicks.
   if ((opciones.method || 'GET') === 'GET' || opciones.sinBloqueo) return pedir(ruta, opciones);
   guardando++;
   try { return await pedir(ruta, opciones); } finally { guardando--; terminoEn = Date.now(); }
@@ -49,7 +49,8 @@ export async function api(ruta, opciones = {}) {
 async function pedir(ruta, { method = 'GET', body, blob, headers } = {}) {
   let { res: respuesta, data: datos } = await enviar(ruta, method, body, blob, headers);
   let inactividad = datos?.codigo === 'SESION_INACTIVA';
-  // Una sesión cerrada no se renueva; un token vencido sí. | EN: A closed session is not refreshed; an expired token is.
+  // Una sesión cerrada no se renueva; un token vencido sí.
+  // EN: A closed session is not refreshed; an expired token is.
   if (respuesta.status === 401 && !ruta.startsWith('/auth/') && !CERRADA.includes(datos?.codigo)) {
     const { estado, codigo } = await refrescar();
     if (codigo === 'SESION_INACTIVA') inactividad = true;

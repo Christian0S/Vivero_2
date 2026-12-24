@@ -1,9 +1,10 @@
 // «Mis artículos»: el proveedor (Titular y Personal) maneja el catálogo de SU empresa. Solo ve y toca los artículos de
-// su empresa. Las categorías son las de la empresa compradora: elige una y, si su empresa no la tenía, se le agrega.
+// su empresa. Usa solo las categorías de su empresa; si necesita otra, la pide y el vivero la aprueba o la rechaza.
 const express = require('express');
 const { exigirSesion, exigirPermiso } = require('../../shared/auth');
 const E = require('../companies');
 const A = require('../items');
+const S = require('../category-requests');
 
 module.exports = ({ negocio }) => {
   const r = express.Router();
@@ -17,19 +18,29 @@ module.exports = ({ negocio }) => {
     req.empresa = e; next();
   });
   const responder = (res, out, ok = 200) => (out.error ? res.status(out.status).json({ error: out.error }) : res.status(ok).json(out.fila));
+  // Una categoría que no es de su empresa no se puede usar (se pide antes); la que el artículo ya tenía, sí.
+  // EN: A category outside the company cannot be used (ask for it first); the item's current one can.
+  const categoriaAjena = async (req, datos, actual) => 'categoria_id' in datos && datos.categoria_id !== actual?.categoria_id
+    && !(await S.esDeLaEmpresa(negocio, req.empresa.id, datos.categoria_id));
+  const AJENA = 'Esa categoría aún no es de tu empresa. Pídela con «Pedir otra categoría» y úsala cuando la aprueben.';
 
   r.get('/', async (req, res) => {
-    const [articulos, unidades, categorias, mias] = await Promise.all([
+    const [articulos, unidades, categorias, mias, solicitudes] = await Promise.all([
       A.listar(negocio, req.empresa.id), A.unidades(negocio),
       negocio.all('SELECT "CatId", "CatNom" FROM "Categoria" WHERE "CatAct" ORDER BY "CatNom"'),
       negocio.all('SELECT "PrvCatCatId" AS categoria_id FROM "ProveedorCategoria" WHERE "PrvCatPrvId" = $1', [req.empresa.id]),
+      S.delProveedor(negocio, req.empresa.id),
     ]);
-    res.json({ empresa: { id: req.empresa.id, nombre: req.empresa.nombre }, articulos, unidades, categorias, mis_categorias: mias.map(x => x.categoria_id) });
+    res.json({ empresa: { id: req.empresa.id, nombre: req.empresa.nombre }, articulos, unidades, categorias, mis_categorias: mias.map(x => x.categoria_id), solicitudes });
   });
+
+  // Pedir una categoría que la empresa aún no tiene. | EN: Ask for a category the company does not have yet.
+  r.post('/categorias', async (req, res) => responder(res, await S.pedir(negocio, req, req.empresa, req.body || {}), 201));
 
   r.post('/', async (req, res) => {
     const { error, status, datos } = await A.validar(negocio, req.body || {}, null);
     if (error) return res.status(status).json({ error });
+    if (await categoriaAjena(req, datos, null)) return res.status(400).json({ error: AJENA });
     responder(res, await A.crear(negocio, req, req.empresa, datos, 'proveedor'), 201);
   });
 
@@ -38,6 +49,7 @@ module.exports = ({ negocio }) => {
     if (!actual) return res.status(404).json({ error: 'El artículo no existe' });
     const { error, status, datos } = await A.validar(negocio, req.body || {}, actual);
     if (error) return res.status(status).json({ error });
+    if (await categoriaAjena(req, datos, actual)) return res.status(400).json({ error: AJENA });
     responder(res, await A.actualizar(negocio, req, req.empresa, id, datos, 'proveedor'));
   });
 
