@@ -29,7 +29,7 @@ const BASES = [
       DesafioIngreso: ['DesIngInt', 'DesIngUsaEn', 'DesIngAnuEn'], EquipoConfianza: ['EquConRetEn'] } },
   // Archivo: la app puede insertar y leer, y solo marcar como eliminado (nunca borrar ni cambiar la huella)
   // ProductoFoto: igual, y además puede cambiar cuál es la foto principal
-  { nombre: 'negocio', c: cfg.negocio, dir: 'migrations/business', soloInsercion: ['Auditoria', 'NotificacionQuitada', 'ProveedorArticuloPrecio'],
+  { nombre: 'negocio', c: cfg.negocio, dir: 'migrations/business', soloInsercion: ['Auditoria', 'NotificacionQuitada', 'ProveedorArticuloPrecio', 'Recepcion', 'RecepcionDetalle'],
     // Archivo.ArcRut solo cambia al mover un repositorio (queda en la auditoría).
     // EN: Archivo.ArcRut only changes when a repository moves (audited).
     soloColumnas: { Archivo: ['ArcEliEn', 'ArcEliPor', 'ArcBorEn', 'ArcRut'], ProductoFoto: ['ProFotPri', 'ProFotEliEn', 'ProFotEliPor'], UsuarioDocumento: ['UsuDocEliEn', 'UsuDocEliPor'],
@@ -49,7 +49,7 @@ const BASES = [
       // EN: Orders are never deleted; the supplier never changes. The number is set once, when sent (the DB locks it).
       Pedido: ['PedEst', 'PedNot', 'PedActEn', 'PedActPor', 'PedAnuEn', 'PedAnuPor', 'PedAnuMot', 'PedNum', 'PedPre', 'PedCod', 'PedTip', 'PedLugEnt',
         'PedEnvEn', 'PedEnvPor', 'PedEnvMed', 'PedPedEn', 'PedPedPor', 'PedResEn', 'PedResPor', 'PedResFecEnt', 'PedResNot', 'PedConEn', 'PedConPor',
-        'PedConFecEnt', 'PedConNot', 'PedRon', 'PedResMed', 'PedRecEn', 'PedRecPor', 'PedRecMot'],
+        'PedConFecEnt', 'PedConNot', 'PedRon', 'PedResMed', 'PedRecEn', 'PedRecPor', 'PedRecMot', 'PedCerEn', 'PedCerPor', 'PedCerMot'],
       // Negociación de la cotización: cada paso queda; solo se le pega después el archivo que mandó el proveedor.
       // EN: Quotation negotiation: every step stays; only the supplier's file is attached afterwards.
       PedidoNegociacion: ['PedNegArcId'],

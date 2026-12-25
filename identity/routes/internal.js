@@ -210,7 +210,7 @@ r.post('/correo/pedido', exigirPermiso('ordenes.crear'), async (req, res) => {
 r.post('/correo/aviso-pedido', async (req, res) => {
   const b = req.body || {}, a = avisos.AVISOS_PEDIDO[b.evento];
   if (!a) return res.status(400).json({ error: 'El aviso no es válido' });
-  const puede = a.a === 'proveedor' ? tiene(req.usuario, b.evento === 'anulado' ? 'ordenes.anular' : 'ordenes.crear') : tiene(req.usuario, 'pedidos.responder');
+  const puede = a.a === 'proveedor' ? tiene(req.usuario, b.evento === 'anulado' ? 'ordenes.anular' : b.evento === 'recibido' ? 'recepcion.ver' : 'ordenes.crear') : tiene(req.usuario, 'pedidos.responder');
   if (!puede) return res.status(403).json({ error: 'No tienes permiso para este aviso' });
   const texto = (v, max) => (typeof v === 'string' ? v.replace(/[\r\n\t]+/g, ' ').trim().slice(0, max) : '');
   const d = { pedido_id: Number(b.pedido_id), codigo: texto(b.codigo, 72), proveedor: texto(b.proveedor, 120), nota: texto(b.nota, 500) || null,

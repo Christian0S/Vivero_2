@@ -6,7 +6,7 @@
 import { api } from '../api.js';
 import { esc, norm, conPausa, dialogo, mostrarAviso, botonIcono, moneda, fechaDia, fechaHora, fechaCorta, plural, icon } from '../ui.js';
 import { campoNumero, leerNumero, ponerNumero } from '../numbers.js';
-import { conectarVisor, cotizacionVigente, estadoProveedor, historialHtml, nombreCotizacion } from '../order-status.js';
+import { conectarVisor, cotizacionVigente, entregasHtml, estadoProveedor, historialHtml, nombreCotizacion, recibidoHtml } from '../order-status.js';
 import { tablaCotizacion, conectarCotizacion } from '../quote-form.js';
 export const titulo = 'Mis pedidos';
 
@@ -81,14 +81,15 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
       ${historialHtml(o, { base: '/api/mis-pedidos', paraProveedor: true })}
       ${o.confirmado_en ? `<p class="pedido-enviado">${icon('check')}<span>Confirmaste el ${esc(fechaHora(o.confirmado_en))}${o.confirmado_por ? ` (${esc(o.confirmado_por)})` : ''}: entregas el <strong>${esc(fechaLarga(o.fecha_entrega))}</strong>.${o.confirmacion_nota ? ` Nota: ${esc(o.confirmacion_nota)}` : ''}</span></p>` : ''}
       <div class="table-wrap"><table class="pedido-lineas"><thead><tr><th>Producto</th><th class="num">Cantidad</th>
-        ${o.respondido_en ? '<th class="num">Cotizaste</th>' : ''}${acordado ? '<th class="num">Precio acordado</th>' : ''}${o.confirmado_en ? '<th class="num">Entregas</th>' : ''}</tr></thead>
+        ${o.respondido_en ? '<th class="num">Cotizaste</th>' : ''}${acordado ? '<th class="num">Precio acordado</th>' : ''}${o.confirmado_en ? '<th class="num">Entregas</th>' : ''}${o.recepciones?.length ? '<th class="num">Recibimos</th>' : ''}</tr></thead>
         <tbody>${o.lineas.map(l => `<tr><td><strong>${esc(l.nombre)}</strong></td><td class="num">${unidades(l.cantidad, l.unidad)}</td>
           ${o.respondido_en ? `<td class="num nowrap">${l.cantidad_cotizada === 0 ? '<span class="badge danger">No disponible</span>' : l.cantidad_cotizada === null ? '—'
             : `${l.cantidad_cotizada !== l.cantidad ? `${l.cantidad_cotizada.toLocaleString('es-CO')} a ` : ''}${moneda(l.precio_cotizado)}`}</td>` : ''}
           ${acordado ? `<td class="num nowrap">${moneda(l.precio)}</td>` : ''}
-          ${o.confirmado_en ? `<td class="num nowrap">${l.cantidad_confirmada < l.cantidad ? `<span class="badge warn">${l.cantidad_confirmada.toLocaleString('es-CO')} de ${l.cantidad.toLocaleString('es-CO')}</span>` : 'Completo'}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+          ${o.confirmado_en ? `<td class="num nowrap">${l.cantidad_confirmada < l.cantidad ? `<span class="badge warn">${l.cantidad_confirmada.toLocaleString('es-CO')} de ${l.cantidad.toLocaleString('es-CO')}</span>` : 'Completo'}</td>` : ''}${o.recepciones?.length ? `<td class="num nowrap">${recibidoHtml(l)}</td>` : ''}</tr>`).join('')}</tbody></table></div>
       ${acordado && o.total !== null ? `<dl class="pedido-totales"><dt>Total acordado</dt><dd><strong>${moneda(o.total)}</strong></dd></dl>` : ''}
       ${o.nota ? `<p style="margin-top:1rem"><strong>Nota:</strong> ${esc(o.nota)}</p>` : ''}
+      ${entregasHtml(o)}
       <div class="dlg-actions">${o.estado !== 'anulada' ? `<a class="btn" href="/api/mis-pedidos/${o.id}/pdf" data-visor="Solicitud de pedido" data-sub="${esc(o.codigo)}" data-nombre="${esc(o.codigo)}.pdf" data-pdf>${icon('eye')}<span>Solicitud de pedido</span></a>` : ''}
         ${cotizacionVigente(o) ? `<a class="btn" href="/api/mis-pedidos/${o.id}/cotizacion/${cotizacionVigente(o).id}/pdf" data-visor="Tu cotización" data-sub="${esc(o.codigo)} · ronda ${o.ronda}" data-nombre="${esc(nombreCotizacion(o.codigo, o.ronda))}" data-cotizacion>${icon('eye')}<span>Ver mi cotización</span></a>` : ''}
         ${responde && o.estado === 'cotizacion' && !o.rechazado_en ? `<button class="btn" type="button" data-rechazar>${icon('cerrar')}<span>No puedo cotizar</span></button>` : ''}

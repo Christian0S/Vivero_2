@@ -10,7 +10,7 @@ import { api } from '../api.js';
 import { esc, norm, conPausa, dialogo, mostrarAviso, botonIcono, moneda, fechaDia, fechaHora, plural, icon, urlWhatsapp, formatoTel } from '../ui.js';
 import { formatoWhatsapp, llenar } from '../whatsapp.js';
 import { campoNumero, leerNumero, ponerNumero } from '../numbers.js';
-import { conectarVisor, cotizacionVigente, historialHtml, nombreCotizacion } from '../order-status.js';
+import { conectarVisor, cotizacionVigente, entregasHtml, historialHtml, nombreCotizacion, recibidoHtml } from '../order-status.js';
 import { tablaCotizacion, conectarCotizacion } from '../quote-form.js';
 export const titulo = 'Órdenes de compra';
 
@@ -25,6 +25,8 @@ const MEDIO = { whatsapp: 'WhatsApp', correo: 'correo' };
 const TIPO = { cotizacion: 'Solicitud de cotización', urgente: 'Pedido urgente', pedido: 'Confirmación de pedido' };
 const tipoDe = o => (o.tipo === 'urgente' ? 'urgente' : o.estado === 'cotizacion' ? 'cotizacion' : 'pedido');
 const etiqueta = e => `<span class="badge ${ESTADO[e]?.[1] || ''}">${esc(ESTADO[e]?.[0] || e)}</span>`;
+// Un pedido cerrado con faltantes lo dice. | EN: A pedido closed with shortages says so.
+const estadoDe = o => (o.cerrado_en ? '<span class="badge warn">Recibido con faltantes</span>' : etiqueta(o.estado));
 const urgente = o => (o.tipo === 'urgente' ? ' <span class="badge warn">Urgente</span>' : '');
 // Lo que hizo el proveedor en su portal: respondió la cotización o confirmó el pedido (con o sin faltantes).
 // EN: What the supplier did in their portal: answered the quotation or confirmed the order.
@@ -88,7 +90,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     cuerpo.innerHTML = filas.map(o => `<tr data-id="${o.id}">
         <td><strong class="pedido-codigo">${nombreHtml(o)}</strong><small class="muted" style="display:block">Creado ${esc(fechaDia(o.creado_en))}${o.creado_por ? ` · ${esc(o.creado_por)}` : ''}</small></td>
         <td>${esc(o.proveedor.nombre)}${o.proveedor.activo ? '' : ' <span class="badge warn">Inactivo</span>'}</td>
-        <td>${etiqueta(o.estado)}${urgente(o)}${respuesta(o)}</td>
+        <td>${estadoDe(o)}${urgente(o)}${respuesta(o)}</td>
         <td>${o.enviado_en ? `${esc(fechaHora(o.enviado_en))}<small class="muted" style="display:block">por ${MEDIO[o.medio_envio] || esc(o.medio_envio)}</small>` : '<span class="muted">Sin enviar</span>'}</td>
         <td class="num">${o.productos.toLocaleString('es-CO')}</td><td class="num nowrap"><strong>${moneda(o.total)}</strong></td>
         <td class="acts-col"><div class="acts">${botonIcono('eye', 'Ver', 'data-acc="ver"', `Ver ${o.referencia}`)}
@@ -104,13 +106,14 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
   // ── Detalle ── | EN: ── Detail ──
   // Con la respuesta del proveedor: lo que cotizó y lo que confirmó que entrega. | EN: With the supplier's answer.
   const tablaLineas = o => `<div class="table-wrap"><table class="pedido-lineas"><thead><tr><th>Producto</th><th class="num">Cantidad</th><th class="num">Precio unitario</th>
-      ${o.respondido_en ? '<th class="num">Cotizó</th>' : ''}${o.confirmado_en ? '<th class="num">Entrega</th>' : ''}
+      ${o.respondido_en ? '<th class="num">Cotizó</th>' : ''}${o.confirmado_en ? '<th class="num">Entrega</th>' : ''}${o.recepciones?.length ? '<th class="num">Llegaron</th>' : ''}
       <th class="num">Subtotal</th></tr></thead><tbody>${o.lineas.map(l => `<tr>
       <td><strong>${esc(l.producto)}</strong>${l.articulo && l.articulo !== l.producto ? `<small class="muted" style="display:block">En su catálogo: ${esc(l.articulo)}</small>` : ''}</td>
       <td class="num">${l.cantidad.toLocaleString('es-CO')}${l.unidad ? ` <span class="muted">${esc(l.unidad)}</span>` : ''}</td>
       <td class="num nowrap">${moneda(l.precio)}${l.precio_cambiado ? `<small style="display:block"><span class="badge warn">Precio cambiado</span> catálogo ${moneda(l.precio_catalogo)}</small>` : ''}</td>
       ${o.respondido_en ? `<td class="num nowrap">${cotizadoHtml(l)}</td>` : ''}
       ${o.confirmado_en ? `<td class="num nowrap">${l.cantidad_confirmada < l.cantidad ? `<span class="badge warn">${(l.cantidad_confirmada ?? 0).toLocaleString('es-CO')} de ${l.cantidad.toLocaleString('es-CO')}</span>` : 'Completo'}</td>` : ''}
+      ${o.recepciones?.length ? `<td class="num nowrap">${recibidoHtml(l)}</td>` : ''}
       <td class="num nowrap">${conCotizado(o) ? (subtotalCotizado(l) === null ? '<span class="muted">—</span>' : moneda(subtotalCotizado(l))) : moneda(l.subtotal)}</td></tr>`).join('')}</tbody></table></div>`;
   // Respuesta y confirmación del proveedor, con su fecha y su nota. | EN: Supplier's answer and confirmation.
   const respuestaHtml = o => `${o.rechazado_en ? `<div class="notice warn" style="margin-bottom:1rem"><strong>${esc(o.proveedor.nombre)} no puede cotizar:</strong> ${esc(o.rechazo_motivo)}.
@@ -123,7 +126,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
 
   async function ver(id) {
     const o = await api(`/ordenes/${id}`);
-    const d = dialogo(`<h2 class="pedido-titulo">${nombreHtml(o)} ${etiqueta(o.estado)}${urgente(o)}${respuesta(o)}</h2>
+    const d = dialogo(`<h2 class="pedido-titulo">${nombreHtml(o)} ${estadoDe(o)}${urgente(o)}${respuesta(o)}</h2>
       <p class="muted" style="margin:.3rem 0 1rem">${esc(o.proveedor.nombre)} · creado el ${esc(fechaDia(o.creado_en))}${o.creado_por ? ` por ${esc(o.creado_por)}` : ''}</p>
       ${o.enviado_en ? `<p class="pedido-enviado">${icon('send')}<span>${o.tipo === 'urgente' ? 'Pedido urgente' : 'Solicitud de cotización'} enviada el ${esc(fechaHora(o.enviado_en))}${o.enviado_por ? ` por ${esc(o.enviado_por)}` : ''} por ${MEDIO[o.medio_envio] || esc(o.medio_envio)}</span></p>` : ''}
       ${o.lugar_entrega ? `<p style="margin:0 0 1rem"><strong>Lugar de entrega:</strong> ${esc(o.lugar_entrega)}</p>` : ''}
@@ -131,7 +134,8 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
       ${o.estado === 'anulada' ? `<div class="notice warn" style="margin-bottom:1rem">Anulado el ${esc(fechaDia(o.anulado_en))}${o.anulado_por ? ` por ${esc(o.anulado_por)}` : ''}: ${esc(o.anulado_motivo)}</div>` : ''}
       ${respuestaHtml(o)}
       ${historialHtml(o, { base: '/api/ordenes', proveedor: o.proveedor.nombre })}
-      ${tablaLineas(o)}${totalHtml(o)}
+      ${o.cerrado_en ? `<div class="notice warn" style="margin-bottom:1rem">Cerrado con faltantes el ${esc(fechaDia(o.cerrado_en))}${o.cerrado_por ? ` por ${esc(o.cerrado_por)}` : ''}: ${esc(o.cierre_motivo)}</div>` : ''}
+      ${tablaLineas(o)}${totalHtml(o)}${entregasHtml(o)}
       ${o.nota ? `<p style="margin-top:1rem"><strong>Nota para el proveedor:</strong> ${esc(o.nota)}</p>` : ''}
       <div class="dlg-actions">${o.codigo && o.estado !== 'anulada' ? `<a class="btn" href="/api/ordenes/${o.id}/pdf" data-visor="Solicitud de pedido" data-sub="${esc(o.codigo)}" data-nombre="${esc(o.codigo)}.pdf" data-pdf>${icon('eye')}<span>Solicitud de pedido</span></a>` : ''}
         ${cotizacionVigente(o) ? `<a class="btn" href="/api/ordenes/${o.id}/cotizacion/${cotizacionVigente(o).id}/pdf" data-visor="Cotización del proveedor" data-sub="${esc(o.codigo)} · ronda ${o.ronda}" data-nombre="${esc(nombreCotizacion(o.codigo, o.ronda))}" data-cotizacion>${icon('eye')}<span>Ver cotización</span></a>` : ''}

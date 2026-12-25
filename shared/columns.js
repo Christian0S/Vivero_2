@@ -70,12 +70,16 @@ const COLUMNAS = {
       enviado_en: 'PedEnvEn', enviado_por: 'PedEnvPor', medio_envio: 'PedEnvMed', pedido_en: 'PedPedEn', pedido_por: 'PedPedPor',
       respondido_en: 'PedResEn', respondido_por: 'PedResPor', respuesta_entrega: 'PedResFecEnt', respuesta_nota: 'PedResNot',
       confirmado_en: 'PedConEn', confirmado_por: 'PedConPor', fecha_entrega: 'PedConFecEnt', confirmacion_nota: 'PedConNot',
-      ronda: 'PedRon', respuesta_medio: 'PedResMed', rechazado_en: 'PedRecEn', rechazado_por: 'PedRecPor', rechazo_motivo: 'PedRecMot' },
+      ronda: 'PedRon', respuesta_medio: 'PedResMed', rechazado_en: 'PedRecEn', rechazado_por: 'PedRecPor', rechazo_motivo: 'PedRecMot',
+      cerrado_en: 'PedCerEn', cerrado_por: 'PedCerPor', cierre_motivo: 'PedCerMot' },
     pedido_detalle: { id: 'PedDetId', pedido_id: 'PedDetPedId', producto_id: 'PedDetProId', articulo_id: 'PedDetPrvArtId', cantidad: 'PedDetCan', precio: 'PedDetPreUni',
       precio_catalogo: 'PedDetPreCat', orden: 'PedDetOrd', cantidad_cotizada: 'PedDetResCan', precio_cotizado: 'PedDetResPre', cantidad_confirmada: 'PedDetConCan' },
     // Negociación de la cotización. | EN: Quotation negotiation.
     pedido_negociacion: { id: 'PedNegId', pedido_id: 'PedNegPedId', ronda: 'PedNegRon', tipo: 'PedNegTip', origen: 'PedNegOri', medio: 'PedNegMed', fecha_entrega: 'PedNegFecEnt',
       nota: 'PedNegNot', lineas: 'PedNegLin', total: 'PedNegTot', archivo_id: 'PedNegArcId', creado_en: 'PedNegCreEn', creado_por: 'PedNegCrePor' },
+    // Recepción de pedidos: cada entrega y lo que llegó de cada producto. | EN: Order receiving.
+    recepcion: { id: 'RecId', pedido_id: 'RecPedId', nota: 'RecNot', recibido_en: 'RecEn', recibido_por: 'RecPor' },
+    recepcion_detalle: { id: 'RecDetId', recepcion_id: 'RecDetRecId', linea_id: 'RecDetPedDetId', buenas: 'RecDetCan', mal_estado: 'RecDetMal' },
   },
 };
 

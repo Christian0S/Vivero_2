@@ -10,6 +10,7 @@
 // uno, todo o nada. El precio es el neto del proveedor (ya incluye impuestos): no se calcula IVA. Nada se borra.
 // EN: Purchase orders: Draft → Quotation → Order → Received. The number is born when first sent to the supplier.
 const Q = require('./quotes');
+const R = require('./receiving');
 const ZONA = 'America/Bogota';
 const ESTADOS = ['borrador', 'cotizacion', 'pedido', 'recibida_parcial', 'recibida', 'anulada'];
 // En palabras, para la auditoría. | EN: In words, for the audit.
@@ -29,7 +30,7 @@ const fallo = (status, error, campo) => ({ status, error, ...(campo ? { campo } 
 async function opciones(negocio) {
   const productos = await negocio.all(`SELECT p."ProId" AS id, p."ProNom" AS nombre, p."ProAli" AS alias, p."ProSto" AS stock, p."ProStoMin" AS stock_minimo,
       p."ProPreBas" AS costo, c."CatNom" AS categoria,
-      COALESCE((SELECT sum(d."PedDetCan") FROM "PedidoDetalle" d JOIN "Pedido" o ON o."PedId" = d."PedDetPedId"
+      COALESCE((SELECT sum(GREATEST(d."PedDetCan" - ${R.RECIBIDO}, 0)) FROM "PedidoDetalle" d JOIN "Pedido" o ON o."PedId" = d."PedDetPedId"
         WHERE d."PedDetProId" = p."ProId" AND o."PedEst" = ANY($1)), 0)::int AS en_pedidos
     FROM "Producto" p LEFT JOIN "Categoria" c ON c."CatId" = p."ProCatId"
     WHERE p."ProAct" ORDER BY (p."ProSto" < p."ProStoMin") DESC, lower(p."ProNom")`, [ABIERTOS]);
@@ -54,6 +55,7 @@ const CABECERA = `SELECT o."PedId" AS id, o."PedNum" AS numero, o."PedCod" AS co
     o."PedResEn" AS respondido_en, to_char(o."PedResFecEnt", 'YYYY-MM-DD') AS respuesta_entrega, o."PedResNot" AS respuesta_nota,
     o."PedConEn" AS confirmado_en, to_char(o."PedConFecEnt", 'YYYY-MM-DD') AS fecha_entrega, o."PedConNot" AS confirmacion_nota,
     o."PedRon" AS ronda, o."PedResMed" AS respuesta_medio, o."PedRecEn" AS rechazado_en, o."PedRecMot" AS rechazo_motivo,
+    o."PedCerEn" AS cerrado_en, o."PedCerMot" AS cierre_motivo,
     COALESCE(sum(d."PedDetResCan"::bigint * d."PedDetResPre") FILTER (WHERE o."PedResEn" IS NOT NULL), 0)::bigint AS total_cotizado,
     v."PrvId" AS proveedor_id, v."PrvNom" AS proveedor, v."PrvAct" AS proveedor_activo,
     ${persona('pc')} AS creado_por, ${persona('pa')} AS anulado_por, ${persona('pe')} AS enviado_por, ${persona('pd')} AS pedido_por,
@@ -78,11 +80,13 @@ async function uno(negocio, id) {
   if (!o) return null;
   const lineas = await negocio.all(`SELECT d."PedDetId" AS id, d."PedDetProId" AS producto_id, p."ProNom" AS producto, p."ProAli" AS alias, p."ProSto" AS stock, p."ProStoMin" AS stock_minimo,
       d."PedDetPrvArtId" AS articulo_id, x."PrvArtNom" AS articulo, u."UniMedAbr" AS unidad, d."PedDetCan" AS cantidad, d."PedDetPreUni" AS precio,
-      d."PedDetPreCat" AS precio_catalogo, d."PedDetResCan" AS cantidad_cotizada, d."PedDetResPre" AS precio_cotizado, d."PedDetConCan" AS cantidad_confirmada
+      d."PedDetPreCat" AS precio_catalogo, d."PedDetResCan" AS cantidad_cotizada, d."PedDetResPre" AS precio_cotizado, d."PedDetConCan" AS cantidad_confirmada,
+      ${R.RECIBIDO} AS recibida, ${R.MAL} AS mal_estado
     FROM "PedidoDetalle" d JOIN "Producto" p ON p."ProId" = d."PedDetProId"
     LEFT JOIN "ProveedorArticulo" x ON x."PrvArtId" = d."PedDetPrvArtId" LEFT JOIN "UnidadMedida" u ON u."UniMedId" = x."PrvArtUniMedId"
     WHERE d."PedDetPedId" = $1 ORDER BY d."PedDetOrd", d."PedDetId"`, [id]);
-  return { ...forma(o), negociacion: await Q.historial(negocio, id), lineas: lineas.map(l => ({ ...l, precio_cambiado: l.precio_catalogo !== null && Math.round(l.precio_catalogo) !== l.precio,
+  const cierre = o.cerrado_en ? await negocio.get(`SELECT ${persona('pf')} AS por FROM "Pedido" o LEFT JOIN "Perfil" pf ON pf."PerCueId" = o."PedCerPor" WHERE o."PedId" = $1`, [id]) : null;
+  return { ...forma(o), ...(cierre ? { cerrado_por: cierre.por } : {}), negociacion: await Q.historial(negocio, id), recepciones: await R.recepciones(negocio, id), lineas: lineas.map(l => ({ ...l, precio_cambiado: l.precio_catalogo !== null && Math.round(l.precio_catalogo) !== l.precio,
     subtotal: l.cantidad * l.precio })) };
 }
 

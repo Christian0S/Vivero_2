@@ -10,13 +10,14 @@
 // EN: confirm orders.
 const Q = require('./quotes');
 const { fallo, fechaLarga, num } = Q;
+const R = require('./receiving');
 const persona = a => `NULLIF(btrim(COALESCE(${a}."PerNom", '') || ' ' || COALESCE(${a}."PerApe", '')), '')`;
 
 const CABECERA = `SELECT o."PedId" AS id, o."PedCod" AS codigo, o."PedEst" AS estado, o."PedTip" AS tipo, o."PedLugEnt" AS lugar_entrega,
     o."PedNot" AS nota, o."PedEnvEn" AS enviado_en, o."PedPedEn" AS pedido_en, o."PedAnuEn" AS anulado_en,
     o."PedResEn" AS respondido_en, to_char(o."PedResFecEnt", 'YYYY-MM-DD') AS respuesta_entrega, o."PedResNot" AS respuesta_nota,
     o."PedConEn" AS confirmado_en, to_char(o."PedConFecEnt", 'YYYY-MM-DD') AS fecha_entrega, o."PedConNot" AS confirmacion_nota,
-    o."PedRon" AS ronda, o."PedResMed" AS respuesta_medio, o."PedRecEn" AS rechazado_en, o."PedRecMot" AS rechazo_motivo,
+    o."PedRon" AS ronda, o."PedResMed" AS respuesta_medio, o."PedRecEn" AS rechazado_en, o."PedRecMot" AS rechazo_motivo, o."PedCerEn" AS cerrado_en,
     ${persona('pr')} AS respondido_por, ${persona('pf')} AS confirmado_por,
     count(d."PedDetId")::int AS productos,
     count(d."PedDetId") FILTER (WHERE d."PedDetConCan" < d."PedDetCan")::int AS faltantes,
@@ -41,12 +42,14 @@ async function uno(negocio, empresaId, id) {
   if (!o) return null;
   const lineas = await negocio.all(`SELECT d."PedDetProId" AS producto_id, COALESCE(x."PrvArtNom", p."ProNom") AS nombre, u."UniMedAbr" AS unidad,
       d."PedDetCan" AS cantidad, d."PedDetPreUni" AS precio, CASE WHEN x."PrvArtAct" THEN x."PrvArtPreUni" END AS precio_catalogo,
-      d."PedDetResCan" AS cantidad_cotizada, d."PedDetResPre" AS precio_cotizado, d."PedDetConCan" AS cantidad_confirmada
+      d."PedDetResCan" AS cantidad_cotizada, d."PedDetResPre" AS precio_cotizado, d."PedDetConCan" AS cantidad_confirmada,
+      ${R.RECIBIDO} AS recibida, ${R.MAL} AS mal_estado
     FROM "PedidoDetalle" d JOIN "Producto" p ON p."ProId" = d."PedDetProId"
     LEFT JOIN "ProveedorArticulo" x ON x."PrvArtId" = d."PedDetPrvArtId" LEFT JOIN "UnidadMedida" u ON u."UniMedId" = x."PrvArtUniMedId"
     WHERE d."PedDetPedId" = $1 ORDER BY d."PedDetOrd", d."PedDetId"`, [id]);
   const acordado = !!o.pedido_en;
   return { ...forma(o), negociacion: await Q.historial(negocio, id, { paraProveedor: true }),
+    recepciones: await R.recepciones(negocio, id, { conNombres: false }),
     lineas: lineas.map(l => ({ ...l, unidad: l.unidad || 'und',
       precio: acordado ? l.precio : null, precio_catalogo: l.precio_catalogo === null ? null : Math.round(Number(l.precio_catalogo)) })) };
 }

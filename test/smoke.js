@@ -1451,7 +1451,8 @@ async function comoApp(c, db, sql) {
           mA.grupos.find(g => g.nombre === 'Configuración')?.pantallas.some(p => p.ruta === 'menu' && p.titulo === 'Menú') && !rutas(mG).includes('menu') && rutas(mG).includes('inventario')
           && mP.grupos.length === 1 && mP.grupos[0].nombre === 'Mi empresa' && ['mi-empresa', 'perfil'].every(r => rutas(mP).includes(r)) && !rutas(mP).includes('inventario')
           && !rutas(mA).includes('mi-empresa'), JSON.stringify(mP));
-        afirmar('6E: las que vienen después llegan marcadas «Pronto»', mA.grupos.flatMap(g => g.pantallas).find(p => p.ruta === 'recepcion')?.pronto === true && mA.grupos.flatMap(g => g.pantallas).find(p => p.ruta === 'ordenes')?.pronto !== true);
+        afirmar('6E: «Pronto» marca solo lo que falta hacer: con la recepción (7D) ya no queda ninguna', mA.grupos.flatMap(g => g.pantallas).every(p => p.pronto !== true)
+          && mA.grupos.flatMap(g => g.pantallas).some(p => p.ruta === 'recepcion'));
         const cfg0 = (await MN(A.frasco, 'GET', '/configuracion')).json;
         const gid = n => cfg0.grupos.find(g => g.nombre === n).id;
         afirmar('6E: la configuración trae el menú de hoy (Inicio arriba y 5 grupos), las pantallas con su permiso y los roles con sus permisos efectivos',
@@ -3416,6 +3417,54 @@ async function comoApp(c, db, sql) {
         await ngDb.query('UPDATE "Abastecimiento" SET "AbaAct" = false WHERE "AbaProId" = $1 AND "AbaPrvId" = $2', [foto.producto, empId]);
         afirmar('7C.1: el proveedor ve la foto de un producto que surte, pero no la de uno que no surte (403)', ajena === 403 && propia === 200, JSON.stringify({ ajena, propia }));
       }
+
+      // ── 7D.1: Recepción de pedidos ── | EN: ── 7D.1: Order receiving ──
+      console.log('\n── 7D.1: Recepción de pedidos ──');
+      const RC7 = (frasco, metodo, ruta = '', body) => pedir(frasco, `/api/recepcion${ruta}`, { method: metodo, body });
+      const stock7 = async () => (await ngDb.query('SELECT "ProSto" AS s FROM "Producto" WHERE "ProId" = $1', [prod.id])).rows[0].s;
+      const u2 = await nuevo(3);
+      await OR(G2.frasco, 'POST', `/${u2.id}/enviar`, { tipo: 'urgente', lugar: 'Bodega sur', medio: 'whatsapp', texto: 'Pedido urgente.' });
+      const listaE7 = await RC7(E.frasco, 'GET');
+      afirmar('7D.1: el empleado ve los pedidos por recibir (no los anulados), sin precios', listaE7.status === 200 && [c1.id, u2.id, c2.id].every(id => listaE7.json.some(o => o.id === id)) && !listaE7.json.some(o => o.id === u1.id)
+        && !/precio|total/.test(JSON.stringify(listaE7.json)), JSON.stringify(listaE7.json).slice(0, 200));
+      afirmar('7D.1: el gerente ve también el proveedor; el proveedor no entra a recepción (403)', (await RC7(G2.frasco, 'GET')).json.find(o => o.id === c2.id)?.proveedor?.id === empId
+        && (await RC7(PV.frasco, 'GET')).status === 403);
+      const REC7 = (o, body, frasco = E.frasco) => RC7(frasco, 'POST', `/${o.id}/recibir`, body);
+      afirmar('7D.1: recibir pide al menos un producto, de este pedido, con enteros (400)', (await REC7(c2, { lineas: [] })).status === 400
+        && (await REC7(c2, { lineas: [{ producto_id: 999999, buenas: 1 }] })).status === 400
+        && (await REC7(c2, { lineas: [{ producto_id: prod.id, buenas: -1 }] })).json?.campo === `linea-${prod.id}`
+        && (await REC7(c2, { lineas: [{ producto_id: prod.id, buenas: 0, mal_estado: 0 }] })).status === 400
+        && (await REC7(c2, { lineas: [{ producto_id: prod.id, buenas: 1 }], precio: 5 })).status === 400);
+      const st0 = await stock7();
+      const rp1 = await REC7(c2, { lineas: [{ producto_id: prod.id, buenas: 5, mal_estado: 2 }], nota: 'Dos llegaron golpeadas' });
+      afirmar('7D.1: una entrega parcial: suma solo las buenas al stock y queda «Recibido en parte»', rp1.status === 200 && rp1.json.estado === 'recibida_parcial'
+        && rp1.json.lineas[0].recibida === 5 && rp1.json.lineas[0].mal_estado === 2 && rp1.json.faltan === 4 && await stock7() === st0 + 5, JSON.stringify(rp1.json).slice(0, 200));
+      afirmar('7D.1: al proveedor le llega «Recibimos tu pedido», con lo recibido y lo que falta, sin la nota interna', rp1.json.aviso === true
+        && await (async () => { const m = await correo7('prov-7c@vivero.test', 'recibimos tu pedido'); return !!m && /faltan 4/.test(planoDe(m)) && !planoDe(m).includes('golpeadas'); })());
+      const audRec0 = (await ngDb.query(`SELECT "AudDet" AS d FROM "Auditoria" WHERE "AudAcc" = 'orden_recibida' AND "AudEntId" = $1`, [c2.id])).rows[0]?.d;
+      const audRec = typeof audRec0 === 'string' ? JSON.parse(audRec0) : audRec0;
+      afirmar('7D.1: la auditoría guarda lo recibido, el cambio de stock y lo que falta', !!audRec && /en mal estado/.test(audRec.recibido?.[0]) && audRec.stock?.length === 1 && audRec.faltan?.length === 1, JSON.stringify(audRec));
+      const rp2 = await REC7(c2, { lineas: [{ producto_id: prod.id, buenas: 4 }] });
+      afirmar('7D.1: con la segunda entrega queda «Recibido» y no se recibe más (409)', rp2.json?.estado === 'recibida' && rp2.json.recepciones.length === 2 && await stock7() === st0 + 9
+        && (await REC7(c2, { lineas: [{ producto_id: prod.id, buenas: 1 }] })).status === 409);
+      afirmar('7D.1: un pedido recibido no se anula (409)', (await OR(G2.frasco, 'POST', `/${c2.id}/anular`, { motivo: 'Ya no lo necesito' })).status === 409);
+      const rp3 = await REC7(c1, { lineas: [{ producto_id: prod.id, buenas: 6 }] });
+      const CER7 = (o, body, frasco = G2.frasco) => RC7(frasco, 'POST', `/${o.id}/cerrar`, body);
+      afirmar('7D.1: cerrar con faltantes: el empleado no puede (403), pide el motivo (400) y no aplica a lo que no ha llegado (409)', rp3.json?.estado === 'recibida_parcial'
+        && (await CER7(c1, { motivo: 'No llegará' }, E.frasco)).status === 403 && (await CER7(c1, { motivo: 'no' })).json?.campo === 'motivo'
+        && (await CER7(u2, { motivo: 'No llegará nada más' })).status === 409);
+      const cer7 = await CER7(c1, { motivo: 'El proveedor no tiene más esta temporada' });
+      const vo7 = (await OR(G2.frasco, 'GET', `/${c1.id}`)).json;
+      afirmar('7D.1: cerrado con faltantes: queda «Recibido» con fecha, quién y motivo; Órdenes de compra lo muestra con lo que llegó', cer7.status === 200 && cer7.json.estado === 'recibida'
+        && !!cer7.json.cerrado_en && !!cer7.json.cerrado_por && vo7.cierre_motivo === 'El proveedor no tiene más esta temporada' && vo7.lineas[0].recibida === 6 && vo7.recepciones.length === 1
+        && !!vo7.recepciones[0].recibido_por, JSON.stringify(vo7).slice(0, 200));
+      const vp7 = (await MP(PV.frasco, 'GET', `/${c1.id}`)).json;
+      afirmar('7D.1: el proveedor ve lo recibido y el cierre, pero no quién recibió, la nota ni el motivo', vp7.estado === 'recibida' && !!vp7.cerrado_en && vp7.lineas[0].recibida === 6
+        && vp7.recepciones.length === 1 && !('recibido_por' in vp7.recepciones[0]) && !('nota' in vp7.recepciones[0]) && !JSON.stringify(vp7).includes('temporada'), JSON.stringify(vp7).slice(0, 200));
+      afirmar('7D.1: la auditoría dice «Cerró un pedido con faltantes»', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'orden_cerrada' AND "AudEntId" = $1`, [c1.id])).rowCount === 1);
+      afirmar('7D.1: la base no deja cambiar ni borrar una entrega, ni recibir 0 y 0', !(await comoApp(cfg.negocio, cfg.negocio.database, 'UPDATE "RecepcionDetalle" SET "RecDetCan" = 1')).ok
+        && !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "Recepcion"')).ok
+        && !(await comoApp(cfg.negocio, cfg.negocio.database, `INSERT INTO "RecepcionDetalle" ("RecDetRecId", "RecDetPedDetId", "RecDetCan", "RecDetMal") SELECT "RecId", (SELECT "PedDetId" FROM "PedidoDetalle" WHERE "PedDetPedId" = ${u2.id}), 0, 0 FROM "Recepcion" LIMIT 1`)).ok);
       } finally { await idDb.query('DELETE FROM "ServidorCorreo"'); await srv7.cerrar(); }
     }
 
@@ -3455,6 +3504,7 @@ async function comoApp(c, db, sql) {
         await ngDb.query('DELETE FROM "UsuarioDocumento" WHERE "UsuDocCreEn" >= $1', [inicio]);
         await ngDb.query('DELETE FROM "ProductoFoto" WHERE "ProFotCreEn" >= $1', [inicio]);
         await ngDb.query('DELETE FROM "ContactoProveedor" WHERE "ConPrvPedId" IS NOT NULL');
+        await ngDb.query('DELETE FROM "RecepcionDetalle"'); await ngDb.query('DELETE FROM "Recepcion"');
         await ngDb.query('DELETE FROM "PedidoNegociacion"'); await ngDb.query('DELETE FROM "PedidoDetalle"'); await ngDb.query('DELETE FROM "Pedido"');
         await ngDb.query(`DELETE FROM "Abastecimiento" WHERE "AbaProId" IN (SELECT "ProId" FROM "Producto" WHERE "ProNom" LIKE 'Prueba %')`);
         await ngDb.query(`DELETE FROM "Producto" WHERE "ProNom" LIKE 'Prueba %'`);
