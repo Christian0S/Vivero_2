@@ -1,5 +1,6 @@
 import { api } from '../api.js';
-import { esc, moneda, icon, img, estrellas, etiquetaEstado, fechaCorta, ESTADOS } from '../ui.js';
+import { estadoProveedor } from '../order-status.js';
+import { esc, moneda, icon, img, estrellas, fechaCorta, ESTADOS } from '../ui.js';
 export const titulo = 'Inicio';
 
 const saludo = () => { const h = new Date().getHours(); return h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches'; };
@@ -25,14 +26,15 @@ export async function mostrar(root, { usuario, vivo }) {
   if (d.externo) {
     if (!d.proveedor) { root.innerHTML = encabezado + '<div class="card empty"><h2>Tu cuenta aún no está vinculada a un proveedor</h2><p>Pide al gerente que la asocie para ver tus pedidos.</p></div>'; return; }
     const k = d.kpis;
+    if (!k) { root.innerHTML = encabezado + `<div class="notice">Portal de <b>${esc(d.proveedor)}</b></div>`; return; }
     root.innerHTML = encabezado + `<div class="notice">Portal de <b>${esc(d.proveedor)}</b></div>
-      <div class="grid kpis">${indicador('cart', k.abiertas, 'Pedidos abiertos')}${indicador('box', k.completadas, 'Pedidos completados')}
-        ${indicador('alert', k.porConfirmar, 'Entregas por confirmar', k.porConfirmar ? 'alert' : '')}</div>
-      <div class="grid two">
-        <section class="card"><div class="card-head"><h2>Pedidos por estado</h2></div>${pipeline(d.ordenesPorEstado)}</section>
-        <section class="card"><div class="card-head"><h2>Entregas recientes</h2></div><div class="list">${d.recientes.map(o =>
-          `<div class="item"><div class="grow"><strong>${esc(o.nombre)}</strong><small class="muted">Entrega: ${esc(fechaCorta(o.fecha_entrega))}</small></div>${etiquetaEstado(o.estado)}</div>`).join('')}</div></section>
-      </div>`;
+      <div class="grid kpis">${indicador('file', k.porResponder, 'Cotizaciones por responder', k.porResponder ? 'alert' : '', '#/pedidos')}
+        ${indicador('alert', k.porConfirmar, 'Pedidos por confirmar', k.porConfirmar ? 'alert' : '', '#/pedidos')}
+        ${indicador('cart', k.enCurso, 'En curso', '', '#/pedidos')}${indicador('box', k.recibidos, 'Recibidos')}</div>
+      <section class="card" style="margin-top:1rem"><div class="card-head"><h2>Lo último que te pidieron</h2><a href="#/pedidos">Ver todos</a></div>
+        <div class="list">${d.recientes.map(o => `<a class="item" href="#/pedidos?id=${o.id}" style="text-decoration:none;color:inherit"><div class="grow">
+          <strong class="pedido-codigo">${esc(o.codigo)}</strong><small class="muted">${o.productos} producto${o.productos === 1 ? '' : 's'}${o.fecha_entrega ? ` · entrega ${esc(fechaCorta(o.fecha_entrega))}` : ''}</small></div>
+          ${estadoProveedor(o)}</a>`).join('') || '<p class="empty">Aún no te han enviado pedidos.</p>'}</div></section>`;
     return;
   }
 

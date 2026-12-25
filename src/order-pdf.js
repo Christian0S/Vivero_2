@@ -1,7 +1,8 @@
 // PDF del pedido para el proveedor, que nace al enviarlo: título según el envío (solicitud de cotización, pedido
 // urgente o pedido), el código (dice de quién salió y cuándo), la fecha y hora en que se hizo, logo y datos de la
 // empresa y del proveedor, el lugar de entrega si es urgente, la nota y los productos con cantidad y unidad.
-// No lleva precios: el del catálogo es solo una referencia y el proveedor confirma el suyo.
+// No lleva precios: el del catálogo es solo una referencia y el proveedor confirma el suyo. La excepción es la
+// «Cotización del proveedor» (d.cotizacion): lo que ofreció, con su precio, el subtotal y el total.
 // EN: Order PDF for the supplier, born when sent: title by kind, code, date and time made; no prices.
 const PDFDocument = require('pdfkit');
 const { pdfTexto } = require('./audit-export');
@@ -12,7 +13,8 @@ const num = n => Number(n).toLocaleString('es-CO');
 // d = { titulo, codigo, realizado, pedido (cuándo pasó a pedido, o null), lugar (o null), nota, pie, logo (o null),
 //       empresa: { nombre, nit, direccion, ciudad, telefono, correo },
 //       proveedor: { nombre, documento, ciudad, direccion, telefono, correo, contacto },
-//       lineas: [{ articulo, producto, cantidad, unidad }] }
+//       lineas: [{ articulo, producto, cantidad, unidad, ofrece?, precio? }],
+//       cotizacion: { ronda, entrega, total } (o nada) }
 function pdfPedido(d) {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', margins: { top: 40, bottom: 48, left: 44, right: 44 }, bufferPages: true,
@@ -36,6 +38,10 @@ function pdfPedido(d) {
     doc.font('Helvetica-Bold').fontSize(8.5).fillColor(TEXTO); t(d.codigo, der, doc.y + 3, { width: 230, align: 'right' });
     doc.font('Helvetica').fontSize(9).fillColor(SUAVE); t(`Realizado: ${d.realizado}`, der, doc.y + 2, { width: 230, align: 'right' });
     if (d.pedido) t(`Pasó a pedido: ${d.pedido}`, der, doc.y + 1, { width: 230, align: 'right' });
+    if (d.cotizacion) {
+      t(`Ronda ${d.cotizacion.ronda} de la negociación`, der, doc.y + 1, { width: 230, align: 'right' });
+      doc.font('Helvetica-Bold').fillColor(TEXTO); t(`Podría entregar: ${d.cotizacion.entrega}`, der, doc.y + 1, { width: 230, align: 'right' });
+    }
     doc.y = Math.max(doc.y, yEmpresa, 110);
     doc.moveTo(izq, doc.y + 6).lineTo(izq + ancho, doc.y + 6).lineWidth(1).strokeColor(VERDE).stroke();
 
@@ -60,8 +66,12 @@ function pdfPedido(d) {
     }
     doc.y = Math.max(yIzq, doc.y) + 20;
 
-    // Tabla: #, producto, cantidad y unidad. | EN: Table: #, product, quantity and unit.
-    const cols = [['#', 26, 'left'], ['Producto', ancho - 26 - 80 - 70, 'left'], ['Cantidad', 80, 'right'], ['Unidad', 70, 'left']];
+    // Tabla: #, producto, cantidad y unidad; en la cotización también lo que ofrece, el precio y el subtotal.
+    // EN: Table: #, product, quantity and unit; the quotation adds the offer, price and subtotal.
+    const cot = !!d.cotizacion;
+    const cols = cot ? [['#', 22, 'left'], ['Producto', ancho - 22 - 62 - 62 - 44 - 74 - 82, 'left'], ['Pedimos', 62, 'right'], ['Ofrece', 62, 'right'], ['Unidad', 44, 'left'],
+      ['Precio', 74, 'right'], ['Subtotal', 82, 'right']]
+      : [['#', 26, 'left'], ['Producto', ancho - 26 - 80 - 70, 'left'], ['Cantidad', 80, 'right'], ['Unidad', 70, 'left']];
     const fila = (valores, cabecera) => {
       doc.font(cabecera ? 'Helvetica-Bold' : 'Helvetica').fontSize(9.5);
       const alto = Math.max(...valores.map((v, i) => doc.heightOfString(pdfTexto(v), { width: cols[i][1] - 10 }))) + 10;
@@ -76,10 +86,13 @@ function pdfPedido(d) {
     fila(cols.map(c => c[0]), true);
     d.lineas.forEach((l, i) => {
       const nombre = l.articulo && l.articulo !== l.producto ? `${l.articulo}\n(nuestro nombre: ${l.producto})` : l.producto;
-      fila([String(i + 1), nombre, num(l.cantidad), l.unidad || 'und'], false);
+      if (cot) fila([String(i + 1), nombre, num(l.cantidad), l.ofrece ? num(l.ofrece) : 'No disponible', l.unidad || 'und',
+        l.precio ? `$${num(l.precio)}` : '—', l.ofrece && l.precio ? `$${num(l.ofrece * l.precio)}` : '—'], false);
+      else fila([String(i + 1), nombre, num(l.cantidad), l.unidad || 'und'], false);
     });
     doc.font('Helvetica-Bold').fontSize(9.5).fillColor(TEXTO);
-    t(`${d.lineas.length === 1 ? '1 producto' : `${num(d.lineas.length)} productos`} · ${num(d.lineas.reduce((s, l) => s + l.cantidad, 0))} unidades en total`, izq, doc.y + 8, { width: ancho, align: 'right' });
+    if (cot) t(`Total cotizado: $${num(d.cotizacion.total)}`, izq, doc.y + 8, { width: ancho, align: 'right' });
+    else t(`${d.lineas.length === 1 ? '1 producto' : `${num(d.lineas.length)} productos`} · ${num(d.lineas.reduce((s, l) => s + l.cantidad, 0))} unidades en total`, izq, doc.y + 8, { width: ancho, align: 'right' });
     doc.font('Helvetica').fontSize(10).fillColor(TEXTO);
     t(d.pie, izq, doc.y + 18, { width: ancho });
 
@@ -95,4 +108,17 @@ function pdfPedido(d) {
   });
 }
 
-module.exports = { pdfPedido };
+// Manda un PDF que generamos nosotros para VERLO en el navegador (inline), con su nombre al guardarlo. Quita la
+// política de contenido general: su object-src 'none' bloquea el visor de PDF del navegador y obliga a descargar.
+// Solo para PDF propios (pdfkit, sin scripts); los archivos que suben los usuarios se siguen descargando.
+// EN: Sends one of our own PDFs inline (viewable); drops the global CSP, whose object-src 'none' blocks the viewer.
+function verPdf(res, archivo, nombre) {
+  res.removeHeader('Content-Security-Policy');
+  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${nombre}"` }).send(archivo);
+}
+
+// Nombre del PDF de la cotización: el número del pedido con «COT» en lugar del prefijo; desde la ronda 2, «-R2».
+// EN: Quote file name: the order number with COT instead of its prefix; from round 2 on, -R2.
+const nombreCotizacion = (codigo, ronda) => `COT${codigo.slice(codigo.indexOf('-'))}${ronda > 1 ? `-R${ronda}` : ''}.pdf`;
+
+module.exports = { pdfPedido, verPdf, nombreCotizacion };

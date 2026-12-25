@@ -10,20 +10,27 @@ const TIPOS_MIME = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 
 const etiqueta = mime => mime === 'application/pdf' ? 'PDF' : OFFICE[mime] || 'IMG';
 
 // Vista previa dentro de la app: el archivo se trae con la sesión y se muestra desde la memoria del navegador (blob),
-// así el PDF se ve sin abrirlo como página de la aplicación. Desde ahí también se puede descargar.
-async function verDocumento(d) {
-  const v = dialogo(`<h2>${esc(d.titulo)}</h2><p class="muted" style="margin:.2rem 0 .8rem">${esc(d.tipoTexto || '')}</p>
+// así el PDF se ve sin abrirlo como página de la aplicación. Desde ahí también se puede descargar, con su nombre.
+// La usan también los pedidos (solicitud, cotización y el archivo que mandó el proveedor).
+// EN: In-app preview from a blob (PDF or image); also used by orders. nombre = file name when downloading.
+export async function verArchivo({ titulo, subtitulo = '', url, nombre = '', mime = '' }) {
+  const v = dialogo(`<h2>${esc(titulo)}</h2>${subtitulo ? `<p class="muted" style="margin:.2rem 0 .8rem">${esc(subtitulo)}</p>` : ''}
     <div class="doc-visor"><p class="muted">Cargando…</p></div>
-    <div class="dlg-actions"><a class="btn" href="${esc(d.url)}" download>Descargar</a><button class="btn primary" type="button" data-cerrar>Cerrar</button></div>`, { clase: 'wide doc-dlg' });
+    <div class="dlg-actions"><a class="btn" href="${esc(url)}" download="${esc(nombre)}" data-descargar>Descargar</a><button class="btn primary" type="button" data-cerrar>Cerrar</button></div>`, { clase: 'wide doc-dlg' });
   v.querySelector('[data-cerrar]').onclick = () => v.close();
   try {
-    const r = await fetch(d.url, { credentials: 'same-origin' });
-    if (!r.ok) throw new Error('No se pudo abrir el documento');
-    const u = URL.createObjectURL(await r.blob());
+    const r = await fetch(url, { credentials: 'same-origin' });
+    if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || 'No se pudo abrir el documento');
+    const blob = await r.blob(), tipo = mime || blob.type;
+    const u = URL.createObjectURL(blob);
     v.addEventListener('close', () => URL.revokeObjectURL(u));
-    v.querySelector('.doc-visor').innerHTML = OFFICE[d.mime] ? '<p class="muted">Los archivos de Word y Excel no se pueden ver aquí; usa «Descargar».</p>' : d.mime === 'application/pdf' ? `<iframe src="${u}" title="${esc(d.titulo)}"></iframe>` : `<img src="${u}" alt="${esc(d.titulo)}">`;
+    if (nombre) v.querySelector('[data-descargar]').href = u;
+    v.querySelector('.doc-visor').innerHTML = OFFICE[tipo] ? '<p class="muted">Los archivos de Word y Excel no se pueden ver aquí; usa «Descargar».</p>'
+      : tipo === 'application/pdf' ? `<iframe src="${u}" title="${esc(titulo)}"></iframe>` : `<img src="${u}" alt="${esc(titulo)}">`;
   } catch (ex) { v.querySelector('.doc-visor').innerHTML = `<p class="form-error">${esc(ex.message)}</p>`; }
+  return v;
 }
+const verDocumento = d => verArchivo({ titulo: d.titulo, subtitulo: d.tipoTexto || '', url: d.url, mime: d.mime });
 
 // subir / quitar: false los oculta (los de otra persona piden usuarios.editar y usuarios.eliminar).
 // EN: subir / quitar: false hides them (someone else's need usuarios.editar and usuarios.eliminar).

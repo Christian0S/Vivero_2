@@ -312,7 +312,7 @@ async function comoApp(c, db, sql) {
     await idDb.query(`INSERT INTO "RolPermiso"("RolPrmRolNom", "RolPrmPrmCod") VALUES ('proveedor', 'inventario.ver'), ('proveedor', 'inventario.editar'), ('proveedor', 'categorias.total'), ('proveedor', 'proveedores.editar') ON CONFLICT DO NOTHING`);
     const P3 = await entrar('proveedor@vivero.com');
     const permP3 = await permisosDe(P3.frasco);
-    afirmar('6A.1: aunque estén en la base, la sesión de un rol externo solo lleva permisos del portal', permP3.length > 0 && permP3.every(p => ['dashboard.ver', 'proveedor.cambiar_contacto', 'proveedor.catalogo', 'proveedor.editar_propio'].includes(p)), JSON.stringify(permP3));
+    afirmar('6A.1: aunque estén en la base, la sesión de un rol externo solo lleva permisos del portal', permP3.length > 0 && permP3.every(p => ['dashboard.ver', 'pedidos.ver', 'pedidos.responder', 'proveedor.cambiar_contacto', 'proveedor.catalogo', 'proveedor.editar_propio'].includes(p)), JSON.stringify(permP3));
     afirmar('6A.1: el proveedor tampoco ve el inventario (403)', (await pedir(P3.frasco, '/api/productos')).status === 403);
     const yoP3 = (await pedir(P3.frasco, '/api/me')).json;
     afirmar('6A.1: /api/me dice el nombre visible del rol y que es externo', yoP3?.externo === true && yoP3?.rolNombre === 'Proveedor');
@@ -1087,7 +1087,7 @@ async function comoApp(c, db, sql) {
     const repLista = await R_(A.frasco, 'GET');
     const repDoc = repLista.json?.repositorios.find(r => r.codigo === 'DOCUSU');
     const secDoc = repDoc?.secuencia, secPro = repLista.json?.repositorios.find(r => r.codigo === 'FOTPRO')?.secuencia;
-    afirmar('el administrador ve la grilla de repositorios (secuencia, código, carpeta, máximo, tipos)', repLista.status === 200 && repLista.json.repositorios.length === 3 && repDoc.carpeta === 'usuarios' && repDoc.tipos.includes('pdf'));
+    afirmar('el administrador ve la grilla de repositorios (secuencia, código, carpeta, máximo, tipos)', repLista.status === 200 && repLista.json.repositorios.length === 4 && repDoc.carpeta === 'usuarios' && repDoc.tipos.includes('pdf'));
     // Un repositorio retirado (LOGOS: las imágenes van a la carpeta del proyecto) no cuenta como «sin activo».
     // EN: A retired repository (LOGOS: images go to the project folder) does not count as «no active repository».
     await ngDb.query(`INSERT INTO "Repositorio" ("RepCod", "RepNom", "RepCar", "RepMaxByt", "RepTip", "RepTipPos", "RepDes", "RepEliEn")
@@ -1095,7 +1095,7 @@ async function comoApp(c, db, sql) {
     const conRetirado = (await R_(A.frasco, 'GET')).json?.repositorios || [];
     afirmar('M3.4: Repositorios marca cuáles usa la aplicación; el retirado LOGOS no (no pide reemplazo)', conRetirado.find(r => r.codigo === 'LOGOS')?.en_uso === false
       && conRetirado.filter(r => r.codigo !== 'LOGOS').every(r => r.en_uso === true), JSON.stringify(conRetirado.map(r => [r.codigo, r.en_uso])));
-    const usados = [...new Set(['src/routes/documents.js', 'src/routes/me.js', 'src/routes/products.js']
+    const usados = [...new Set(['src/routes/documents.js', 'src/routes/me.js', 'src/routes/products.js', 'src/orders.js']
       .flatMap(x => [...fs.readFileSync(path.join(RAIZ, x), 'utf8').matchAll(/repos\.obtener\(negocio, '([A-Z]+)'\)/g)].map(m => m[1])))].sort();
     afirmar('M3.4: la lista de códigos en uso es la que usan las rutas', usados.join() === [...require(path.join(RAIZ, 'src/repositories.js')).EN_USO].sort().join(), usados.join());
     await ngDb.query(`DELETE FROM "Repositorio" WHERE "RepCod" = 'LOGOS'`);
@@ -1174,7 +1174,7 @@ async function comoApp(c, db, sql) {
     const nuevoRep = { codigo: 'prueba', nombre: 'Repositorio de prueba', ubicacion: ubiNueva, carpeta: 'prueba', max_kb: 100, tipos: 'pdf', descripcion: 'Para una tarea futura' };
     const creado = await R_(A.frasco, 'POST', '', nuevoRep);
     afirmar('el administrador crea un repositorio nuevo con su código (201, en mayúsculas, ubicación lista)', creado.status === 201 && creado.json.codigo === 'PRUEBA' && creado.json.estado === 'ok'
-      && (await R_(A.frasco, 'GET')).json.repositorios.length === 4, JSON.stringify(creado.json));
+      && (await R_(A.frasco, 'GET')).json.repositorios.length === 5, JSON.stringify(creado.json));
     afirmar('...los repositorios existentes no cambian', (await R_(A.frasco, 'GET')).json.repositorios.find(r => r.codigo === 'DOCUSU').carpeta === 'usuarios');
     afirmar('...queda en la auditoría', (await ngDb.query(`SELECT 1 FROM "Auditoria" WHERE "AudAcc" = 'repositorio_creado' AND "AudDet" LIKE '%PRUEBA%'`)).rowCount === 1);
     afirmar('código repetido -> 409', (await R_(A.frasco, 'POST', '', nuevoRep)).status === 409);
@@ -3191,6 +3191,234 @@ async function comoApp(c, db, sql) {
       await ngDb.query('UPDATE "Proveedor" SET "PrvAct" = true WHERE "PrvId" = $1', [prvId]);
     }
 
+    console.log('\n── 7C: Mis pedidos del proveedor ──');
+    {
+      const OR = (frasco, metodo, ruta = '', body) => pedir(frasco, `/api/ordenes${ruta}`, { method: metodo, body });
+      const MP = (frasco, metodo, ruta = '', body) => pedir(frasco, `/api/mis-pedidos${ruta}`, { method: metodo, body });
+      const PV = await entrar('proveedor@vivero.com');
+      const menuP = (await pedir(PV.frasco, '/api/menu')).json;
+      afirmar('7C: el proveedor ve «Mis pedidos» en su menú, ya sin «Pronto», y ya no «Cotizaciones»', menuP.grupos.flatMap(g => g.pantallas).some(p => p.ruta === 'pedidos' && !p.pronto)
+        && !menuP.grupos.flatMap(g => g.pantallas).some(p => p.ruta === 'cotizaciones'));
+      // Avisos del sistema por correo: un servidor falso los recibe. | EN: System email notices go to a fake server.
+      const SEC7C = require('../identity/lib/secret');
+      const srv7 = await servidorSmtpFalso({ clave: 'k' });
+      await idDb.query('DELETE FROM "ServidorCorreo"');
+      await idDb.query(`INSERT INTO "ServidorCorreo" ("SerCorHos", "SerCorPue", "SerCorUsu", "SerCorCla", "SerCorRem") VALUES ('localhost', $1, 'avisos@vivero.test', $2, '')`, [srv7.puerto, SEC7C.cifrar('k')]);
+      const asuntoDe = m => ((/^Subject: (.*)$/m.exec(m?.datos || '') || [])[1] || '').replace(/=\?UTF-8\?B\?([^?]+)\?=\s*/gi, (x, b) => Buffer.from(b, 'base64').toString());
+      const planoDe = m => m.datos.split(/\r?\n\r?\n/).map(p => { const t = p.replace(/\s+/g, ''); return /^[A-Za-z0-9+/=]{16,}$/.test(t) ? Buffer.from(t, 'base64').toString('utf8') : p; }).join('\n');
+      // Espera el aviso (sale en segundo plano). | EN: Waits for the notice (sent in the background).
+      const correo7 = async (para, texto, ms = 5000) => {
+        for (let t = 0; t < ms; t += 100) { const m = srv7.recibidos.find(x => x.destinos.some(d => d.includes(para)) && asuntoDe(x).includes(texto)); if (m) return m; await pausa(100); }
+        return null;
+      };
+      try {
+      const inicio7 = await MP(PV.frasco, 'GET');
+      afirmar('7C: el proveedor abre sus pedidos; el empleado y el gerente no (403)', inicio7.status === 200 && !!inicio7.json.empresa?.id
+        && (await MP(E.frasco, 'GET')).status === 403 && (await MP(G2.frasco, 'GET')).status === 403, JSON.stringify(inicio7.json).slice(0, 150));
+      const empId = inicio7.json.empresa.id;
+      await ngDb.query(`UPDATE "Proveedor" SET "PrvAct" = true, "PrvWha" = '+573009998877', "PrvCor" = 'prov-7c@vivero.test' WHERE "PrvId" = $1`, [empId]);
+      // Un producto que suministre su empresa, con un artículo de su catálogo. | EN: A product its company supplies.
+      if (!(await OR(G2.frasco, 'GET', '/opciones')).json.some(p => p.proveedores.some(v => v.id === empId))) {
+        const art = (await ngDb.query('SELECT "PrvArtId" AS id FROM "ProveedorArticulo" WHERE "PrvArtPrvId" = $1 AND "PrvArtAct" LIMIT 1', [empId])).rows[0];
+        await ngDb.query(`INSERT INTO "Abastecimiento" ("AbaProId", "AbaPrvId", "AbaPrvArtId") SELECT "ProId", $1, $2 FROM "Producto" WHERE "ProAct" ORDER BY "ProId" LIMIT 1
+          ON CONFLICT ("AbaProId", "AbaPrvId") DO UPDATE SET "AbaAct" = true, "AbaPrvArtId" = EXCLUDED."AbaPrvArtId"`, [empId, art?.id ?? null]);
+      }
+      const prod = (await OR(G2.frasco, 'GET', '/opciones')).json.find(p => p.proveedores.some(v => v.id === empId));
+      afirmar('7C: hay un producto que suministra la empresa del proveedor', !!prod);
+      const nuevo = async cantidad => (await OR(G2.frasco, 'POST', '', { nota: 'Prueba 7C', lineas: [{ producto_id: prod.id, proveedor_id: empId, cantidad, precio: 5000 }] })).json.pedidos[0];
+      const c1 = await nuevo(10), u1 = await nuevo(4);
+      afirmar('7C: un borrador no le llega al proveedor (no está en su lista; 404)', !(await MP(PV.frasco, 'GET')).json.pedidos.some(x => x.id === c1.id)
+        && (await MP(PV.frasco, 'GET', `/${c1.id}`)).status === 404);
+      const cot = await OR(G2.frasco, 'POST', `/${c1.id}/enviar`, { tipo: 'cotizacion', medio: 'whatsapp', texto: 'Hola, queremos cotizar.' });
+      const urg = await OR(G2.frasco, 'POST', `/${u1.id}/enviar`, { tipo: 'urgente', lugar: 'Bodega sur', medio: 'whatsapp', texto: 'Pedido urgente.' });
+      afirmar('7C: se envían una cotización y un pedido urgente', cot.status === 200 && urg.status === 200 && urg.json.estado === 'pedido');
+      const avCot = await correo7('prov-7c@vivero.test', 'te pidieron una cotización'), avUrg = await correo7('prov-7c@vivero.test', 'te hicieron un pedido urgente');
+      afirmar('7C: aunque se mandó por WhatsApp, al proveedor le llega el aviso del sistema por correo (cotización y urgente), con el código', !!avCot && !!avUrg
+        && asuntoDe(avCot).includes(cot.json.codigo) && /mensaje automático/.test(planoDe(avCot)) && planoDe(avCot).includes('#/pedidos?id='), asuntoDe(avCot));
+      const lista7 = (await MP(PV.frasco, 'GET')).json.pedidos;
+      const enLista = lista7.find(x => x.id === c1.id);
+      afirmar('7C: en su lista: la cotización «por responder» y el urgente «por confirmar»', enLista?.pendiente === 'responder' && enLista.codigo === cot.json.codigo
+        && lista7.find(x => x.id === u1.id)?.pendiente === 'confirmar', JSON.stringify(enLista));
+      const det = (await MP(PV.frasco, 'GET', `/${c1.id}`)).json;
+      afirmar('7C: el detalle no trae nada interno (quién lo armó, stock, precio de referencia) y trae su precio de catálogo', det.lineas.length === 1 && det.lineas[0].precio === null
+        && !('stock' in det.lineas[0]) && !('creado_por' in det) && !('anulado_motivo' in det) && det.total === null && det.lineas[0].unidad
+        && det.lineas[0].precio_catalogo === (prod.proveedores.find(v => v.id === empId).precio === null ? null : Math.round(prod.proveedores.find(v => v.id === empId).precio)), JSON.stringify(det).slice(0, 300));
+      const otroPed = (await ngDb.query('SELECT "PedId" AS id FROM "Pedido" WHERE "PedPrvId" <> $1 AND "PedEnvEn" IS NOT NULL LIMIT 1', [empId])).rows[0];
+      if (otroPed) afirmar('7C: el pedido de otra empresa no existe para él (404)', (await MP(PV.frasco, 'GET', `/${otroPed.id}`)).status === 404
+        && (await MP(PV.frasco, 'POST', `/${otroPed.id}/responder`, {})).status === 404);
+      const pdf7 = await fetch(`${NG}/api/mis-pedidos/${c1.id}/pdf`, { headers: { Cookie: PV.frasco.header } });
+      afirmar('7C: descarga el mismo PDF (con el código como nombre)', pdf7.status === 200 && pdf7.headers.get('content-disposition').includes(`"${cot.json.codigo}.pdf"`));
+      const pend = ((await pedir(PV.frasco, '/api/notificaciones')).json?.items || []).filter(i => i.tipo === 'pedido_pendiente');
+      afirmar('7C: la campana del proveedor dice qué cotización responder y qué pedido confirmar (no se quitan)', pend.some(i => i.enlace === `#/pedidos?id=${c1.id}` && /respuesta/.test(i.titulo))
+        && pend.some(i => i.enlace === `#/pedidos?id=${u1.id}` && /urgente/.test(i.titulo)) && pend.every(i => !i.descartable), JSON.stringify(pend));
+      // Responder la cotización. | EN: Answer the quotation.
+      const manana = new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+      const ayer = new Date(Date.now() - 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+      const RES = (body, frasco = PV.frasco, id = c1.id) => MP(frasco, 'POST', `/${id}/responder`, body);
+      const linea7 = x => ({ producto_id: prod.id, cantidad: 10, precio: 7000, ...x });
+      afirmar('7C: responder pide la fecha (no antes de hoy), cada producto, cuántas y el precio -> 400', (await RES({ lineas: [linea7()] })).json?.campo === 'fecha_entrega'
+        && (await RES({ lineas: [linea7()], fecha_entrega: ayer })).json?.campo === 'fecha_entrega' && (await RES({ lineas: [], fecha_entrega: manana })).status === 400
+        && (await RES({ lineas: [linea7({ cantidad: 100001 })], fecha_entrega: manana })).status === 400 && (await RES({ lineas: [linea7({ precio: null })], fecha_entrega: manana })).status === 400
+        && (await RES({ lineas: [linea7()], fecha_entrega: manana, otro: 1 })).status === 400);
+      afirmar('7C: un pedido urgente no se responde como cotización (409)', (await RES({ lineas: [linea7({ cantidad: 4 })], fecha_entrega: manana }, PV.frasco, u1.id)).status === 409);
+      const r1 = await RES({ lineas: [linea7()], fecha_entrega: manana, nota: 'Precios por 15 días' });
+      afirmar('7C: responde con su precio y la fecha; queda «respondida»', r1.status === 200 && !!r1.json.respondido_en && r1.json.respuesta_entrega === manana && r1.json.pendiente === null
+        && r1.json.lineas[0].precio_cotizado === 7000 && r1.json.lineas[0].cantidad_cotizada === 10 && r1.json.resultado.corrige === false, JSON.stringify(r1.json).slice(0, 250));
+      const vista = (await OR(G2.frasco, 'GET', `/${c1.id}`)).json;
+      afirmar('7C: al responder le llega a la empresa el aviso del sistema por correo', !!(await correo7('gerente', 'el proveedor respondió la cotización')));
+      afirmar('7C: la empresa ve la respuesta en el detalle, con quién y la nota', !!vista.respondido_en && vista.respuesta_nota === 'Precios por 15 días' && vista.lineas[0].precio_cotizado === 7000
+        && vista.estado === 'cotizacion' && vista.lineas[0].precio === 5000, JSON.stringify(vista).slice(0, 250));
+      const r2 = await RES({ lineas: [linea7({ cantidad: 0, precio: undefined })], fecha_entrega: manana });
+      afirmar('7C: puede corregirla mientras siga en Cotización: «no disponible» queda sin precio', r2.status === 200 && r2.json.lineas[0].cantidad_cotizada === 0
+        && r2.json.lineas[0].precio_cotizado === null && r2.json.resultado.corrige === true);
+      const r3 = await RES({ lineas: [linea7({ cantidad: 8, precio: 6500 })], fecha_entrega: manana });
+      const audR = (await ngDb.query(`SELECT "AudDet" AS d FROM "Auditoria" WHERE "AudAcc" = 'orden_respondida' AND "AudEntId" = $1 ORDER BY "AudId"`, [c1.id])).rows.map(x => JSON.parse(x.d));
+      afirmar('7C: la auditoría guarda cada versión de la respuesta («corrige» desde la segunda)', r3.status === 200 && audR.length === 3 && !audR[0].corrige && audR[1].corrige
+        && audR[1].no_disponibles?.length === 1 && /8 .* a \$6\.500/.test(audR[2].cotizado?.[0]), JSON.stringify(audR));
+      const docs7 = (await OR(G2.frasco, 'GET', `/${c1.id}`)).json.negociacion;
+      afirmar('7C.1: cada respuesta queda como documento de la ronda 1, con su total', docs7.length === 3 && docs7.every(n => n.tipo === 'respuesta' && n.ronda === 1 && n.origen === 'proveedor')
+        && docs7[2].total === 52000 && docs7[1].total === 0, JSON.stringify(docs7.map(n => [n.tipo, n.total])));
+      const pdfE = await fetch(`${NG}/api/ordenes/${c1.id}/cotizacion/${docs7[2].id}/pdf`, { headers: { Cookie: G2.frasco.header } });
+      const pdfP = await fetch(`${NG}/api/mis-pedidos/${c1.id}/cotizacion/${docs7[2].id}/pdf`, { headers: { Cookie: PV.frasco.header } });
+      afirmar('7C.1: la cotización se abre en PDF (para verla) desde los dos lados', pdfE.status === 200 && pdfP.status === 200
+        && Buffer.from(await pdfE.arrayBuffer()).subarray(0, 5).toString() === '%PDF-' && pdfP.headers.get('content-disposition') === `inline; filename="COT${cot.json.codigo.slice(cot.json.codigo.indexOf('-'))}.pdf"`
+        && !pdfE.headers.get('content-security-policy') && pdfE.headers.get('x-content-type-options') === 'nosniff', pdfP.headers.get('content-disposition'));
+      const solP = await fetch(`${NG}/api/ordenes/${c1.id}/pdf`, { headers: { Cookie: G2.frasco.header } });
+      afirmar('7C.1: la solicitud de pedido también se abre para verla, con el número como nombre', solP.status === 200
+        && solP.headers.get('content-disposition') === `inline; filename="${cot.json.codigo}.pdf"` && !solP.headers.get('content-security-policy'));
+      const audTxt = ((await pedir(A.frasco, '/api/auditoria/cambios?modulo=orden&limite=30')).json?.filas || []).find(x => x.accion === 'orden_respondida');
+      afirmar('7C: en la auditoría se lee «Respondió una cotización» con la fecha de entrega', audTxt?.accion_texto === 'Respondió una cotización'
+        && [].concat(audTxt.detalle).some(x => /^Fecha de entrega: /.test(x)), JSON.stringify(audTxt));
+      const avisoR = ((await pedir(G2.frasco, '/api/notificaciones')).json?.items || []).find(i => i.tipo === 'pedido_respuesta' && i.enlace === `#/ordenes?id=${c1.id}`);
+      afirmar('7C: la campana le avisa a quien envió el pedido; al empleado no', !!avisoR && avisoR.descartable && avisoR.detalle.includes(cot.json.codigo)
+        && !((await pedir(E.frasco, '/api/notificaciones')).json?.items || []).some(i => i.tipo === 'pedido_respuesta'), JSON.stringify(avisoR));
+      afirmar('7C: el aviso se puede quitar', (await pedir(G2.frasco, '/api/notificaciones/quitar', { method: 'POST', body: { id: avisoR.id } })).status === 200);
+      afirmar('7C: una cotización no se confirma (409)', (await MP(PV.frasco, 'POST', `/${c1.id}/confirmar`, { fecha_entrega: manana })).status === 409);
+      // La empresa la pasa a pedido con el precio cotizado. | EN: The company turns it into an order.
+      const pp7 = await OR(G2.frasco, 'POST', `/${c1.id}/pedir`, { precios: [{ producto_id: prod.id, precio: 6500 }], medio: 'ninguno' });
+      const avPed = await correo7('prov-7c@vivero.test', 'tu cotización pasó a pedido');
+      afirmar('7C.1: «solo el aviso del sistema» avisa al proveedor por correo, con el PDF del pedido', pp7.json?.envio?.aviso === true && !!avPed
+        && avPed.datos.includes(`filename="${cot.json.codigo}.pdf"`), JSON.stringify(pp7.json?.envio));
+      const det2 = (await MP(PV.frasco, 'GET', `/${c1.id}`)).json;
+      afirmar('7C: ya en Pedido, el proveedor ve el precio acordado y el total, y debe confirmarlo', pp7.status === 200 && det2.estado === 'pedido' && det2.lineas[0].precio === 6500
+        && det2.total === 65000 && det2.pendiente === 'confirmar', JSON.stringify(det2).slice(0, 200));
+      afirmar('7C: la respuesta ya no se cambia (409)', (await RES({ lineas: [linea7()], fecha_entrega: manana })).status === 409);
+      // Confirmar con faltantes. | EN: Confirm with shortages.
+      const CONF = (body, frasco = PV.frasco, id = c1.id) => MP(frasco, 'POST', `/${id}/confirmar`, body);
+      afirmar('7C: confirmar pide la fecha y un faltante válido (menos de lo pedido) -> 400', (await CONF({})).json?.campo === 'fecha_entrega'
+        && (await CONF({ fecha_entrega: manana, faltantes: [{ producto_id: prod.id, cantidad: 10 }] })).status === 400
+        && (await CONF({ fecha_entrega: manana, faltantes: [{ producto_id: 999999, cantidad: 1 }] })).status === 400);
+      const cf = await CONF({ fecha_entrega: manana, faltantes: [{ producto_id: prod.id, cantidad: 7 }], nota: 'Llegamos en la mañana' });
+      const vista2 = (await OR(G2.frasco, 'GET', `/${c1.id}`)).json;
+      afirmar('7C: confirma con la fecha y el faltante; la cantidad pedida no cambia', cf.status === 200 && cf.json.fecha_entrega === manana && cf.json.faltantes === 1
+        && vista2.confirmado_en && vista2.lineas[0].cantidad === 10 && vista2.lineas[0].cantidad_confirmada === 7 && vista2.faltantes === 1 && vista2.confirmacion_nota === 'Llegamos en la mañana',
+        JSON.stringify(vista2).slice(0, 250));
+      const audC = await ngDb.query(`SELECT "AudDet" AS d FROM "Auditoria" WHERE "AudAcc" = 'orden_confirmada' AND "AudEntId" = $1`, [c1.id]);
+      afirmar('7C: la auditoría dice «Confirmó un pedido» con los faltantes', audC.rowCount === 1 && /entrega 7 de 10/.test(audC.rows[0].d), audC.rows[0]?.d);
+      afirmar('7C: la campana avisa que confirmó con faltantes', ((await pedir(G2.frasco, '/api/notificaciones')).json?.items || [])
+        .some(i => i.tipo === 'pedido_respuesta' && /confirmó el pedido/.test(i.titulo) && /1 con faltantes/.test(i.detalle)));
+      const cfU = await CONF({ fecha_entrega: manana }, PV.frasco, u1.id);
+      afirmar('7C: el urgente se confirma completo y ya no queda nada pendiente en la campana', cfU.status === 200 && cfU.json.faltantes === 0
+        && !((await pedir(PV.frasco, '/api/notificaciones')).json?.items || []).some(i => [`#/pedidos?id=${c1.id}`, `#/pedidos?id=${u1.id}`].includes(i.enlace)));
+      const dash = (await pedir(PV.frasco, '/api/dashboard')).json;
+      afirmar('7C: el Inicio del proveedor cuenta sus pedidos reales', dash.kpis && Number.isInteger(dash.kpis.porConfirmar) && dash.kpis.enCurso >= 2
+        && dash.recientes.some(x => x.id === c1.id) && !('ordenesPorEstado' in dash), JSON.stringify(dash.kpis));
+      afirmar('7C: la base no deja confirmar más de lo pedido', !(await comoApp(cfg.negocio, cfg.negocio.database, `UPDATE "PedidoDetalle" SET "PedDetConCan" = 11 WHERE "PedDetPedId" = ${c1.id}`)).ok);
+      // Sin «Responder», solo mira. | EN: Without «Responder», view only.
+      await idDb.query(`UPDATE "RolPermiso" SET "RolPrmAct" = false WHERE "RolPrmRolNom" = 'proveedor' AND "RolPrmPrmCod" = 'pedidos.responder'`);
+      const PVsolo = await entrar('proveedor@vivero.com');
+      afirmar('7C: sin el permiso de responder ve sus pedidos pero no confirma (403)', (await MP(PVsolo.frasco, 'GET')).status === 200
+        && (await CONF({ fecha_entrega: manana }, PVsolo.frasco)).status === 403);
+      await idDb.query(`UPDATE "RolPermiso" SET "RolPrmAct" = true WHERE "RolPrmRolNom" = 'proveedor' AND "RolPrmPrmCod" = 'pedidos.responder'`);
+      // Anulado. | EN: Cancelled.
+      await OR(G2.frasco, 'POST', `/${u1.id}/anular`, { motivo: 'Prueba 7C: ya no se necesita' });
+      const anu = (await MP(PV.frasco, 'GET', `/${u1.id}`)).json;
+      afirmar('7C: un pedido anulado se ve «anulado», sin el motivo, y ya no se confirma (409) ni tiene PDF', anu.estado === 'anulada' && !JSON.stringify(anu).includes('ya no se necesita')
+        && (await CONF({ fecha_entrega: manana }, PV.frasco, u1.id)).status === 409 && (await MP(PV.frasco, 'GET', `/${u1.id}/pdf`)).status === 409);
+      const avAnu = await correo7('prov-7c@vivero.test', 'un pedido fue anulado');
+      afirmar('7C.1: al anularlo le llega el aviso al proveedor, sin el motivo', !!avAnu && !avAnu.datos.includes('ya no se necesita'));
+
+      // ── Negociación: no puede cotizar, pedir cambios, ofrecer más y registrar una respuesta que llegó por fuera ──
+      // EN: Negotiation: refusal, change request, offering more and recording an outside answer.
+      const c2 = await nuevo(5);
+      await OR(G2.frasco, 'POST', `/${c2.id}/enviar`, { tipo: 'cotizacion', medio: 'whatsapp', texto: 'Hola, cotiza por favor.' });
+      const CAM = body => OR(G2.frasco, 'POST', `/${c2.id}/cambios`, body);
+      afirmar('7C.1: sin respuesta del proveedor aún no se piden cambios (409)', (await CAM({ nota: 'Bájanos el precio' })).status === 409);
+      const RECH = (body, frasco = PV.frasco) => MP(frasco, 'POST', `/${c2.id}/rechazar`, body);
+      afirmar('7C.1: «no puedo cotizar» pide el motivo (400) y la empresa no lo puede usar (403)', (await RECH({ motivo: 'no' })).json?.campo === 'motivo'
+        && (await MP(G2.frasco, 'POST', `/${c2.id}/rechazar`, { motivo: 'No tengo existencias' })).status === 403);
+      const rc = await RECH({ motivo: 'No tenemos existencias esta temporada' });
+      const vc = (await OR(G2.frasco, 'GET', `/${c2.id}`)).json;
+      afirmar('7C.1: el proveedor dice que no puede cotizar: ya no le queda pendiente y la empresa ve el motivo', rc.status === 200 && rc.json.pendiente === null && !!rc.json.rechazado_en
+        && vc.rechazo_motivo === 'No tenemos existencias esta temporada' && vc.negociacion.at(-1).tipo === 'rechazo', JSON.stringify(rc.json).slice(0, 200));
+      afirmar('7C.1: ...y no lo puede decir dos veces (409)', (await RECH({ motivo: 'Otra vez no podemos' })).status === 409);
+      afirmar('7C.1: la campana y el correo le avisan a la empresa que no puede cotizar', ((await pedir(G2.frasco, '/api/notificaciones')).json?.items || [])
+        .some(i => i.enlace === `#/ordenes?id=${c2.id}` && /no puede cotizar/.test(i.titulo)) && !!(await correo7('gerente', 'el proveedor no puede cotizar')));
+      afirmar('7C.1: pedir cambios pide la nota y deja al menos un producto (400)', (await CAM({ nota: 'x' })).json?.campo === 'nota'
+        && (await CAM({ nota: 'Cotiza solo una parte', lineas: [{ producto_id: prod.id, cantidad: 0 }] })).status === 400);
+      const cm = await CAM({ nota: 'Con 6 unidades nos sirve', lineas: [{ producto_id: prod.id, cantidad: 6 }] });
+      const pc = (await MP(PV.frasco, 'GET', `/${c2.id}`)).json;
+      afirmar('7C.1: al pedir cambios empieza la ronda 2: cambia la cantidad, se borra el rechazo y vuelve a «por responder»', cm.status === 200 && cm.json.ronda === 2 && cm.json.lineas[0].cantidad === 6
+        && !cm.json.rechazado_en && pc.pendiente === 'responder' && pc.ronda === 2 && pc.negociacion.at(-1).nota === 'Con 6 unidades nos sirve', JSON.stringify(pc).slice(0, 200));
+      afirmar('7C.1: al proveedor le llega el aviso de los cambios, con la nota', !!(await correo7('prov-7c@vivero.test', 'te pidieron cambios')));
+      afirmar('7C.1: la campana del proveedor dice que le pidieron cambios', ((await pedir(PV.frasco, '/api/notificaciones')).json?.items || [])
+        .some(i => i.enlace === `#/pedidos?id=${c2.id}` && /cambios/.test(i.titulo)));
+      const mas = await MP(PV.frasco, 'POST', `/${c2.id}/responder`, { lineas: [{ producto_id: prod.id, cantidad: 9, precio: 4000 }], fecha_entrega: manana });
+      afirmar('7C.1: el proveedor puede ofrecer más de lo pedido (9 de 6)', mas.status === 200 && mas.json.lineas[0].cantidad_cotizada === 9 && mas.json.lineas[0].cantidad === 6);
+      // La empresa registra una respuesta que llegó por WhatsApp. | EN: The company records an answer sent by WhatsApp.
+      const REG = body => OR(G2.frasco, 'POST', `/${c2.id}/respuesta`, body);
+      const linea2 = x => ({ producto_id: prod.id, cantidad: 6, precio: 3900, ...x });
+      afirmar('7C.1: si el proveedor ya respondió en el sistema, la empresa no registra otra respuesta encima (409)', (await REG({ medio: 'whatsapp', lineas: [linea2()], fecha_entrega: manana })).status === 409);
+      const cm3 = await CAM({ nota: 'Mejor cotízanos solo 6', lineas: [{ producto_id: prod.id, cantidad: 6 }] });
+      afirmar('7C.1: ...pide cambios y abre la ronda 3', cm3.status === 200 && cm3.json.ronda === 3 && !cm3.json.respondido_en);
+      afirmar('7C.1: registrar pide por dónde llegó y lo mismo que una respuesta (400); el empleado no registra (403)', (await REG({ lineas: [linea2()], fecha_entrega: manana })).json?.campo === 'medio'
+        && (await REG({ medio: 'whatsapp', lineas: [linea2()] })).json?.campo === 'fecha_entrega'
+        && (await OR(E.frasco, 'POST', `/${c2.id}/respuesta`, { medio: 'whatsapp', lineas: [linea2()], fecha_entrega: manana })).status === 403);
+      const rg = await REG({ medio: 'whatsapp', lineas: [linea2()], fecha_entrega: manana, nota: 'Lo dijo por WhatsApp' });
+      const pv2 = (await MP(PV.frasco, 'GET', `/${c2.id}`)).json;
+      afirmar('7C.1: la respuesta registrada queda como la del proveedor (medio WhatsApp) y él no ve quién la registró', rg.status === 200 && rg.json.respuesta_medio === 'whatsapp'
+        && rg.json.lineas[0].precio_cotizado === 3900 && pv2.respondido_por === null && pv2.negociacion.at(-1).origen === 'empresa' && pv2.negociacion.at(-1).creado_por === null, JSON.stringify(pv2).slice(0, 200));
+      const pdfMini = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n');
+      const ADJ = (doc, raw, tipo = 'application/pdf') => pedir(G2.frasco, `/api/ordenes/${c2.id}/cotizacion/${doc}/archivo`, { method: 'POST', raw, tipo });
+      const adj = await ADJ(rg.json.documento, pdfMini);
+      const cotR3 = await fetch(`${NG}/api/ordenes/${c2.id}/cotizacion/${rg.json.documento}/pdf`, { headers: { Cookie: G2.frasco.header } });
+      afirmar('7C.1: desde la ronda 2 el PDF de la cotización lleva la ronda en el nombre (-R3)', cotR3.status === 200 && /^inline; filename="COT-.*-R3\.pdf"$/.test(cotR3.headers.get('content-disposition')),
+        cotR3.headers.get('content-disposition'));
+      const arc = adj.json?.negociacion?.at(-1)?.archivo;
+      afirmar('7C.1: se le pega el PDF que mandó el proveedor (201), una sola vez (409); no a una respuesta del portal (404)', adj.status === 201 && !!arc?.id
+        && (await ADJ(rg.json.documento, pdfMini)).status === 409 && (await ADJ(mas.json.negociacion.at(-1).id, pdfMini)).status === 404, JSON.stringify(adj.json).slice(0, 200));
+      afirmar('7C.1: un archivo que no es lo que dice se rechaza (400)', (await ADJ(rg.json.documento, Buffer.from('hola'), 'image/png')).status >= 400);
+      afirmar('7C.1: el archivo lo ve quien ve las órdenes; el proveedor no (403)', (await pedir(G2.frasco, `/api/archivos/${arc.id}`)).status === 200
+        && (await pedir(PV.frasco, `/api/archivos/${arc.id}`)).status === 403);
+      // Pasar a pedido con otra cantidad (más de lo pedido, como ofreció). | EN: Order a different quantity.
+      const PED = body => OR(G2.frasco, 'POST', `/${c2.id}/pedir`, body);
+      afirmar('7C.1: al pasar a pedido debe quedar al menos un producto (400)', (await PED({ precios: [{ producto_id: prod.id, cantidad: 0 }], medio: 'ninguno' })).status === 400);
+      const pd2 = await PED({ precios: [{ producto_id: prod.id, cantidad: 9, precio: 3900 }], medio: 'ninguno' });
+      const audP = (await ngDb.query(`SELECT "AudDet" AS d FROM "Auditoria" WHERE "AudAcc" = 'orden_pedida' AND "AudEntId" = $1`, [c2.id])).rows[0]?.d || '';
+      afirmar('7C.1: pasa a pedido con la cantidad acordada (9) y la auditoría guarda el cambio', pd2.status === 200 && pd2.json.lineas[0].cantidad === 9 && pd2.json.lineas[0].precio === 3900
+        && pd2.json.total === 35100 && /cantidad de/.test(audP), audP);
+      const audN = (await ngDb.query(`SELECT "AudAcc" AS a FROM "Auditoria" WHERE "AudEntId" = $1 AND "AudEnt" = 'orden' ORDER BY "AudId"`, [c2.id])).rows.map(x => x.a);
+      afirmar('7C.1: la auditoría cuenta la negociación completa', ['orden_rechazada', 'orden_cambios', 'orden_respondida', 'orden_respuesta_registrada', 'orden_cotizacion_adjunta', 'orden_pedida']
+        .every(a => audN.includes(a)), audN.join());
+      afirmar('7C.1: la base no deja un rechazo junto a una respuesta', !(await comoApp(cfg.negocio, cfg.negocio.database,
+        `UPDATE "Pedido" SET "PedRecEn" = now(), "PedRecPor" = "PedResPor", "PedRecMot" = 'Prueba de la base' WHERE "PedId" = ${c1.id}`)).ok);
+      // Imágenes de «Mis artículos»: sin foto propia, la del producto o la de la categoría. | EN: Fallback images.
+      const arts = (await pedir(PV.frasco, '/api/mi-catalogo')).json?.articulos || [];
+      afirmar('7C.1: en «Mis artículos» cada artículo trae una imagen de respaldo (producto o categoría)', arts.length > 0
+        && arts.every(a => /^\/api\/(archivos\/|catalogo\/categorias\/\d+\/imagen)/.test(a.imagen_respaldo || '')), JSON.stringify(arts.map(a => a.imagen_respaldo)).slice(0, 200));
+      const foto = (await ngDb.query(`SELECT f."ProFotMinId" AS id, f."ProFotProId" AS producto FROM "ProductoFoto" f WHERE f."ProFotEliEn" IS NULL AND NOT EXISTS (SELECT 1 FROM "Abastecimiento" b
+        WHERE b."AbaProId" = f."ProFotProId" AND b."AbaPrvId" = $1 AND b."AbaAct") LIMIT 1`, [empId])).rows[0];
+      afirmar('7C.1: hay una foto de producto para probar', !!foto);
+      if (foto) {
+        const ajena = (await pedir(PV.frasco, `/api/archivos/${foto.id}`)).status;
+        await ngDb.query(`INSERT INTO "Abastecimiento" ("AbaProId", "AbaPrvId") VALUES ($1, $2) ON CONFLICT ("AbaProId", "AbaPrvId") DO UPDATE SET "AbaAct" = true`, [foto.producto, empId]);
+        const propia = (await pedir(PV.frasco, `/api/archivos/${foto.id}`)).status;
+        await ngDb.query('UPDATE "Abastecimiento" SET "AbaAct" = false WHERE "AbaProId" = $1 AND "AbaPrvId" = $2', [foto.producto, empId]);
+        afirmar('7C.1: el proveedor ve la foto de un producto que surte, pero no la de uno que no surte (403)', ajena === 403 && propia === 200, JSON.stringify({ ajena, propia }));
+      }
+      } finally { await idDb.query('DELETE FROM "ServidorCorreo"'); await srv7.cerrar(); }
+    }
+
     console.log('\n── Resiliencia: si identidad se cae ──');
     hijos[0].kill(); await pausa(800);
     // Se prefiere la seguridad: sin identidad no se puede comprobar la sesión y se pide entrar de nuevo.
@@ -3227,7 +3455,7 @@ async function comoApp(c, db, sql) {
         await ngDb.query('DELETE FROM "UsuarioDocumento" WHERE "UsuDocCreEn" >= $1', [inicio]);
         await ngDb.query('DELETE FROM "ProductoFoto" WHERE "ProFotCreEn" >= $1', [inicio]);
         await ngDb.query('DELETE FROM "ContactoProveedor" WHERE "ConPrvPedId" IS NOT NULL');
-        await ngDb.query('DELETE FROM "PedidoDetalle"'); await ngDb.query('DELETE FROM "Pedido"');
+        await ngDb.query('DELETE FROM "PedidoNegociacion"'); await ngDb.query('DELETE FROM "PedidoDetalle"'); await ngDb.query('DELETE FROM "Pedido"');
         await ngDb.query(`DELETE FROM "Abastecimiento" WHERE "AbaProId" IN (SELECT "ProId" FROM "Producto" WHERE "ProNom" LIKE 'Prueba %')`);
         await ngDb.query(`DELETE FROM "Producto" WHERE "ProNom" LIKE 'Prueba %'`);
         await ngDb.query(`DELETE FROM "ProveedorArticuloPrecio" WHERE "PrvArtPrePrvArtId" IN (SELECT "PrvArtId" FROM "ProveedorArticulo" WHERE "PrvArtNom" LIKE 'Prueba %')`);

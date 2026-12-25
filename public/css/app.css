@@ -1017,4 +1017,11 @@ button.link:hover, .auth-form button.back:hover { text-decoration: underline; }
 .pedido-medios legend { font-weight: 600; font-size: .9rem; margin-bottom: .2rem; }
 .pedido-enviado { display: flex; align-items: center; gap: .45rem; margin: 0 0 1rem; color: var(--brand-700, var(--brand-600)); font-weight: 500; }
 .pedido-enviado svg { width: 1.05rem; height: 1.05rem; flex: none; }
+/* Negociación de la cotización: un paso por ronda, con su PDF. | EN: Quotation negotiation: one step per round. */
+.pedido-historial { margin: 0 0 1rem; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .55rem .8rem; }
+.pedido-historial summary { cursor: pointer; font-weight: 600; }
+.pedido-pasos { list-style: none; margin: .6rem 0 0; padding: 0; }
+.pedido-pasos .pedido-enviado { align-items: flex-start; margin: 0 0 .55rem; font-weight: 400; color: var(--text); }
+.pedido-pasos .pedido-enviado svg { margin-top: .15rem; color: var(--brand-600); }
+.pedido-pasos a { font-weight: 600; }
 .dlg-actions a.btn[hidden], .dlg-actions button[hidden], .envio-col [hidden] { display: none; }

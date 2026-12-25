@@ -11,14 +11,6 @@ const TIPOS = { hoja_vida: 'Hoja de vida', identidad: 'Documento de identidad', 
 // Tamaño y tipos permitidos: repositorio DOCUSU. | EN: Size and allowed types: DOCUSU repository.
 const MAX_DOCS = 15;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PELIGROSO = /\/(JavaScript|JS|Launch|EmbeddedFile|OpenAction|AA|RichMedia|XFA)\b/;
-
-function detectarPdf(b) {
-  if (b.length < 64 || b.toString('latin1', 0, 5) !== '%PDF-') return null;
-  // Recortado o mal formado. | EN: Truncated or malformed.
-  if (!b.toString('latin1', Math.max(0, b.length - 1024)).includes('%%EOF')) return null;
-  return PELIGROSO.test(b.toString('latin1')) ? { peligroso: true } : { mime: 'application/pdf', ext: 'pdf' };
-}
 
 module.exports = ({ negocio }) => {
   const r = express.Router();
@@ -63,7 +55,7 @@ module.exports = ({ negocio }) => {
     const repo = await repos.obtener(negocio, 'DOCUSU');
     const mal = repos.comprobar(repo, buf.length, declarado);
     if (mal) return res.status(mal.status).json({ error: mal.error });
-    const pdf = declarado === 'application/pdf' ? detectarPdf(buf) : null;
+    const pdf = declarado === 'application/pdf' ? almacen.detectarPdf(buf) : null;
     if (pdf?.peligroso) return res.status(400).json({ error: 'Ese PDF trae código o acciones automáticas y no se acepta por seguridad. Guárdalo de nuevo como PDF simple (Imprimir → Guardar como PDF).' });
     const office = declarado.includes('openxmlformats') ? repos.detectarOffice(buf, declarado) : null;
     if (office?.peligroso) return res.status(400).json({ error: 'Ese archivo de Office trae macros y no se acepta por seguridad. Guárdalo sin macros (docx o xlsx).' });

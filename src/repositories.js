@@ -296,6 +296,6 @@ async function trasladar(db, antes, despues) {
 
 // Códigos que la aplicación usa para guardar archivos. Los demás (LOGOS e IMAGEN) quedaron retirados: las imágenes
 // de la empresa van a la carpeta del proyecto (src/logos.js), así que su falta no impide guardar nada.
-const EN_USO = ['FOTPER', 'DOCUSU', 'FOTPRO'];
+const EN_USO = ['FOTPER', 'DOCUSU', 'FOTPRO', 'DOCPED'];
 
 module.exports = { EN_USO, SERVIDOR, rutaServidor, probarUbicacion, TECHO, FORMATOS, todos, obtener, olvidar, raiz, raizDe, estadoUbicacion, prepararUbicacion, comprobar, detectarOffice, extensionDe, purgar, validar, trasladar };

@@ -67,9 +67,15 @@ const COLUMNAS = {
     // Pedidos (órdenes de compra). | EN: Purchase orders.
     pedido: { id: 'PedId', numero: 'PedNum', prefijo: 'PedPre', proveedor_id: 'PedPrvId', estado: 'PedEst', codigo: 'PedCod', tipo: 'PedTip', lugar_entrega: 'PedLugEnt', nota: 'PedNot', creado_en: 'PedCreEn',
       creado_por: 'PedCrePor', actualizado_en: 'PedActEn', actualizado_por: 'PedActPor', anulado_en: 'PedAnuEn', anulado_por: 'PedAnuPor', anulado_motivo: 'PedAnuMot',
-      enviado_en: 'PedEnvEn', enviado_por: 'PedEnvPor', medio_envio: 'PedEnvMed', pedido_en: 'PedPedEn', pedido_por: 'PedPedPor' },
+      enviado_en: 'PedEnvEn', enviado_por: 'PedEnvPor', medio_envio: 'PedEnvMed', pedido_en: 'PedPedEn', pedido_por: 'PedPedPor',
+      respondido_en: 'PedResEn', respondido_por: 'PedResPor', respuesta_entrega: 'PedResFecEnt', respuesta_nota: 'PedResNot',
+      confirmado_en: 'PedConEn', confirmado_por: 'PedConPor', fecha_entrega: 'PedConFecEnt', confirmacion_nota: 'PedConNot',
+      ronda: 'PedRon', respuesta_medio: 'PedResMed', rechazado_en: 'PedRecEn', rechazado_por: 'PedRecPor', rechazo_motivo: 'PedRecMot' },
     pedido_detalle: { id: 'PedDetId', pedido_id: 'PedDetPedId', producto_id: 'PedDetProId', articulo_id: 'PedDetPrvArtId', cantidad: 'PedDetCan', precio: 'PedDetPreUni',
-      precio_catalogo: 'PedDetPreCat', orden: 'PedDetOrd' },
+      precio_catalogo: 'PedDetPreCat', orden: 'PedDetOrd', cantidad_cotizada: 'PedDetResCan', precio_cotizado: 'PedDetResPre', cantidad_confirmada: 'PedDetConCan' },
+    // Negociación de la cotización. | EN: Quotation negotiation.
+    pedido_negociacion: { id: 'PedNegId', pedido_id: 'PedNegPedId', ronda: 'PedNegRon', tipo: 'PedNegTip', origen: 'PedNegOri', medio: 'PedNegMed', fecha_entrega: 'PedNegFecEnt',
+      nota: 'PedNegNot', lineas: 'PedNegLin', total: 'PedNegTot', archivo_id: 'PedNegArcId', creado_en: 'PedNegCreEn', creado_por: 'PedNegCrePor' },
   },
 };
 

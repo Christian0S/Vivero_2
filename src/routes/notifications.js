@@ -130,6 +130,44 @@ module.exports = ({ negocio }) => {
           detalle: `${ve ? `${d.numero} · ${d.proveedor} · ${cuantos}` : cuantos}. Lo hizo ${c.quien || 'otra persona'} el ${fechaCorta(c.creado_en)}.` });
       }
     }
+    // El proveedor respondió una cotización, dijo que no puede cotizar o confirmó un pedido (7 días): para quien se lo
+    // envió y los gerentes, con permiso de ver las órdenes. Se puede quitar.
+    // EN: The supplier answered a quotation or confirmed an order (7 days): for its sender and managers.
+    if (!req.usuario.externo && tiene(req.usuario, 'ordenes.ver')) {
+      const gerente = req.usuario.rol === ROL_BASE.GERENTE;
+      const respuestas = await negocio.all(`SELECT a."AudId", a."AudAcc", a."AudDet", a."AudCreEn", a."AudEntId"
+        FROM "Auditoria" a JOIN "Pedido" o ON o."PedId" = a."AudEntId"
+        WHERE a."AudAcc" IN ('orden_respondida', 'orden_rechazada', 'orden_confirmada') AND a."AudEnt" = 'orden' AND a."AudCreEn" > now() - interval '7 days'
+          AND ($2 OR o."PedEnvPor" = $1) ORDER BY a."AudId" DESC LIMIT 20`, [req.usuario.id, gerente]);
+      for (const c of respuestas) {
+        let d; try { d = JSON.parse(c.detalle); } catch { continue; }
+        if (c.accion === 'orden_rechazada') {
+          avisos.push({ id: `pedido_respuesta:${c.id}`, tipo: 'pedido_respuesta', descartable: true, enlace: `#/ordenes?id=${c.entidad_id}`,
+            titulo: `${d.proveedor} no puede cotizar`, detalle: `${d.numero}. Motivo: ${d.motivo}. ${fechaCorta(c.creado_en)}.` });
+          continue;
+        }
+        const respondio = c.accion === 'orden_respondida';
+        const extra = respondio ? (d.no_disponibles?.length ? ` · ${d.no_disponibles.length} no disponible${d.no_disponibles.length === 1 ? '' : 's'}` : '')
+          : (d.faltantes?.length ? ` · ${d.faltantes.length} con faltantes` : ' · completo');
+        avisos.push({ id: `pedido_respuesta:${c.id}`, tipo: 'pedido_respuesta', descartable: true, enlace: `#/ordenes?id=${c.entidad_id}`,
+          titulo: `${d.proveedor} ${respondio ? (d.corrige ? 'corrigió su cotización' : 'respondió la cotización') : (d.corrige ? 'cambió la confirmación' : 'confirmó el pedido')}`,
+          detalle: `${d.numero}. Entrega: ${d.entrega}${extra}. ${fechaCorta(c.creado_en)}.` });
+      }
+    }
+    // Proveedor: lo que le falta responder o confirmar. Sale hasta que lo hace (no se quita).
+    // EN: Supplier: quotations to answer and orders to confirm; shown until done.
+    if (req.usuario.externo && tiene(req.usuario, 'pedidos.ver')) {
+      const e = await empresas.empresaDeCuenta(negocio, req.usuario.id);
+      const pendientes = e ? await negocio.all(`SELECT "PedId", "PedCod", "PedEst", "PedTip", "PedEnvEn", "PedPedEn", "PedRon" FROM "Pedido"
+        WHERE "PedPrvId" = $1 AND (("PedEst" = 'cotizacion' AND "PedResEn" IS NULL AND "PedRecEn" IS NULL) OR ("PedEst" = 'pedido' AND "PedConEn" IS NULL))
+        ORDER BY "PedNum" LIMIT 20`, [e.id]) : [];
+      for (const o of pendientes) {
+        const cotizar = o.estado === 'cotizacion';
+        avisos.push({ id: `pedido_pendiente:${o.id}`, tipo: 'pedido_pendiente', enlace: `#/pedidos?id=${o.id}`,
+          titulo: cotizar ? (o.ronda > 1 ? 'Te pidieron cambios en una cotización' : 'Una cotización espera tu respuesta') : o.tipo === 'urgente' ? 'Un pedido urgente espera tu confirmación' : 'Un pedido espera tu confirmación',
+          detalle: `${o.codigo}. ${cotizar && o.ronda > 1 ? 'Responde de nuevo.' : `Llegó el ${fechaCorta(cotizar ? o.enviado_en : o.pedido_en)}.`}` });
+      }
+    }
     // Permisos: solicitudes que puedo responder (no se quitan: salen hasta responderlas), respuestas a las mías y
     // accesos nuevos que otros dieron a un rol (para quien aprueba permisos).
     // EN: Permissions: requests I may answer (not dismissible), answers to mine, and new access given to a role.
@@ -194,7 +232,7 @@ module.exports = ({ negocio }) => {
   // EN: Dismiss a notice (only dismissible ones); repeating it is harmless.
   r.post('/quitar', exigirSesion(), async (req, res) => {
     const id = typeof req.body?.id === 'string' ? req.body.id : '';
-    if (!/^(clave_cambiada:[0-9A-Za-z:.-]{1,60}|(contacto_cambiado|catalogo|proveedor_estado|solicitud_respondida|acceso_nuevo|categoria_respondida|pedido_enviado):[1-9][0-9]{0,18})$/.test(id)) return res.status(400).json({ error: 'Ese aviso no se puede quitar' });
+    if (!/^(clave_cambiada:[0-9A-Za-z:.-]{1,60}|(contacto_cambiado|catalogo|proveedor_estado|solicitud_respondida|acceso_nuevo|categoria_respondida|pedido_enviado|pedido_respuesta):[1-9][0-9]{0,18})$/.test(id)) return res.status(400).json({ error: 'Ese aviso no se puede quitar' });
     await negocio.run('INSERT INTO "NotificacionQuitada" ("NotQuiCueId", "NotQuiAvi") VALUES ($1, $2) ON CONFLICT DO NOTHING', [req.usuario.id, id]);
     res.json({ quitado: id });
   });

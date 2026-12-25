@@ -62,6 +62,8 @@ alComprobarSesion((req, u, token) => guardia.comprobar(req, u, token));
   app.use('/api/mi-proveedor', require('./routes/my-supplier')(db));
   // «Mis artículos» del proveedor. | EN: The supplier's «Mis artículos».
   app.use('/api/mi-catalogo', require('./routes/my-catalog')(db));
+  // «Mis pedidos» del proveedor. | EN: The supplier's «Mis pedidos».
+  app.use('/api/mis-pedidos', require('./routes/my-orders')(db));
   // Confirmaciones que pide el servicio de identidad. | EN: Confirmations requested by the identity service.
   app.use('/api/interno', require('./routes/internal')(db));
   app.use('/api/telefonos', require('./routes/phones')(db));

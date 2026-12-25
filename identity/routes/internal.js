@@ -202,6 +202,36 @@ r.post('/correo/pedido', exigirPermiso('ordenes.crear'), async (req, res) => {
   res.json({ estado: r2.estado, para, responder, copias: copias.length, mensaje: correo.explicar(r2) });
 });
 
+// Avisos del sistema sobre un pedido (ver notices.js). Al proveedor: lo pide quien maneja órdenes, con los correos
+// del proveedor que el negocio ya comprobó. A la empresa: lo pide el proveedor; los destinatarios los pone identidad
+// (quien envió el pedido, si es una cuenta interna activa, y los gerentes activos), nunca quien llama.
+// EN: Order system notices. To the supplier: from order staff, to the supplier emails the business checked. To the
+// EN: company: from the supplier; identity picks the recipients (the sender and the active managers).
+r.post('/correo/aviso-pedido', async (req, res) => {
+  const b = req.body || {}, a = avisos.AVISOS_PEDIDO[b.evento];
+  if (!a) return res.status(400).json({ error: 'El aviso no es válido' });
+  const puede = a.a === 'proveedor' ? tiene(req.usuario, b.evento === 'anulado' ? 'ordenes.anular' : 'ordenes.crear') : tiene(req.usuario, 'pedidos.responder');
+  if (!puede) return res.status(403).json({ error: 'No tienes permiso para este aviso' });
+  const texto = (v, max) => (typeof v === 'string' ? v.replace(/[\r\n\t]+/g, ' ').trim().slice(0, max) : '');
+  const d = { pedido_id: Number(b.pedido_id), codigo: texto(b.codigo, 72), proveedor: texto(b.proveedor, 120), nota: texto(b.nota, 500) || null,
+    filas: (Array.isArray(b.filas) ? b.filas : []).slice(0, 8).map(f => [texto(f?.[0], 40), texto(f?.[1], 300)]).filter(([k, v]) => k && v) };
+  if (!Number.isInteger(d.pedido_id) || d.pedido_id < 1 || !/^[A-Za-z0-9_-]{10,72}$/.test(d.codigo)) return res.status(400).json({ error: 'El pedido no es válido' });
+  let para;
+  if (a.a === 'proveedor') {
+    para = [...new Set((Array.isArray(b.para) ? b.para : []).map(c => String(c || '').trim().toLowerCase()))].filter(c => EMAIL.test(c) && c.length <= 120).slice(0, 5);
+  } else {
+    const envio = UUID.test(String(b.enviado_por || '')) ? b.enviado_por : null;
+    const cuentas = await db.all(`SELECT c."CueEma" FROM "Cuenta" c JOIN "Rol" r ON r."RolNom" = c."CueRolNom"
+      WHERE c."CueAct" AND NOT r."RolExt" AND (c."CueRolNom" = $1 OR c."CueId" = $2)`, [ROL_BASE.GERENTE, envio]);
+    para = [...new Set(cuentas.map(c => c.email.toLowerCase()))].filter(c => EMAIL.test(c));
+  }
+  if (!para.length) return res.json({ estado: 'sin_destinatarios' });
+  const pdf = a.a === 'proveedor' && typeof b.pdf === 'string' && /^[A-Za-z0-9+/=]+$/.test(b.pdf) ? Buffer.from(b.pdf, 'base64') : null;
+  if (pdf && (pdf.length > MAX_PDF || pdf.subarray(0, 5).toString('latin1') !== '%PDF-')) return res.status(400).json({ error: 'El PDF del pedido no es válido' });
+  const r2 = await avisos.avisoPedido({ para, evento: b.evento, d, pdf });
+  res.json({ estado: r2.estado, destinatarios: para.length });
+});
+
 r.post('/cuentas', exigirPermiso('usuarios.crear'), async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase(), rol = String(req.body?.rol || '');
   if (!EMAIL.test(email) || email.length > 120) return res.status(400).json({ error: 'El correo no es válido' });

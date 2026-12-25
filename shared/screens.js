@@ -30,8 +30,7 @@ const PANTALLAS = [
   // La cuenta es de la empresa; el perfil es de quien la usa («Personal»).
   // EN: The profile of whoever uses the account.
   { ruta: 'perfil', titulo: 'Personal', icono: 'users', externo: true, grupo: 'empresa' },
-  { ruta: 'pedidos', titulo: 'Mis pedidos', icono: 'cart', externo: true, grupo: 'empresa', pronto: true },
-  { ruta: 'cotizaciones', titulo: 'Cotizaciones', icono: 'file', externo: true, grupo: 'empresa', pronto: true },
+  { ruta: 'pedidos', titulo: 'Mis pedidos', icono: 'cart', permiso: 'pedidos.ver', externo: true, grupo: 'empresa' },
 ];
 // Grupos con los que nace el menú (los mismos de la migración 024); sirven si la tabla aún no existe.
 // EN: Groups the menu starts with (same as migration 024); used while the table does not exist yet.

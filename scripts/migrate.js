@@ -48,7 +48,11 @@ const BASES = [
       // Pedidos: no se borran y el proveedor no cambia. El número se pone una vez, al enviarlo (la base lo protege).
       // EN: Orders are never deleted; the supplier never changes. The number is set once, when sent (the DB locks it).
       Pedido: ['PedEst', 'PedNot', 'PedActEn', 'PedActPor', 'PedAnuEn', 'PedAnuPor', 'PedAnuMot', 'PedNum', 'PedPre', 'PedCod', 'PedTip', 'PedLugEnt',
-        'PedEnvEn', 'PedEnvPor', 'PedEnvMed', 'PedPedEn', 'PedPedPor'],
+        'PedEnvEn', 'PedEnvPor', 'PedEnvMed', 'PedPedEn', 'PedPedPor', 'PedResEn', 'PedResPor', 'PedResFecEnt', 'PedResNot', 'PedConEn', 'PedConPor',
+        'PedConFecEnt', 'PedConNot', 'PedRon', 'PedResMed', 'PedRecEn', 'PedRecPor', 'PedRecMot'],
+      // Negociación de la cotización: cada paso queda; solo se le pega después el archivo que mandó el proveedor.
+      // EN: Quotation negotiation: every step stays; only the supplier's file is attached afterwards.
+      PedidoNegociacion: ['PedNegArcId'],
       ProveedorArticulo: ['PrvArtCatId', 'PrvArtNom', 'PrvArtDes', 'PrvArtUniMedId', 'PrvArtPreUni', 'PrvArtImaArc', 'PrvArtAct', 'PrvArtActEn', 'PrvArtActPor'],
       ProveedorContacto: ['PrvConHas', 'PrvConFinPor', 'PrvConNom', 'PrvConApe', 'PrvConTel', 'PrvConEma', 'PrvConTipDoc', 'PrvConNumDoc', 'PrvConCar', 'PrvConCiu', 'PrvConDir'] },
     avisos: [{ titulo: 'Productos con un proveedor que no es de su categoría (edítalos desde Inventario)',

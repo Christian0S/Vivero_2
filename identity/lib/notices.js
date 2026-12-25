@@ -411,5 +411,55 @@ async function pedido({ para, responder, tipo, texto, pdf, nombrePdf, copias = [
     enLinea: adjuntoLogo(logo), adjuntos: [{ nombre: nombrePdf, tipo: 'application/pdf', contenido: pdf }], responderA: responder, copiasOcultas: copias });
 }
 
-module.exports = { claveTemporal, claveCambiada, prueba, contactoNuevo, contactoCambiado, solicitudPermiso, solicitudRespondida, enlaceRecuperacion, recuperacionConAyuda, recuperacionAdminBloqueada,
+// Avisos del sistema sobre los pedidos, como los de un banco: cortos, con los datos del movimiento y un botón para
+// verlo. No son mensajes entre personas: salen del buzón del sistema y no se responden. El texto lo arma este archivo
+// según el evento; el negocio solo manda los datos. Al proveedor: cotización pedida, pedido urgente, cambios
+// pedidos, pasó a pedido (con el PDF) y anulado. A la empresa: el proveedor respondió, no pudo cotizar o confirmó.
+// EN: System notices about orders, bank-style: short, with the data and a button; not person-to-person messages.
+const enlaceApp = ruta => `${(process.env.APP_ORIGENES || '').split(',')[0].trim() || `http://localhost:${process.env.APP_PORT || 3000}`}/app.html#/${ruta}`;
+const AVISOS_PEDIDO = {
+  cotizacion: { asunto: 'te pidieron una cotización', titulo: 'Te pidieron una cotización', a: 'proveedor',
+    resumen: e => `${e} te pide precios y disponibilidad.`, boton: 'Responder la cotización',
+    texto: e => `${e} te pidió una cotización. Respóndela en el sistema con tus precios, cuántas puedes entregar y la fecha.` },
+  urgente: { asunto: 'te hicieron un pedido urgente', titulo: 'Te hicieron un pedido urgente', a: 'proveedor',
+    resumen: e => `${e} te hace un pedido urgente.`, boton: 'Confirmar el pedido',
+    texto: e => `${e} te hizo un pedido urgente. Confírmalo en el sistema con la fecha de entrega.` },
+  cambios: { asunto: 'te pidieron cambios en la cotización', titulo: 'Te pidieron cambios en tu cotización', a: 'proveedor',
+    resumen: e => `${e} te pide cambios en tu cotización.`, boton: 'Responder de nuevo',
+    texto: e => `${e} revisó tu cotización y te pide cambios. Mira la nota y responde de nuevo en el sistema.` },
+  pedido: { asunto: 'tu cotización pasó a pedido', titulo: 'Tu cotización pasó a pedido', a: 'proveedor',
+    resumen: e => `${e} aceptó tu cotización.`, boton: 'Confirmar el pedido',
+    texto: e => `${e} aceptó tu cotización y la pasó a pedido. Confírmalo en el sistema con la fecha de entrega. El pedido va adjunto en PDF.` },
+  anulado: { asunto: 'un pedido fue anulado', titulo: 'Un pedido fue anulado', a: 'proveedor',
+    resumen: e => `${e} anuló un pedido.`, boton: 'Ver el pedido',
+    texto: e => `${e} anuló este pedido: ya no hay que entregarlo.` },
+  respondida: { asunto: 'el proveedor respondió la cotización', titulo: 'El proveedor respondió la cotización', a: 'empresa',
+    resumen: (e, d) => `${d.proveedor} respondió la cotización.`, boton: 'Ver la cotización',
+    texto: (e, d) => `${d.proveedor} respondió la cotización. Revísala y pásala a pedido o pide cambios.` },
+  rechazada: { asunto: 'el proveedor no puede cotizar', titulo: 'El proveedor no puede cotizar', a: 'empresa',
+    resumen: (e, d) => `${d.proveedor} no puede cotizar.`, boton: 'Ver el pedido',
+    texto: (e, d) => `${d.proveedor} dijo que no puede cotizar este pedido. Puedes pedirle cambios o anularlo.` },
+  confirmada: { asunto: 'el proveedor confirmó el pedido', titulo: 'El proveedor confirmó el pedido', a: 'empresa',
+    resumen: (e, d) => `${d.proveedor} confirmó el pedido.`, boton: 'Ver el pedido',
+    texto: (e, d) => `${d.proveedor} confirmó el pedido.` },
+};
+// d = { pedido_id, codigo, proveedor, filas: [[etiqueta, valor]], nota } (ya revisados por la ruta).
+// EN: d = { pedido_id, codigo, proveedor, filas, nota } (already checked by the route).
+async function avisoPedido({ para, evento, d, pdf = null }) {
+  const cfg = await ajustes.leer();
+  if (!configurado(cfg)) return { estado: 'no_configurado' };
+  const a = AVISOS_PEDIDO[evento];
+  const { nombre: empresa, logo } = await marca();
+  const url = enlaceApp(`${a.a === 'proveedor' ? 'pedidos' : 'ordenes'}?id=${d.pedido_id}`);
+  const filas = [['Pedido', d.codigo], ...(a.a === 'empresa' ? [['Proveedor', d.proveedor]] : []), ...d.filas, ['Fecha y hora', ahora()]];
+  const nota = d.nota ? [B.aviso(a.a === 'proveedor' ? `Nota de ${empresa}` : `Nota de ${d.proveedor}`, d.nota)] : [];
+  const html = pagina({ empresa, conLogo: !!logo, titulo: a.titulo, resumen: a.resumen(empresa, d), enlace: url,
+    bloques: [B.parrafo(a.texto(empresa, d)), B.datos(filas), ...nota, B.boton(a.boton, url),
+      ...(pdf ? [B.parrafo('El pedido va adjunto en PDF.')] : [])] });
+  const texto = `${a.texto(empresa, d)}\n\n${filas.map(([k, v]) => `  ${k}: ${v}`).join('\n')}${d.nota ? `\n\nNota: ${d.nota}` : ''}\n\n${a.boton}: ${url}`;
+  return enviarCorreo(cfg, { para: para[0], copiasOcultas: para.slice(1), asunto: `${empresa}: ${a.asunto} (${d.codigo})`, texto: texto + pieTexto(empresa), html,
+    enLinea: adjuntoLogo(logo), ...(pdf ? { adjuntos: [{ nombre: `${d.codigo}.pdf`, tipo: 'application/pdf', contenido: pdf }] } : {}) });
+}
+
+module.exports = { AVISOS_PEDIDO, avisoPedido, claveTemporal, claveCambiada, prueba, contactoNuevo, contactoCambiado, solicitudPermiso, solicitudRespondida, enlaceRecuperacion, recuperacionConAyuda, recuperacionAdminBloqueada,
   registroConfirmar, registroCuentaExistente, registroNoPosible, registroRecibido, registroNuevo, registroAprobado, registroRechazado, dosPasos, respaldoUsado, pedido };

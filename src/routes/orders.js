@@ -1,10 +1,13 @@
 // Órdenes de compra: lista y detalle (ordenes.ver); armar y editar borradores, enviarlos a cotizar o como pedido
-// urgente y pasar una cotización a pedido (ordenes.crear); anular con motivo (ordenes.anular). La lógica está en
+// urgente, registrar la respuesta que el proveedor dio por fuera (con su archivo), pedirle cambios y pasar una
+// cotización a pedido (ordenes.crear); anular con motivo (ordenes.anular). La lógica está en
 // src/orders.js.
 // EN: Purchase orders: list and detail, drafts, sending, quotation to order and cancelling. Logic in src/orders.js.
 const express = require('express');
 const { exigirSesion, exigirPermiso } = require('../../shared/auth');
 const O = require('../orders');
+const Q = require('../quotes');
+const { verPdf, nombreCotizacion } = require('../order-pdf');
 
 module.exports = ({ negocio }) => {
   const r = express.Router();
@@ -48,7 +51,7 @@ module.exports = ({ negocio }) => {
     if (!info.pedido.codigo) return res.status(409).json({ error: 'Un borrador no tiene PDF: se crea al enviarlo al proveedor' });
     if (info.pedido.estado === 'anulada') return res.status(409).json({ error: 'Un pedido anulado no tiene PDF para enviar' });
     const archivo = await O.pdfDe(negocio, info);
-    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${info.pedido.codigo}.pdf"` }).send(archivo);
+    verPdf(res, archivo, `${info.pedido.codigo}.pdf`);
   });
   r.post('/:id/enviar', exigirPermiso('ordenes.crear'), async (req, res) => {
     if (!idDe(req)) return res.status(404).json({ error: 'El pedido no existe' });
@@ -60,7 +63,35 @@ module.exports = ({ negocio }) => {
     if (!idDe(req)) return res.status(404).json({ error: 'El pedido no existe' });
     const s = await O.pedir(negocio, req, idDe(req), req.body);
     if (s.error) return responder(res, s);
-    responder(res, { ...(await O.uno(negocio, idDe(req))), envio: { para: s.para, responder: s.responder } });
+    responder(res, { ...(await O.uno(negocio, idDe(req))), envio: { para: s.para, responder: s.responder, aviso: s.aviso } });
+  });
+  // Negociación de la cotización (ver src/quotes.js). | EN: Quotation negotiation (see src/quotes.js).
+  const docDe = req => (/^[1-9][0-9]{0,9}$/.test(req.params.doc) ? Number(req.params.doc) : null);
+  r.get('/:id/cotizacion/:doc/pdf', exigirPermiso('ordenes.ver'), async (req, res) => {
+    const p = idDe(req) && docDe(req) && await Q.pdfCotizacion(negocio, req, idDe(req), docDe(req));
+    if (!p) return res.status(404).json({ error: 'La cotización no existe' });
+    verPdf(res, p.archivo, nombreCotizacion(p.codigo, p.ronda));
+  });
+  r.post('/:id/respuesta', exigirPermiso('ordenes.crear'), async (req, res) => {
+    if (!idDe(req)) return res.status(404).json({ error: 'El pedido no existe' });
+    const s = await O.registrarRespuesta(negocio, req, idDe(req), req.body);
+    if (s.error) return responder(res, s);
+    responder(res, { ...(await O.uno(negocio, idDe(req))), documento: s.documento });
+  });
+  // El archivo llega como bytes (PDF o imagen), después de registrar la respuesta. | EN: Raw bytes, after the answer.
+  const repos = require('../repositories');
+  r.post('/:id/cotizacion/:doc/archivo', exigirPermiso('ordenes.crear'),
+    express.raw({ type: [...new Set(Object.values(repos.FORMATOS).map(x => x.mime))], limit: repos.TECHO }), async (req, res) => {
+      if (!idDe(req) || !docDe(req)) return res.status(404).json({ error: 'La respuesta registrada no existe' });
+      const s = await O.adjuntar(negocio, req, idDe(req), docDe(req), req.body, String(req.get('content-type') || '').split(';')[0]);
+      if (s.error) return responder(res, s);
+      responder(res, await O.uno(negocio, idDe(req)), 201);
+    });
+  r.post('/:id/cambios', exigirPermiso('ordenes.crear'), async (req, res) => {
+    if (!idDe(req)) return res.status(404).json({ error: 'El pedido no existe' });
+    const s = await O.pedirCambios(negocio, req, idDe(req), req.body);
+    if (s.error) return responder(res, s);
+    responder(res, { ...(await O.uno(negocio, idDe(req))), aviso: s.aviso });
   });
   r.post('/:id/anular', exigirPermiso('ordenes.anular'), async (req, res) => {
     if (!idDe(req)) return res.status(404).json({ error: 'El pedido no existe' });

@@ -13,17 +13,16 @@ module.exports = ({ negocio }) => {
     if (req.usuario.externo) {
       const p = await negocio.get('SELECT "PrvId", "PrvNom" FROM "Proveedor" WHERE $1 IN ("PrvCueId", "PrvTitCueId")', [req.usuario.id]);
       if (!p) return res.json({ rol: req.usuario.rol, externo: true, proveedor: null });
-      // OJO: el proveedor NUNCA recibe calificaciones ni promedios (ni los suyos).
-      // EN: NOTE: suppliers NEVER get ratings or averages (not even their own).
-      const [abiertas, completadas, porConfirmar, porEstado, recientes] = await Promise.all([
-        negocio.get(`SELECT COUNT(*) n FROM "OrdenCompra" WHERE "OrdComPrvId" = $1 AND ${ABIERTAS}`, [p.id]),
-        negocio.get(`SELECT COUNT(*) n FROM "OrdenCompra" WHERE "OrdComPrvId" = $1 AND "OrdComEst" IN ('completada','calificada')`, [p.id]),
-        negocio.get(`SELECT COUNT(*) n FROM "OrdenCompra" WHERE "OrdComPrvId" = $1 AND "OrdComEst" IN ('en_entrega','por_validar')`, [p.id]),
-        negocio.all('SELECT "OrdComEst", COUNT(*) n FROM "OrdenCompra" WHERE "OrdComPrvId" = $1 GROUP BY "OrdComEst"', [p.id]),
-        negocio.all('SELECT "OrdComId", "OrdComNom", "OrdComEst", "OrdComTot", "OrdComFecEnt" FROM "OrdenCompra" WHERE "OrdComPrvId" = $1 ORDER BY "OrdComFecEnt" DESC NULLS LAST LIMIT 6', [p.id]),
-      ]);
+      // OJO: el proveedor NUNCA recibe calificaciones ni promedios (ni los suyos). Solo cuenta lo que se le envió.
+      // EN: NOTE: suppliers NEVER get ratings or averages (not even their own). Only what was sent to them counts.
+      if (!tiene(req.usuario, 'pedidos.ver')) return res.json({ rol: req.usuario.rol, externo: true, proveedor: p.nombre, kpis: null });
+      const M = require('../supplier-orders');
+      const pedidos = await M.listar(negocio, p.id);
+      const cuenta = f => pedidos.filter(f).length;
       return res.json({ rol: req.usuario.rol, externo: true, proveedor: p.nombre,
-        kpis: { abiertas: abiertas.n, completadas: completadas.n, porConfirmar: porConfirmar.n }, ordenesPorEstado: porEstado, recientes });
+        kpis: { porResponder: cuenta(o => o.pendiente === 'responder'), porConfirmar: cuenta(o => o.pendiente === 'confirmar'),
+          enCurso: cuenta(o => ['cotizacion', 'pedido', 'recibida_parcial'].includes(o.estado)), recibidos: cuenta(o => o.estado === 'recibida') },
+        recientes: pedidos.filter(o => o.estado !== 'anulada').slice(0, 6) });
     }
     const [productos, bajo, proveedores, abiertas, porEstado, lista, top] = await Promise.all([
       negocio.get('SELECT COUNT(*) n FROM "Producto" WHERE "ProAct"'),

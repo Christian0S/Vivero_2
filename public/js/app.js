@@ -27,14 +27,13 @@ const PANTALLAS = {
   plantillas: () => import('./pages/templates.js'),
   'mi-empresa': () => import('./pages/my-company.js'),
   'mis-articulos': () => import('./pages/my-items.js'),
+  pedidos: () => import('./pages/my-orders.js'),
   // Mi perfil: lo ve cualquier usuario con sesión. | EN: My profile: any logged-in user sees it.
   perfil: () => import('./pages/profile.js'),
 };
 const PRONTO = {
   ordenes: ['Órdenes de compra', 'Un solo flujo reemplaza los cuatro listados del prototipo: solicitar, cotizar con varios proveedores, comparar, aceptar, recibir y validar, y calificar. Cada orden cambia de estado en vez de copiarse a otra lista.'],
   recepcion: ['Recepción de pedidos', 'Registra lo que llega de cada orden: cantidades recibidas, novedades y fotos, y confirma la entrega al proveedor.'],
-  pedidos: ['Mis pedidos', 'Las órdenes de compra que recibes, con su estado, fecha de entrega y la confirmación de despacho.'],
-  cotizaciones: ['Cotizaciones', 'Responde las solicitudes de cotización con precios y plazos, y consulta cuáles fueron aceptadas o rechazadas y por qué.'],
 };
 
 const $ = s => document.querySelector(s);

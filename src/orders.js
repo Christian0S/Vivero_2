@@ -3,9 +3,13 @@
 // consecutivo, con un código que dice de quién salió y cuándo (PED-Empresa-ddmmaaaa-hhmm-0001):
 //   - «Solicitar cotización» lo deja en Cotización; luego «Pasar a pedido» ajusta los precios y lo confirma.
 //   - «Pedido urgente» lo deja de una vez en Pedido, con el lugar de entrega.
+// La cotización se negocia (ver quotes.js): el proveedor responde en su portal o la empresa registra lo que llegó por
+// fuera; si no está de acuerdo, la empresa pide cambios y empieza otra ronda. Al proveedor le llegan avisos del sistema
+// por correo cuando se le pide una cotización, se le piden cambios, pasa a pedido o se anula.
 // Cada pedido es para un solo proveedor: al armarlo con productos de varios proveedores se crea un borrador por cada
 // uno, todo o nada. El precio es el neto del proveedor (ya incluye impuestos): no se calcula IVA. Nada se borra.
 // EN: Purchase orders: Draft → Quotation → Order → Received. The number is born when first sent to the supplier.
+const Q = require('./quotes');
 const ZONA = 'America/Bogota';
 const ESTADOS = ['borrador', 'cotizacion', 'pedido', 'recibida_parcial', 'recibida', 'anulada'];
 // En palabras, para la auditoría. | EN: In words, for the audit.
@@ -41,17 +45,24 @@ async function opciones(negocio) {
 }
 
 const TOTALES = `COALESCE(sum(d."PedDetCan" * d."PedDetPreUni"), 0)::bigint AS total, count(d."PedDetId")::int AS productos,
+  count(d."PedDetId") FILTER (WHERE d."PedDetConCan" < d."PedDetCan")::int AS faltantes,
   COALESCE(array_agg(pp."ProNom" ORDER BY d."PedDetOrd", d."PedDetId") FILTER (WHERE pp."ProId" IS NOT NULL), '{}') AS nombres`;
 const persona = a => `NULLIF(btrim(COALESCE(${a}."PerNom", '') || ' ' || COALESCE(${a}."PerApe", '')), '')`;
 const CABECERA = `SELECT o."PedId" AS id, o."PedNum" AS numero, o."PedCod" AS codigo, o."PedEst" AS estado, o."PedTip" AS tipo, o."PedLugEnt" AS lugar_entrega,
     o."PedNot" AS nota, o."PedCreEn" AS creado_en, o."PedActEn" AS actualizado_en, o."PedAnuEn" AS anulado_en, o."PedAnuMot" AS anulado_motivo,
     o."PedEnvEn" AS enviado_en, o."PedEnvMed" AS medio_envio, o."PedPedEn" AS pedido_en,
+    o."PedResEn" AS respondido_en, to_char(o."PedResFecEnt", 'YYYY-MM-DD') AS respuesta_entrega, o."PedResNot" AS respuesta_nota,
+    o."PedConEn" AS confirmado_en, to_char(o."PedConFecEnt", 'YYYY-MM-DD') AS fecha_entrega, o."PedConNot" AS confirmacion_nota,
+    o."PedRon" AS ronda, o."PedResMed" AS respuesta_medio, o."PedRecEn" AS rechazado_en, o."PedRecMot" AS rechazo_motivo,
+    COALESCE(sum(d."PedDetResCan"::bigint * d."PedDetResPre") FILTER (WHERE o."PedResEn" IS NOT NULL), 0)::bigint AS total_cotizado,
     v."PrvId" AS proveedor_id, v."PrvNom" AS proveedor, v."PrvAct" AS proveedor_activo,
-    ${persona('pc')} AS creado_por, ${persona('pa')} AS anulado_por, ${persona('pe')} AS enviado_por, ${persona('pd')} AS pedido_por, ${TOTALES}
+    ${persona('pc')} AS creado_por, ${persona('pa')} AS anulado_por, ${persona('pe')} AS enviado_por, ${persona('pd')} AS pedido_por,
+    ${persona('pr')} AS respondido_por, ${persona('pf')} AS confirmado_por, ${TOTALES}
   FROM "Pedido" o JOIN "Proveedor" v ON v."PrvId" = o."PedPrvId" LEFT JOIN "PedidoDetalle" d ON d."PedDetPedId" = o."PedId" LEFT JOIN "Producto" pp ON pp."ProId" = d."PedDetProId"
   LEFT JOIN "Perfil" pc ON pc."PerCueId" = o."PedCrePor" LEFT JOIN "Perfil" pa ON pa."PerCueId" = o."PedAnuPor"
-  LEFT JOIN "Perfil" pe ON pe."PerCueId" = o."PedEnvPor" LEFT JOIN "Perfil" pd ON pd."PerCueId" = o."PedPedPor"`;
-const AGRUPAR = 'GROUP BY o."PedId", v."PrvId", pc."PerCueId", pa."PerCueId", pe."PerCueId", pd."PerCueId"';
+  LEFT JOIN "Perfil" pe ON pe."PerCueId" = o."PedEnvPor" LEFT JOIN "Perfil" pd ON pd."PerCueId" = o."PedPedPor"
+  LEFT JOIN "Perfil" pr ON pr."PerCueId" = o."PedResPor" LEFT JOIN "Perfil" pf ON pf."PerCueId" = o."PedConPor"`;
+const AGRUPAR = 'GROUP BY o."PedId", v."PrvId", pc."PerCueId", pa."PerCueId", pe."PerCueId", pd."PerCueId", pr."PerCueId", pf."PerCueId"';
 const forma = o => {
   const { proveedor_id, proveedor, proveedor_activo, ...resto } = o;
   return { ...resto, referencia: referencia(o), proveedor: { id: proveedor_id, nombre: proveedor, activo: proveedor_activo } };
@@ -65,13 +76,13 @@ async function listar(negocio) {
 async function uno(negocio, id) {
   const o = await negocio.get(`${CABECERA} WHERE o."PedId" = $1 ${AGRUPAR}`, [id]);
   if (!o) return null;
-  const lineas = await negocio.all(`SELECT d."PedDetProId" AS producto_id, p."ProNom" AS producto, p."ProAli" AS alias, p."ProSto" AS stock, p."ProStoMin" AS stock_minimo,
+  const lineas = await negocio.all(`SELECT d."PedDetId" AS id, d."PedDetProId" AS producto_id, p."ProNom" AS producto, p."ProAli" AS alias, p."ProSto" AS stock, p."ProStoMin" AS stock_minimo,
       d."PedDetPrvArtId" AS articulo_id, x."PrvArtNom" AS articulo, u."UniMedAbr" AS unidad, d."PedDetCan" AS cantidad, d."PedDetPreUni" AS precio,
-      d."PedDetPreCat" AS precio_catalogo
+      d."PedDetPreCat" AS precio_catalogo, d."PedDetResCan" AS cantidad_cotizada, d."PedDetResPre" AS precio_cotizado, d."PedDetConCan" AS cantidad_confirmada
     FROM "PedidoDetalle" d JOIN "Producto" p ON p."ProId" = d."PedDetProId"
     LEFT JOIN "ProveedorArticulo" x ON x."PrvArtId" = d."PedDetPrvArtId" LEFT JOIN "UnidadMedida" u ON u."UniMedId" = x."PrvArtUniMedId"
     WHERE d."PedDetPedId" = $1 ORDER BY d."PedDetOrd", d."PedDetId"`, [id]);
-  return { ...forma(o), lineas: lineas.map(l => ({ ...l, precio_cambiado: l.precio_catalogo !== null && Math.round(l.precio_catalogo) !== l.precio,
+  return { ...forma(o), negociacion: await Q.historial(negocio, id), lineas: lineas.map(l => ({ ...l, precio_cambiado: l.precio_catalogo !== null && Math.round(l.precio_catalogo) !== l.precio,
     subtotal: l.cantidad * l.precio })) };
 }
 
@@ -190,7 +201,7 @@ async function anular(negocio, req, id, b) {
   const motivo = typeof b?.motivo === 'string' ? b.motivo.trim().replace(/\s+/g, ' ') : '';
   if (motivo.length < 5 || motivo.length > 300) return fallo(400, 'Escribe el motivo (de 5 a 300 caracteres)', 'motivo');
   if (/[<>]/.test(motivo)) return fallo(400, 'No uses los signos < ni > en el motivo', 'motivo');
-  return negocio.tx(async t => {
+  const salida = await negocio.tx(async t => {
     const o = await t.get(`SELECT o."PedId" AS id, o."PedCod" AS codigo, o."PedEst" AS estado, v."PrvNom" AS proveedor
       FROM "Pedido" o JOIN "Proveedor" v ON v."PrvId" = o."PedPrvId" WHERE o."PedId" = $1 FOR UPDATE OF o`, [id]);
     if (!o) return fallo(404, 'El pedido no existe');
@@ -199,8 +210,11 @@ async function anular(negocio, req, id, b) {
     await t.run(`UPDATE "Pedido" SET "PedEst" = 'anulada', "PedAnuEn" = now(), "PedAnuPor" = $2, "PedAnuMot" = $3, "PedActEn" = now(), "PedActPor" = $2 WHERE "PedId" = $1`,
       [id, req.usuario.id, motivo]);
     await auditar(t, req, 'orden_anulada', id, { numero: referencia(o), proveedor: o.proveedor, estado: [ETIQUETAS[o.estado], ETIQUETAS.anulada], motivo });
-    return { id };
+    return { id, enviado: !!o.codigo };
   });
+  // Si el proveedor ya lo tenía, se le avisa (sin el motivo, que es interno). | EN: Notify the supplier, no reason.
+  if (salida.enviado) await Q.avisarProveedor(negocio, req, id, 'anulado');
+  return salida.error ? salida : { id };
 }
 
 // ── Envío al proveedor ── | EN: ── Sending to the supplier ──
@@ -333,7 +347,7 @@ async function enviar(negocio, req, id, b) {
   }
   const m = revisarMensaje(info, b);
   if (m.error) return m;
-  return negocio.tx(async t => {
+  const salida = await negocio.tx(async t => {
     const actual = await t.get('SELECT "PedEst" AS estado FROM "Pedido" WHERE "PedId" = $1 FOR UPDATE', [id]);
     if (actual.estado !== o.estado) return fallo(409, 'Otra persona cambió este pedido: vuelve a abrirlo');
     let envio = o;
@@ -357,12 +371,20 @@ async function enviar(negocio, req, id, b) {
       ...(m.plantilla ? { plantilla: m.plantilla.nombre } : {}), ...(primera ? { estado: [ETIQUETAS.borrador, ETIQUETAS[envio.estado]] } : {}) });
     return { id, primera, para: m.para, responder: r?.responder ?? null };
   });
+  // Además del mensaje, el aviso del sistema (salvo al correo que ya recibió el pedido). | EN: Plus the system notice.
+  if (!salida.error && primera) {
+    await Q.avisarProveedor(negocio, req, id, tipo === 'urgente' ? 'urgente' : 'cotizacion', { salvo: m.medio === 'correo' ? m.para : null,
+      filas: [['Productos', String(o.lineas.length)], ...(tipo === 'urgente' ? [['Lugar de entrega', lugar]] : [])], nota: o.nota });
+  }
+  return salida;
 }
 
-// Pasa una cotización a pedido: con los precios que dio el proveedor (si cambiaron) y, si se quiere, un mensaje de
-// confirmación por WhatsApp o correo. El número no cambia.
-// precios: [{ producto_id, precio }]; medio: 'whatsapp', 'correo' o 'ninguno'.
-// EN: Turns a quotation into an order, with the quoted prices and an optional confirmation. The number is kept.
+// Pasa una cotización a pedido. El número no cambia.
+// precios: [{ producto_id, precio, cantidad? }]: el precio acordado y, si cambia, cuántas se piden (0 = se quita del
+// pedido; si el proveedor ofreció más, se puede pedir más). Al menos un producto queda.
+// El proveedor siempre se entera: si tiene correo le llega el aviso del sistema con el PDF; si no, hay que mandarle
+// el mensaje (medio 'whatsapp' o 'correo'). medio 'ninguno' = solo el aviso del sistema.
+// EN: Turns a quotation into an order (prices, quantities, removals). The supplier is always notified.
 async function pedir(negocio, req, id, b) {
   b = b || {};
   const extra = Object.keys(b).filter(k => !['precios', 'medio', 'texto', 'plantilla_id', 'para'].includes(k));
@@ -373,39 +395,163 @@ async function pedir(negocio, req, id, b) {
   if (o.estado !== 'cotizacion') return fallo(409, 'Solo una cotización pasa a pedido');
   const precios = b.precios ?? [];
   if (!Array.isArray(precios) || precios.length > MAX_LINEAS) return fallo(400, 'Los precios no son válidos', 'precios');
-  const nuevos = new Map();
+  const nuevos = new Map(), cantidades = new Map();
   for (const p of precios) {
     const l = o.lineas.find(x => x.producto_id === Number(p?.producto_id));
-    if (!l) return fallo(400, 'Hay un precio de un producto que no está en el pedido', 'precios');
+    if (!l || nuevos.has(l.producto_id) || cantidades.has(l.producto_id)) return fallo(400, 'Hay un precio de un producto que no está en el pedido', 'precios');
+    if (p.cantidad !== undefined) {
+      const c = Number(p.cantidad);
+      if (!Number.isInteger(c) || c < 0 || c > MAX_CANTIDAD) return fallo(400, `La cantidad de «${l.producto}» va de 0 (quitarlo) a ${MAX_CANTIDAD.toLocaleString('es-CO')}`, 'precios');
+      if (c !== l.cantidad) cantidades.set(l.producto_id, c);
+      if (c === 0) continue;
+    }
     if (!precioValido(Number(p.precio))) return fallo(400, `El precio de «${l.producto}» es un número entero de pesos, de 1 a ${MAX_PRECIO.toLocaleString('es-CO')}`, 'precios');
     if (Number(p.precio) !== l.precio) nuevos.set(l.producto_id, Number(p.precio));
   }
+  const quedan = o.lineas.filter(l => cantidades.get(l.producto_id) !== 0);
+  if (!quedan.length) return fallo(400, 'Deja al menos un producto en el pedido: si no vas a pedir nada, anúlalo', 'precios');
   let m = null;
-  if (b.medio !== 'ninguno') {
+  if (b.medio === 'ninguno') {
+    if (!info.proveedor.correos.length) return fallo(409, `${o.proveedor.nombre} no tiene correo para el aviso del sistema: avísale por WhatsApp`, 'medio');
+  } else {
     if (!info.proveedor.activo) return fallo(409, `${o.proveedor.nombre} está inactivo: no recibe mensajes`);
     m = revisarMensaje(info, b);
     if (m.error) return m;
   }
-  return negocio.tx(async t => {
+  const salida = await negocio.tx(async t => {
     const actual = await t.get('SELECT "PedEst" AS estado, "PedPedEn" AS pedido_en FROM "Pedido" WHERE "PedId" = $1 FOR UPDATE', [id]);
     if (actual.estado !== 'cotizacion') return fallo(409, 'Otra persona cambió este pedido: vuelve a abrirlo');
-    const cambios = {};
-    for (const [pid, precio] of nuevos) {
-      const l = o.lineas.find(x => x.producto_id === pid);
-      await t.run('UPDATE "PedidoDetalle" SET "PedDetPreUni" = $3 WHERE "PedDetPedId" = $1 AND "PedDetProId" = $2', [id, pid, precio]);
-      cambios[`precio de ${l.producto}`] = [l.precio, precio];
+    const cambios = {}, quitados = [];
+    for (const l of o.lineas) {
+      const c = cantidades.get(l.producto_id), precio = nuevos.get(l.producto_id);
+      if (c === 0) { await t.run('DELETE FROM "PedidoDetalle" WHERE "PedDetId" = $1', [l.id]); quitados.push(l.producto); continue; }
+      if (c !== undefined) { await t.run('UPDATE "PedidoDetalle" SET "PedDetCan" = $2 WHERE "PedDetId" = $1', [l.id, c]); cambios[`cantidad de ${l.producto}`] = [l.cantidad, c]; }
+      if (precio !== undefined) { await t.run('UPDATE "PedidoDetalle" SET "PedDetPreUni" = $2 WHERE "PedDetId" = $1', [l.id, precio]); cambios[`precio de ${l.producto}`] = [l.precio, precio]; }
     }
     await t.run(`UPDATE "Pedido" SET "PedEst" = 'pedido', "PedPedEn" = now(), "PedPedPor" = $2, "PedActEn" = now(), "PedActPor" = $2 WHERE "PedId" = $1`, [id, req.usuario.id]);
     const ahora = (await t.get('SELECT now() AS en')).en;
-    const envio = { ...o, estado: 'pedido', pedido_en: ahora };
-    const r = m?.medio === 'correo' ? await enviarCorreo(negocio, req, info, envio, m) : null;
+    const lineas = quedan.map(l => ({ ...l, cantidad: cantidades.get(l.producto_id) ?? l.cantidad }));
+    const envio = { ...o, estado: 'pedido', pedido_en: ahora, lineas };
+    // El PDF que sale ya lleva las cantidades acordadas. | EN: The PDF carries the agreed quantities.
+    const infoPedido = { ...info, pdf: { ...info.pdf, lineas: lineas.map(l => ({ articulo: l.articulo, producto: l.producto, cantidad: l.cantidad, unidad: l.unidad })) } };
+    const r = m?.medio === 'correo' ? await enviarCorreo(negocio, req, infoPedido, envio, m) : null;
     if (m) await anotarContacto(t, req, envio, m, `Confirmación del pedido ${o.codigo} enviada por correo a ${m.para}, con el PDF adjunto.`);
-    const total = o.lineas.reduce((s, l) => s + l.cantidad * (nuevos.get(l.producto_id) ?? l.precio), 0);
-    await auditar(t, req, 'orden_pedida', id, { numero: o.codigo, proveedor: o.proveedor.nombre, estado: [ETIQUETAS.cotizacion, ETIQUETAS.pedido], productos: o.lineas.length, total,
-      ...(Object.keys(cambios).length ? { cambios } : {}), ...(m ? { medio: m.medio === 'whatsapp' ? 'WhatsApp' : 'Correo', para: m.para } : { medio: 'Sin mensaje' }),
+    const total = lineas.reduce((x, l) => x + l.cantidad * (nuevos.get(l.producto_id) ?? l.precio), 0);
+    await auditar(t, req, 'orden_pedida', id, { numero: o.codigo, proveedor: o.proveedor.nombre, estado: [ETIQUETAS.cotizacion, ETIQUETAS.pedido], productos: lineas.length, total,
+      ...(Object.keys(cambios).length ? { cambios } : {}), ...(quitados.length ? { quitados } : {}),
+      ...(m ? { medio: m.medio === 'whatsapp' ? 'WhatsApp' : 'Correo', para: m.para } : { medio: 'Aviso del sistema por correo' }),
       ...(m?.plantilla ? { plantilla: m.plantilla.nombre } : {}) });
-    return { id, para: m?.para ?? null, responder: r?.responder ?? null };
+    return { id, para: m?.para ?? null, responder: r?.responder ?? null, total, productos: lineas.length };
+  });
+  if (salida.error) return salida;
+  // El aviso del sistema con el PDF (salvo al correo que ya recibió el mensaje). | EN: System notice with the PDF.
+  const aviso = await Q.avisarProveedor(negocio, req, id, 'pedido', { conPdf: true, salvo: m?.medio === 'correo' ? m.para : null,
+    filas: [['Productos', String(salida.productos)], ['Total acordado', Q.pesos(salida.total)]] });
+  return { id: salida.id, para: salida.para, responder: salida.responder, aviso };
+}
+
+// La empresa registra la respuesta que el proveedor dio por fuera (WhatsApp, correo, llamada o en persona): queda
+// igual que si la hubiera dado en su portal, como documento, y luego se le puede pegar el archivo que mandó.
+// EN: The company records an answer the supplier gave outside the app; it becomes a document like any other.
+async function registrarRespuesta(negocio, req, id, b) {
+  b = b || {};
+  const extra = Object.keys(b).filter(k => !['lineas', 'fecha_entrega', 'nota', 'medio'].includes(k));
+  if (extra.length) return fallo(400, `Campo no permitido: ${extra.join(', ')}`);
+  if (!Q.MEDIOS_EXTERNOS.includes(b.medio)) return fallo(400, 'Elige por dónde llegó la respuesta del proveedor', 'medio');
+  return negocio.tx(async t => {
+    const o = await Q.bloquear(t, id);
+    if (!o) return fallo(404, 'El pedido no existe o aún no se ha enviado');
+    if (o.estado !== 'cotizacion') return fallo(409, 'Solo se registra la respuesta de una cotización');
+    if (o.respondido_en && o.respuesta_medio === 'app') return fallo(409, 'El proveedor ya respondió en el sistema: si quieres otra respuesta, pídele cambios');
+    const r = Q.revisarRespuesta(await Q.lineasDe(t, id), b);
+    if (r.error) return r;
+    const documento = await Q.guardarRespuesta(t, req, o, r, { origen: 'empresa', medio: b.medio });
+    await auditar(t, req, 'orden_respuesta_registrada', id, { numero: o.codigo, proveedor: o.proveedor, medio: Q.MEDIOS[b.medio], entrega: Q.fechaLarga(r.fecha),
+      productos: r.lineas.length, ...(r.cotizado.length ? { cotizado: r.cotizado } : {}), ...(r.noDisponibles.length ? { no_disponibles: r.noDisponibles } : {}),
+      ...(r.nota ? { nota: r.nota } : {}), ...(o.respondido_en ? { corrige: true } : {}), ...(o.ronda > 1 ? { ronda: o.ronda } : {}) });
+    return { id, documento };
   });
 }
 
-module.exports = { ESTADOS, ETIQUETAS, ABIERTOS, opciones, listar, uno, crear, editar, anular, referencia, datosEnvio, pdfDe, enviar, pedir };
+// Pega a una respuesta registrada por la empresa el archivo que mandó el proveedor (foto o PDF de su cotización).
+// Un archivo por respuesta. Va al repositorio DOCPED. | EN: Attaches the supplier's file to a recorded answer.
+async function adjuntar(negocio, req, id, docId, buf, declarado) {
+  const almacen = require('./storage'), repos = require('./repositories');
+  const doc = await negocio.get(`SELECT n."PedNegId" AS id, n."PedNegArcId" AS archivo_id, n."PedNegTip" AS tipo, n."PedNegOri" AS origen, n."PedNegRon" AS ronda, o."PedCod" AS codigo
+    FROM "PedidoNegociacion" n JOIN "Pedido" o ON o."PedId" = n."PedNegPedId" WHERE n."PedNegId" = $1 AND n."PedNegPedId" = $2`, [docId, id]);
+  if (!doc || doc.tipo !== 'respuesta' || doc.origen !== 'empresa') return fallo(404, 'La respuesta registrada no existe');
+  if (doc.archivo_id) return fallo(409, 'Esta respuesta ya tiene su archivo');
+  if (!Buffer.isBuffer(buf) || !buf.length) return fallo(415, 'Ese tipo de archivo no se acepta: usa PDF, JPG, PNG o WebP');
+  const repo = await repos.obtener(negocio, 'DOCPED');
+  const mal = repos.comprobar(repo, buf.length, declarado);
+  if (mal) return fallo(mal.status, mal.error);
+  const pdf = declarado === 'application/pdf' ? almacen.detectarPdf(buf) : null;
+  if (pdf?.peligroso) return fallo(400, 'Ese PDF trae código o acciones automáticas y no se acepta por seguridad. Guárdalo de nuevo como PDF simple (Imprimir → Guardar como PDF).');
+  const real = pdf || almacen.detectarImagen(buf);
+  if (!real || real.mime !== declarado) return fallo(400, 'El contenido del archivo no corresponde a su tipo');
+  const rel = `${repo.carpeta}/${almacen.slug(doc.codigo)}/${almacen.nombreArchivo(`cotizacion-ronda-${doc.ronda}`, real.ext)}`;
+  const raiz = repos.raiz(repo);
+  almacen.guardar(rel, buf, raiz);
+  try {
+    return await negocio.tx(async t => {
+      const actual = await t.get('SELECT "PedNegArcId" AS archivo_id FROM "PedidoNegociacion" WHERE "PedNegId" = $1 FOR UPDATE', [docId]);
+      if (actual.archivo_id) throw Object.assign(new Error('Esta respuesta ya tiene su archivo'), { servicio: true, status: 409 });
+      const a = await t.get(`INSERT INTO "Archivo"("ArcRepCod", "ArcRepSec", "ArcTip", "ArcRut", "ArcNomOri", "ArcMim", "ArcByt", "ArcSha", "ArcSubPor", "ArcEnt", "ArcEntId")
+        VALUES ('DOCPED', ${Number(repo.secuencia)}, 'documento_pedido', $1, $2, $3, $4, $5, $6, 'pedido', $7) RETURNING "ArcId"`,
+      [rel, `Cotización de ${doc.codigo} (ronda ${doc.ronda})`, real.mime, buf.length, almacen.sha256(buf), req.usuario.id, String(id)]);
+      await t.run('UPDATE "PedidoNegociacion" SET "PedNegArcId" = $2 WHERE "PedNegId" = $1', [docId, a.id]);
+      await auditar(t, req, 'orden_cotizacion_adjunta', id, { numero: doc.codigo, ronda: doc.ronda, archivo: real.ext.toUpperCase(), bytes: buf.length });
+      return { id, documento: docId, archivo: a.id };
+    });
+  } catch (e) { almacen.borrarFisico(rel, raiz); throw e; }   // Sin archivos huérfanos. | EN: No orphan files.
+}
+
+// La empresa no está de acuerdo con la respuesta (o el proveedor no pudo cotizar): pide cambios con una nota y puede
+// ajustar cantidades (0 = quitar el producto). Empieza otra ronda: la cotización vuelve a «por responder» y al
+// proveedor le llega el aviso. lineas: [{ producto_id, cantidad }] (opcional: lo que no venga se queda igual).
+// EN: The company asks for changes (note, optional quantities); a new round starts and the supplier is notified.
+async function pedirCambios(negocio, req, id, b) {
+  b = b || {};
+  const extra = Object.keys(b).filter(k => !['nota', 'lineas'].includes(k));
+  if (extra.length) return fallo(400, `Campo no permitido: ${extra.join(', ')}`);
+  const n = Q.revisarNota(b.nota, { min: 5, nombre: 'la nota para el proveedor' });
+  if (n.error) return n;
+  const pedidas = b.lineas ?? [];
+  if (!Array.isArray(pedidas) || pedidas.length > MAX_LINEAS) return fallo(400, 'Las cantidades no son válidas', 'lineas');
+  const salida = await negocio.tx(async t => {
+    const o = await Q.bloquear(t, id);
+    if (!o) return fallo(404, 'El pedido no existe o aún no se ha enviado');
+    if (o.estado !== 'cotizacion') return fallo(409, 'Solo se piden cambios en una cotización');
+    if (!o.respondido_en && !o.rechazado_en) return fallo(409, 'El proveedor aún no ha respondido: espera su respuesta o regístrala');
+    const lineas = await Q.lineasDe(t, id), nuevas = new Map();
+    for (const x of pedidas) {
+      const l = lineas.find(y => y.producto_id === Number(x?.producto_id)), c = Number(x?.cantidad);
+      if (!l || nuevas.has(l.producto_id)) return fallo(400, 'Hay una cantidad de un producto que no está en el pedido', 'lineas');
+      if (!Number.isInteger(c) || c < 0 || c > MAX_CANTIDAD) return fallo(400, `La cantidad de «${l.nombre}» va de 0 (quitarlo) a ${MAX_CANTIDAD.toLocaleString('es-CO')}`, 'lineas');
+      nuevas.set(l.producto_id, c);
+    }
+    const quedan = lineas.filter(l => nuevas.get(l.producto_id) !== 0);
+    if (!quedan.length) return fallo(400, 'Deja al menos un producto: si ya no vas a pedir nada, anula el pedido', 'lineas');
+    const cambios = {}, quitados = [];
+    for (const l of lineas) {
+      const c = nuevas.get(l.producto_id);
+      if (c === 0) { await t.run('DELETE FROM "PedidoDetalle" WHERE "PedDetId" = $1', [l.id]); quitados.push(l.nombre); continue; }
+      if (c !== undefined && c !== l.cantidad) cambios[`cantidad de ${l.nombre}`] = [l.cantidad, c];
+      await t.run('UPDATE "PedidoDetalle" SET "PedDetCan" = $2, "PedDetResCan" = NULL, "PedDetResPre" = NULL WHERE "PedDetId" = $1', [l.id, c ?? l.cantidad]);
+    }
+    const ronda = o.ronda + 1;
+    await t.run(`UPDATE "Pedido" SET "PedRon" = $3, "PedResEn" = NULL, "PedResPor" = NULL, "PedResFecEnt" = NULL, "PedResNot" = NULL, "PedResMed" = NULL,
+        "PedRecEn" = NULL, "PedRecPor" = NULL, "PedRecMot" = NULL, "PedActEn" = now(), "PedActPor" = $2 WHERE "PedId" = $1`, [id, req.usuario.id, ronda]);
+    await Q.insertarDocumento(t, req, { ...o, ronda }, { tipo: 'cambios', origen: 'empresa', nota: n.nota,
+      lineas: quedan.map(l => ({ ...l, cantidad: nuevas.get(l.producto_id) ?? l.cantidad, cantidad_cotizada: null, precio_cotizado: null })) });
+    await auditar(t, req, 'orden_cambios', id, { numero: o.codigo, proveedor: o.proveedor, ronda, nota: n.nota,
+      ...(Object.keys(cambios).length ? { cambios } : {}), ...(quitados.length ? { quitados } : {}) });
+    return { id, ronda, cambios: Object.keys(cambios).length, quitados };
+  });
+  if (salida.error) return salida;
+  const aviso = await Q.avisarProveedor(negocio, req, id, 'cambios', { nota: n.nota, filas: [['Ronda', String(salida.ronda)],
+    ...(salida.cambios ? [['Cantidades', 'Cambiaron algunas cantidades']] : []), ...(salida.quitados.length ? [['Se quitaron', salida.quitados.join(', ')]] : [])] });
+  return { id, ronda: salida.ronda, aviso };
+}
+
+module.exports = { ESTADOS, ETIQUETAS, ABIERTOS, opciones, listar, uno, crear, editar, anular, referencia, datosEnvio, pdfDe, enviar, pedir, registrarRespuesta, adjuntar, pedirCambios };

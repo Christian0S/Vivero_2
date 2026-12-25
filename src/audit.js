@@ -36,7 +36,9 @@ const ACCIONES = {
   perfil_actualizado: 'Actualizó su perfil', foto_actualizada: 'Cambió su foto de perfil', foto_eliminada: 'Quitó su foto de perfil',
   orden_creada: 'Creó un borrador de pedido', orden_modificada: 'Modificó un borrador de pedido', orden_anulada: 'Anuló un pedido',
   orden_cotizacion: 'Pidió una cotización al proveedor', orden_urgente: 'Hizo un pedido urgente al proveedor', orden_pedida: 'Pasó una cotización a pedido',
-  orden_reenviada: 'Reenvió un pedido al proveedor',
+  orden_reenviada: 'Reenvió un pedido al proveedor', orden_respondida: 'Respondió una cotización', orden_confirmada: 'Confirmó un pedido',
+  orden_rechazada: 'Dijo que no puede cotizar', orden_respuesta_registrada: 'Registró la respuesta del proveedor', orden_cambios: 'Pidió cambios en la cotización',
+  orden_cotizacion_adjunta: 'Adjuntó la cotización que mandó el proveedor',
   parametro_modificado: 'Cambió un parámetro', imagen_cambiada: 'Cambió una imagen de la empresa', redes_sociales: 'Cambió las redes sociales de la empresa', correo_configurado: 'Configuró el servidor de correo',
   repositorio_creado: 'Creó un repositorio de archivos', repositorio_modificado: 'Modificó un repositorio de archivos',
   repositorio_eliminado: 'Eliminó un repositorio de archivos', repositorio_restaurado: 'Restauró un repositorio de archivos',
@@ -87,11 +89,12 @@ const CAMPOS = {
   orden_grupos: 'Orden de los grupos', pantallas_movidas: 'Pantallas movidas', grupos_reordenados: 'Pantallas reordenadas en',
   producto: 'Producto', articulo: 'Artículo', proveedor: 'Proveedor', texto: 'Texto', rol: 'Rol', permiso: 'Permiso', permisos: 'Permisos', quitar: 'Quitó', agregar: 'Agregó', titulo: 'Título',
   tipo: 'Tipo', codigo: 'Código', ubicacion: 'Ubicación', carpeta: 'Carpeta', antes: 'Antes', despues: 'Después', cuenta: 'Cuenta', usuario: 'Usuario',
-  medio: 'Medio', para: 'Enviado a', nota: 'Nota', fecha: 'Fecha', persona: 'Persona', por: 'Hecho desde', origen: 'Origen', archivos: 'Archivos', carpetas: 'Carpetas',
+  medio: 'Medio', ronda: 'Ronda de la negociación', retira_respuesta: 'Retira su respuesta anterior', bytes: 'Tamaño (bytes)', para: 'Enviado a', nota: 'Nota', fecha: 'Fecha', persona: 'Persona', por: 'Hecho desde', origen: 'Origen', archivos: 'Archivos', carpetas: 'Carpetas',
   formato: 'Formato', pestana: 'Pestaña', filtros: 'Filtros', filas: 'Filas', huella: 'Huella SHA-256', archivo: 'Archivo', cambios: 'Cambios',
   opciones: 'Opciones', orden: 'Orden', publico: 'En el catálogo', valor: 'Valor', clave: 'Parámetro', solicitud: 'Solicitud', servidor: 'Servidor',
   puerto: 'Puerto', remitente: 'Remitente', principal: 'Principal', foto: 'Foto', nueva_principal: 'Nueva foto principal', reemplaza: 'Reemplaza',
   pregunta: 'Pregunta', imagen: 'Imagen', cambio: 'Cambio', numero: 'Número', productos: 'Productos', total: 'Total', lugar: 'Lugar de entrega',
+  entrega: 'Fecha de entrega', cotizado: 'Cotizado', no_disponibles: 'No disponibles', faltantes: 'Faltantes', corrige: 'Corrige la respuesta anterior',
   precios_cambiados: 'Con precio cambiado', agregados: 'Productos agregados', quitados: 'Productos quitados', estado: 'Estado', otorgar: 'Agregó', pedidos: 'Pedidos para aprobar', solicitados: 'Pedidos para aprobar',
 };
 // Campos internos que no aportan a quien lee (ids técnicos, rutas de archivo).
@@ -105,7 +108,7 @@ const eventoTexto = t => EVENTOS[t] || humano(t);
 // Un valor para leer: números con separador de miles, sí/no, listas, personas por su nombre.
 // EN: A readable value: thousands separators, yes/no, lists, people by name.
 // Listas que no son un cambio [antes, después] aunque tengan dos elementos. | EN: Lists that are not [before, after].
-const LISTAS = new Set(['proveedores', 'categorias', 'permisos', 'quitar', 'agregar', 'otorgar', 'pedidos', 'solicitados', 'productos', 'precios_cambiados', 'agregados', 'quitados', 'carpetas', 'grupos_creados', 'grupos_renombrados', 'grupos_desactivados',
+const LISTAS = new Set(['proveedores', 'categorias', 'permisos', 'quitar', 'agregar', 'otorgar', 'pedidos', 'solicitados', 'productos', 'precios_cambiados', 'agregados', 'quitados', 'cotizado', 'no_disponibles', 'faltantes', 'carpetas', 'grupos_creados', 'grupos_renombrados', 'grupos_desactivados',
   'grupos_activados', 'pantallas_movidas', 'grupos_reordenados']);
 // Valores guardados como clave que se muestran en palabras. | EN: Values stored as keys, shown as words.
 const VALORES = { pestana: { cambios: 'Cambios', seguridad: 'Seguridad' }, formato: { excel: 'Excel', pdf: 'PDF' } };

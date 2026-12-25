@@ -119,7 +119,7 @@ export function listaArticulos(caja, { base, editable, propio, cargar, opciones,
     if (!articulos.length) { lista.innerHTML = `<p class="muted cat-prov-vacio">${propio ? 'Aún no has registrado artículos. Agrega lo que nos ofreces con «Nuevo artículo».' : 'Este proveedor aún no ha registrado artículos en su catálogo.'}</p>`; return; }
     if (!vis.length) { lista.innerHTML = '<p class="muted cat-prov-vacio">Ningún artículo coincide con la búsqueda o el filtro.</p>'; return; }
     lista.innerHTML = `<div class="table-wrap"><table class="${compacta ? 'cat-compacta' : ''}"><thead><tr><th>Artículo</th>${compacta ? '' : '<th>Categoría</th>'}<th class="num">Precio por unidad</th>${compacta ? '' : '<th>Estado</th>'}<th class="acciones">${editable ? 'Acciones' : ''}</th></tr></thead><tbody>
-      ${vis.map(a => `<tr class="${a.activo ? '' : 'row-off'}" data-id="${a.id}"><td><div class="prod">${a.imagen_url ? `<div class="media"><img src="${esc(a.imagen_url)}" alt="" loading="lazy"></div>` : '<div class="media sin-foto"></div>'}
+      ${vis.map(a => `<tr class="${a.activo ? '' : 'row-off'}" data-id="${a.id}"><td><div class="prod">${a.imagen_url || a.imagen_respaldo ? `<div class="media"><img src="${esc(a.imagen_url || a.imagen_respaldo)}" alt="" loading="lazy"></div>` : '<div class="media sin-foto"></div>'}
           <div><strong>${esc(a.nombre)}</strong>${a.descripcion ? `<small class="muted" style="display:block">${esc(a.descripcion)}</small>` : ''}
           ${compacta ? `<div class="cat-prov-etiquetas"><span class="badge">${esc(a.categoria)}</span>${a.activo ? '' : '<span class="badge">Inactivo</span>'}</div>` : ''}</div></div></td>
         ${compacta ? '' : `<td><span class="badge">${esc(a.categoria)}</span></td>`}

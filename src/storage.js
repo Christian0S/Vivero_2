@@ -16,6 +16,15 @@ function detectarImagen(b) {
   // SVG y demás quedan fuera: un SVG puede llevar código. | EN: SVG and others are excluded: an SVG may carry code.
   return null;
 }
+// PDF: completo y sin código activo (JavaScript, acciones automáticas, archivos incrustados); si lo trae, peligroso.
+// EN: PDF: complete and without active content; otherwise flagged as dangerous.
+const PDF_PELIGROSO = /\/(JavaScript|JS|Launch|EmbeddedFile|OpenAction|AA|RichMedia|XFA)\b/;
+function detectarPdf(b) {
+  if (b.length < 64 || b.toString('latin1', 0, 5) !== '%PDF-') return null;
+  // Recortado o mal formado. | EN: Truncated or malformed.
+  if (!b.toString('latin1', Math.max(0, b.length - 1024)).includes('%%EOF')) return null;
+  return PDF_PELIGROSO.test(b.toString('latin1')) ? { peligroso: true } : { mime: 'application/pdf', ext: 'pdf' };
+}
 const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');
 // «producto_20261113-051530_a1b2c3d4»: parte común del nombre (la comparten la foto y su miniatura).
 // EN: «producto_20261113-051530_a1b2c3d4»: shared part of the name (photo and thumbnail).
@@ -106,4 +115,4 @@ async function carpetaUsuario(db, id, base = 'usuarios') {
   const nombre = slug(`${p?.nombre || ''} ${p?.apellidos || ''}`);
   return `${base}/${nombre === 'sin-categoria' ? 'usuario' : nombre}_${String(id).replace(/-/g, '').slice(0, 8)}`;
 }
-module.exports = { carpetaUsuario, detectarImagen, sha256, nombreBase, nombreArchivo, slug, limpiarWebp, rutaAbs, guardar, enviar, borrar, borrarFisico };
+module.exports = { carpetaUsuario, detectarImagen, detectarPdf, sha256, nombreBase, nombreArchivo, slug, limpiarWebp, rutaAbs, guardar, enviar, borrar, borrarFisico };

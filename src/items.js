@@ -6,12 +6,16 @@
 //     category-requests.js); si el vivero elige una que el proveedor aún no tenía, se le agrega;
 //   - el precio es el precio por UNIDAD del proveedor, tal cual (sin IVA ni ganancia); cada cambio queda en el
 //     historial;
-//   - nada se borra: un artículo se desactiva («ya no lo ofrezco») y se puede volver a activar.
+//   - nada se borra: un artículo se desactiva («ya no lo ofrezco») y se puede volver a activar;
+//   - sin foto propia se muestra la del producto del inventario que surte (imagen_respaldo) o, si no, la de su
+//     categoría.
 const logos = require('./logos');
 const solicitudes = require('./category-requests');
 
 const SELECT = `a."PrvArtId", a."PrvArtPrvId", a."PrvArtCatId", c."CatNom" AS categoria, a."PrvArtNom", a."PrvArtDes", a."PrvArtUniMedId", m."UniMedNom" AS unidad, a."PrvArtPreUni",
   a."PrvArtAct", a."PrvArtCreEn", a."PrvArtActEn", CASE WHEN a."PrvArtImaArc" IS NOT NULL THEN '/img/' || a."PrvArtImaArc" END AS imagen_url,
+  COALESCE((SELECT '/api/archivos/' || f."ProFotMinId" FROM "Abastecimiento" b JOIN "ProductoFoto" f ON f."ProFotProId" = b."AbaProId" AND f."ProFotPri" AND f."ProFotEliEn" IS NULL
+    WHERE b."AbaPrvArtId" = a."PrvArtId" AND b."AbaAct" ORDER BY b."AbaProId" LIMIT 1), '/api/catalogo/categorias/' || a."PrvArtCatId" || '/imagen') AS imagen_respaldo,
   (SELECT count(*)::int FROM "ProveedorArticuloPrecio" h WHERE h."PrvArtPrePrvArtId" = a."PrvArtId") - 1 AS cambios_precio`;
 const FROM = 'FROM "ProveedorArticulo" a JOIN "Categoria" c ON c."CatId" = a."PrvArtCatId" JOIN "UnidadMedida" m ON m."UniMedId" = a."PrvArtUniMedId"';
 const CAMPOS = ['nombre', 'categoria_id', 'descripcion', 'unidad_id', 'precio', 'activo'];
