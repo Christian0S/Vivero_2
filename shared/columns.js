@@ -71,9 +71,11 @@ const COLUMNAS = {
       respondido_en: 'PedResEn', respondido_por: 'PedResPor', respuesta_entrega: 'PedResFecEnt', respuesta_nota: 'PedResNot',
       confirmado_en: 'PedConEn', confirmado_por: 'PedConPor', fecha_entrega: 'PedConFecEnt', confirmacion_nota: 'PedConNot',
       ronda: 'PedRon', respuesta_medio: 'PedResMed', rechazado_en: 'PedRecEn', rechazado_por: 'PedRecPor', rechazo_motivo: 'PedRecMot',
-      cerrado_en: 'PedCerEn', cerrado_por: 'PedCerPor', cierre_motivo: 'PedCerMot' },
+      cerrado_en: 'PedCerEn', cerrado_por: 'PedCerPor', cierre_motivo: 'PedCerMot',
+      costo_en: 'PedCosEn', costo_por: 'PedCosPor', descuento: 'PedCosDes', flete: 'PedCosFle', costo_nota: 'PedCosNot' },
     pedido_detalle: { id: 'PedDetId', pedido_id: 'PedDetPedId', producto_id: 'PedDetProId', articulo_id: 'PedDetPrvArtId', cantidad: 'PedDetCan', precio: 'PedDetPreUni',
-      precio_catalogo: 'PedDetPreCat', orden: 'PedDetOrd', cantidad_cotizada: 'PedDetResCan', precio_cotizado: 'PedDetResPre', cantidad_confirmada: 'PedDetConCan' },
+      precio_catalogo: 'PedDetPreCat', orden: 'PedDetOrd', cantidad_cotizada: 'PedDetResCan', precio_cotizado: 'PedDetResPre', cantidad_confirmada: 'PedDetConCan',
+      precio_final: 'PedDetPreFin', costo_unitario: 'PedDetCosUni', flete_unitario: 'PedDetFleUni' },
     // Negociación de la cotización. | EN: Quotation negotiation.
     pedido_negociacion: { id: 'PedNegId', pedido_id: 'PedNegPedId', ronda: 'PedNegRon', tipo: 'PedNegTip', origen: 'PedNegOri', medio: 'PedNegMed', fecha_entrega: 'PedNegFecEnt',
       nota: 'PedNegNot', lineas: 'PedNegLin', total: 'PedNegTot', archivo_id: 'PedNegArcId', creado_en: 'PedNegCreEn', creado_por: 'PedNegCrePor' },

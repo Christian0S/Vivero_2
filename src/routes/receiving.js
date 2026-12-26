@@ -1,6 +1,6 @@
-// Recepción de pedidos: lista y detalle de lo que espera mercancía y de lo recibido, y registrar una entrega
-// (recepcion.ver); cerrar un pedido recibido en parte, con faltantes (recepcion.cerrar). La lógica está en
-// src/receiving.js.
+// Recepción de pedidos: lista y detalle de lo que espera mercancía y de lo recibido, y registrar una entrega con su
+// mensaje al proveedor (recepcion.ver); cerrar un pedido recibido en parte, con faltantes (recepcion.cerrar). La
+// lógica está en src/receiving.js.
 // EN: Order receiving: list, detail and recording a delivery; closing with shortages. Logic in src/receiving.js.
 const express = require('express');
 const { exigirSesion, exigirPermiso } = require('../../shared/auth');
@@ -19,11 +19,18 @@ module.exports = ({ negocio }) => {
 
   r.get('/', exigirPermiso('recepcion.ver'), async (req, res) => res.json(await R.listar(negocio, req)));
   r.get('/:id', exigirPermiso('recepcion.ver'), async (req, res) => (idDe(req) ? detalle(req, res) : res.status(404).json({ error: 'El pedido no existe' })));
+  // Datos del mensaje al proveedor (WhatsApp o correo) al registrar una entrega. | EN: Supplier message data.
+  r.get('/:id/aviso', exigirPermiso('recepcion.ver'), async (req, res) => {
+    if (!idDe(req)) return res.status(404).json({ error: 'El pedido no existe' });
+    const s = await R.aviso(negocio, req, idDe(req));
+    if (s.error) return responder(res, s);
+    res.json(s);
+  });
   r.post('/:id/recibir', exigirPermiso('recepcion.ver'), async (req, res) => {
     if (!idDe(req)) return res.status(404).json({ error: 'El pedido no existe' });
     const s = await R.recibir(negocio, req, idDe(req), req.body);
     if (s.error) return responder(res, s);
-    res.json({ ...(await R.uno(negocio, req, idDe(req))), aviso: s.aviso });
+    res.json({ ...(await R.uno(negocio, req, idDe(req))), aviso: s.aviso, medio: s.medio, para: s.para });
   });
   r.post('/:id/cerrar', exigirPermiso('recepcion.cerrar'), async (req, res) => {
     if (!idDe(req)) return res.status(404).json({ error: 'El pedido no existe' });

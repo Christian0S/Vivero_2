@@ -1,7 +1,8 @@
 // Recepción de pedidos. Lo que llega de un pedido se registra en una o varias entregas: por producto, cuántas llegaron
 // buenas y cuántas en mal estado. Las buenas suman al stock del producto (un solo stock, venga de quien venga) y
 // cuentan para completar el pedido: con todo lo pedido queda «Recibido»; si no, «Recibido en parte». Si lo que falta
-// ya no va a llegar, quien puede lo cierra con faltantes (con motivo). Al proveedor le llega un aviso por correo.
+// ya no va a llegar, quien puede lo cierra con faltantes (con motivo). Al registrar la entrega se le avisa al
+// proveedor por WhatsApp o por correo (con una plantilla), y además le llega el aviso del sistema.
 // Quien recibe no ve precios; el proveedor solo lo ve quien ve las órdenes de compra.
 // EN: Order receiving: one or more deliveries; good units add to stock; close with shortages; supplier gets a notice.
 const Q = require('./quotes');
@@ -22,7 +23,7 @@ const MAL = `COALESCE((SELECT sum(r."RecDetMal") FROM "RecepcionDetalle" r WHERE
 
 const CABECERA = `SELECT o."PedId" AS id, o."PedCod" AS codigo, o."PedEst" AS estado, o."PedTip" AS tipo, o."PedLugEnt" AS lugar_entrega,
     o."PedPedEn" AS pedido_en, o."PedConEn" AS confirmado_en, to_char(COALESCE(o."PedConFecEnt", o."PedResFecEnt"), 'YYYY-MM-DD') AS fecha_entrega,
-    o."PedCerEn" AS cerrado_en, o."PedCerMot" AS cierre_motivo, ${persona('pc')} AS cerrado_por,
+    o."PedCerEn" AS cerrado_en, o."PedCerMot" AS cierre_motivo, ${persona('pc')} AS cerrado_por, o."PedCosEn" AS costo_en,
     v."PrvId" AS proveedor_id, v."PrvNom" AS proveedor,
     (SELECT count(*) FROM "PedidoDetalle" d WHERE d."PedDetPedId" = o."PedId")::int AS productos,
     (SELECT COALESCE(sum(d."PedDetCan"), 0) FROM "PedidoDetalle" d WHERE d."PedDetPedId" = o."PedId")::int AS pedidas,
@@ -30,10 +31,12 @@ const CABECERA = `SELECT o."PedId" AS id, o."PedCod" AS codigo, o."PedEst" AS es
     (SELECT max(r."RecEn") FROM "Recepcion" r WHERE r."RecPedId" = o."PedId") AS ultima_recepcion
   FROM "Pedido" o JOIN "Proveedor" v ON v."PrvId" = o."PedPrvId" LEFT JOIN "Perfil" pc ON pc."PerCueId" = o."PedCerPor"`;
 
-// Sin «Ver las órdenes de compra» no se muestra el proveedor. | EN: Supplier only for those who see purchase orders.
+// Sin «Ver las órdenes de compra» no se muestra el proveedor; si el costo final ya se confirmó, solo lo sabe quien
+// puede confirmarlo. | EN: Supplier only for those who see orders; final cost status only for who confirms it.
 const forma = (req, o) => {
-  const { proveedor_id, proveedor, ...resto } = o;
-  return { ...resto, faltan: Math.max(o.pedidas - o.recibidas, 0), ...(tiene(req.usuario, 'ordenes.ver') ? { proveedor: { id: proveedor_id, nombre: proveedor } } : {}) };
+  const { proveedor_id, proveedor, costo_en, ...resto } = o;
+  return { ...resto, faltan: Math.max(o.pedidas - o.recibidas, 0), ...(tiene(req.usuario, 'ordenes.ver') ? { proveedor: { id: proveedor_id, nombre: proveedor } } : {}),
+    ...(tiene(req.usuario, 'ordenes.costo') ? { costo_en } : {}) };
 };
 
 // Lo que espera mercancía primero (por fecha de entrega), luego lo recibido (lo último arriba).
@@ -66,6 +69,29 @@ async function recepciones(q, id, { conNombres = true } = {}) {
     lineas: det.filter(x => x.recepcion_id === r.id).map(({ recepcion_id, ...x }) => x) }));
 }
 
+// Lo que hace falta para el mensaje al proveedor: su WhatsApp y correos, las plantillas y los datos que las llenan
+// (sin precios). {recibido} y {faltan} los pone la pantalla con lo que se escribe.
+// EN: What the supplier message needs: WhatsApp, emails, templates and their data (no prices).
+async function aviso(negocio, req, id) {
+  const O = require('./orders');
+  const o = await negocio.get(`SELECT "PedEst" AS estado FROM "Pedido" WHERE "PedId" = $1`, [id]);
+  if (!o || !RECIBIBLES.includes(o.estado)) return fallo(404, 'El pedido no existe o no espera mercancía');
+  const info = await O.datosEnvio(negocio, req, id);
+  const { productos, lugar, nota, ...datos } = info.datos;
+  return { proveedor: { nombre: info.pedido.proveedor.nombre, activo: info.proveedor.activo, whatsapp: info.proveedor.whatsapp, correos: info.proveedor.correos },
+    plantillas: info.plantillas, max_envio: info.max_envio, datos };
+}
+
+// El correo al proveedor, sin PDF; si no sale, se lanza el error y nada queda guardado.
+// EN: The email to the supplier, without PDF; if it fails, nothing is saved.
+async function enviarCorreo(req, info, codigo, m) {
+  const { identidad, ErrorServicio } = require('./identity');
+  const r = await identidad(req, 'POST', '/correo/pedido', { para: m.para, responder: info.responder, tipo: 'recibido', codigo, texto: m.texto }, 30000);
+  if (r.estado === 'no_configurado') throw new ErrorServicio('El correo no está configurado: avísale por WhatsApp o pídele al administrador que lo configure', 409);
+  if (r.estado !== 'enviado') throw new ErrorServicio(`No se pudo enviar el correo: ${r.mensaje}`, 502);
+  return r;
+}
+
 async function uno(negocio, req, id) {
   const o = await negocio.get(`${CABECERA} WHERE o."PedId" = $1 AND o."PedEst" IN ('pedido', 'recibida_parcial', 'recibida')`, [id]);
   if (!o) return null;
@@ -80,10 +106,21 @@ const entero = v => (v === undefined || v === null || v === '' ? 0 : Number.isIn
 // EN: Records a delivery; only the products that arrived are sent.
 async function recibir(negocio, req, id, b) {
   b = b || {};
-  const extra = Object.keys(b).filter(k => !['lineas', 'nota'].includes(k));
+  const extra = Object.keys(b).filter(k => !['lineas', 'nota', 'medio', 'texto', 'plantilla_id', 'para'].includes(k));
   if (extra.length) return fallo(400, `Campo no permitido: ${extra.join(', ')}`);
   const n = Q.revisarNota(b.nota); if (n.error) return n;
   if (!Array.isArray(b.lineas) || !b.lineas.length || b.lineas.length > 200) return fallo(400, 'Escribe cuántas llegaron de cada producto', 'lineas');
+  // El mensaje al proveedor: WhatsApp o correo. Solo si no tiene ninguno (o está inactivo) se recibe sin mensaje.
+  // EN: The supplier message: WhatsApp or email; without either (or inactive), receiving goes on without one.
+  const O = require('./orders'), info = await O.datosEnvio(negocio, req, id);
+  if (!info) return fallo(404, 'El pedido no existe o aún no es un pedido');
+  const puedeMensaje = info.proveedor.activo && (info.proveedor.whatsapp || info.proveedor.correos.length);
+  let m = null;
+  if (puedeMensaje) {
+    if (b.medio === 'ninguno' || b.medio == null) return fallo(400, 'Elige cómo avisarle al proveedor: WhatsApp o correo', 'medio');
+    m = O.revisarMensaje(info, b);
+    if (m.error) return m;
+  } else if (b.medio != null && b.medio !== 'ninguno') return fallo(409, `${info.pedido.proveedor.nombre} no tiene WhatsApp ni correo activos: registra la entrega sin mensaje`, 'medio');
   const salida = await negocio.tx(async t => {
     const o = await t.get(`SELECT o."PedId" AS id, o."PedCod" AS codigo, o."PedEst" AS estado, v."PrvNom" AS proveedor
       FROM "Pedido" o JOIN "Proveedor" v ON v."PrvId" = o."PedPrvId" WHERE o."PedId" = $1 FOR UPDATE OF o`, [id]);
@@ -110,7 +147,11 @@ async function recibir(negocio, req, id, b) {
     const estado = despues.every(l => l.recibida >= l.cantidad) ? 'recibida' : 'recibida_parcial';
     await t.run('UPDATE "Pedido" SET "PedEst" = $2, "PedActEn" = now(), "PedActPor" = $3 WHERE "PedId" = $1', [id, estado, req.usuario.id]);
     const recibido = llegan.map(l => `${l.producto}: ${unidades(l.buenas)} ${l.unidad}${l.mal ? ` y ${unidades(l.mal)} en mal estado` : ''}`);
+    if (m?.medio === 'correo') await enviarCorreo(req, info, o.codigo, m);
+    if (m) await O.anotarContacto(t, req, info.pedido, m, `Aviso de la entrega del pedido ${o.codigo} enviado por correo a ${m.para}.`);
     await auditar(t, req, 'orden_recibida', id, { numero: o.codigo, proveedor: o.proveedor, ...(o.estado !== estado ? { estado: [ETIQUETAS[o.estado], ETIQUETAS[estado]] } : {}),
+      medio: m ? (m.medio === 'whatsapp' ? 'WhatsApp' : 'Correo') : 'Sin mensaje (el proveedor no tiene WhatsApp ni correo activos)', ...(m ? { para: m.para } : {}),
+      ...(m?.plantilla ? { plantilla: m.plantilla.nombre } : {}),
       recibido, stock: llegan.filter(l => l.buenas).map(l => `${l.producto}: ${unidades(l.stock)} → ${unidades(l.stock + l.buenas)}`),
       ...(estado === 'recibida_parcial' ? { faltan: despues.filter(l => l.recibida < l.cantidad).map(l => `${l.producto}: ${unidades(l.cantidad - l.recibida)} ${l.unidad}`) } : {}),
       ...(n.nota ? { nota: n.nota } : {}) });
@@ -121,8 +162,8 @@ async function recibir(negocio, req, id, b) {
   const filas = [['Recibimos', salida.llegan.map(l => `${l.producto}: ${unidades(l.buenas)} ${l.unidad}${l.mal ? ` (${unidades(l.mal)} en mal estado)` : ''}`).join('; ')],
     ['Estado', salida.estado === 'recibida' ? 'Recibido completo' : `Recibido en parte; faltan ${salida.despues.filter(l => l.recibida < l.cantidad)
       .map(l => `${unidades(l.cantidad - l.recibida)} ${l.unidad} de ${l.producto}`).join(', ')}`]];
-  const aviso = await Q.avisarProveedor(negocio, req, id, 'recibido', { filas });
-  return { id, aviso };
+  const aviso = await Q.avisarProveedor(negocio, req, id, 'recibido', { filas, salvo: m?.medio === 'correo' ? m.para : null });
+  return { id, aviso, medio: m?.medio ?? null, para: m?.para ?? null };
 }
 
 // Cierra un pedido recibido en parte: lo que falta ya no llegará. | EN: Closes a partly received order.
@@ -142,4 +183,4 @@ async function cerrar(negocio, req, id, b) {
   });
 }
 
-module.exports = { RECIBIBLES, listar, uno, recibir, cerrar, recepciones, RECIBIDO, MAL };
+module.exports = { RECIBIBLES, listar, uno, aviso, recibir, cerrar, recepciones, RECIBIDO, MAL };

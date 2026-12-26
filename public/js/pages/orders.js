@@ -4,14 +4,16 @@
 // número: el código nace al enviarlo. Un pedido es para un solo proveedor: si se eligen productos de varios, al
 // guardar se crea un borrador por cada uno. El precio es el neto del proveedor (sin IVA aparte) y se puede cambiar
 // (queda marcado); lo que se envía al proveedor (mensaje y PDF) no lleva precios.
-// Permisos: ordenes.ver, ordenes.crear (también enviar y pasar a pedido) y ordenes.anular.
+// Al recibirse, el gerente confirma el costo final (precios finales, descuento y flete).
+// Permisos: ordenes.ver, ordenes.crear (también enviar y pasar a pedido), ordenes.anular y ordenes.costo.
 // EN: Purchase orders: list, detail, drafts, sending and quotation to order. One supplier per order.
 import { api } from '../api.js';
-import { esc, norm, conPausa, dialogo, mostrarAviso, botonIcono, moneda, fechaDia, fechaHora, plural, icon, urlWhatsapp, formatoTel } from '../ui.js';
-import { formatoWhatsapp, llenar } from '../whatsapp.js';
+import { esc, norm, conPausa, dialogo, mostrarAviso, botonIcono, moneda, fechaDia, fechaHora, plural, icon, urlWhatsapp } from '../ui.js';
 import { campoNumero, leerNumero, ponerNumero } from '../numbers.js';
 import { conectarVisor, cotizacionVigente, entregasHtml, historialHtml, nombreCotizacion, recibidoHtml } from '../order-status.js';
 import { tablaCotizacion, conectarCotizacion } from '../quote-form.js';
+import { dialogoCosto } from '../final-cost.js';
+import { htmlMensaje, conectarMensaje } from '../supplier-message.js';
 export const titulo = 'Órdenes de compra';
 
 const ESTADO = {
@@ -27,6 +29,8 @@ const tipoDe = o => (o.tipo === 'urgente' ? 'urgente' : o.estado === 'cotizacion
 const etiqueta = e => `<span class="badge ${ESTADO[e]?.[1] || ''}">${esc(ESTADO[e]?.[0] || e)}</span>`;
 // Un pedido cerrado con faltantes lo dice. | EN: A pedido closed with shortages says so.
 const estadoDe = o => (o.cerrado_en ? '<span class="badge warn">Recibido con faltantes</span>' : etiqueta(o.estado));
+// Recibido sin costo final todavía. | EN: Received without its final cost yet.
+const faltaCosto = o => o.estado === 'recibida' && !o.costo_en;
 const urgente = o => (o.tipo === 'urgente' ? ' <span class="badge warn">Urgente</span>' : '');
 // Lo que hizo el proveedor en su portal: respondió la cotización o confirmó el pedido (con o sin faltantes).
 // EN: What the supplier did in their portal: answered the quotation or confirmed the order.
@@ -45,15 +49,13 @@ const LLEGO_POR = { whatsapp: 'por WhatsApp', correo: 'por correo', llamada: 'po
 // El código es largo: puede partirse después de cada guion. | EN: Long code: may break after each hyphen.
 const codigoHtml = c => esc(c).replace(/-/g, '-<wbr>');
 const nombreHtml = o => (o.codigo ? codigoHtml(o.codigo) : `Borrador <span class="muted">#${o.id}</span>`);
-// Sin nota, la línea de la plantilla donde iría se quita. | EN: Without a note, its template line is dropped.
-const sinNotaVacia = (texto, datos) => (datos.nota ? texto : texto.split('\n').filter(l => !l.includes('{nota}')).join('\n').replace(/\n{3,}/g, '\n\n'));
 const fechaLarga = f => (f ? new Date(`${f}T12:00:00`).toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' }) : '—');
 const recordar = (k, v) => { try { sessionStorage.setItem(`ordenes:${k}`, v); } catch { /* Sin almacenamiento. | EN: No storage. */ } };
 const recordado = k => { try { return sessionStorage.getItem(`ordenes:${k}`); } catch { return null; } };
 
 export async function mostrar(root, { usuario, parametros, vivo }) {
   const puede = p => usuario.permisos.includes(p);
-  const crear = puede('ordenes.crear'), anular = puede('ordenes.anular');
+  const crear = puede('ordenes.crear'), anular = puede('ordenes.anular'), costear = puede('ordenes.costo');
   let lista = await api('/ordenes');
   if (!vivo()) return;
   let q = '';
@@ -80,7 +82,8 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
   };
   const coincide = o => {
     const e = fEstado.value;
-    if (e === 'abiertos' ? !ABIERTOS.includes(o.estado) : e !== 'todos' && o.estado !== e) return false;
+    // Entre los abiertos va también lo recibido sin costo final. | EN: Open includes received awaiting final cost.
+    if (e === 'abiertos' ? !ABIERTOS.includes(o.estado) && !(costear && faltaCosto(o)) : e !== 'todos' && o.estado !== e) return false;
     if (fProv.value && String(o.proveedor.id) !== fProv.value) return false;
     const t = norm(q);
     return !t || norm(`${o.referencia} ${o.proveedor.nombre} ${(o.nombres || []).join(' ')}`).includes(t);
@@ -90,13 +93,14 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     cuerpo.innerHTML = filas.map(o => `<tr data-id="${o.id}">
         <td><strong class="pedido-codigo">${nombreHtml(o)}</strong><small class="muted" style="display:block">Creado ${esc(fechaDia(o.creado_en))}${o.creado_por ? ` · ${esc(o.creado_por)}` : ''}</small></td>
         <td>${esc(o.proveedor.nombre)}${o.proveedor.activo ? '' : ' <span class="badge warn">Inactivo</span>'}</td>
-        <td>${estadoDe(o)}${urgente(o)}${respuesta(o)}</td>
+        <td>${estadoDe(o)}${urgente(o)}${respuesta(o)}${costear && faltaCosto(o) ? ' <span class="badge info">Falta el costo final</span>' : ''}</td>
         <td>${o.enviado_en ? `${esc(fechaHora(o.enviado_en))}<small class="muted" style="display:block">por ${MEDIO[o.medio_envio] || esc(o.medio_envio)}</small>` : '<span class="muted">Sin enviar</span>'}</td>
         <td class="num">${o.productos.toLocaleString('es-CO')}</td><td class="num nowrap"><strong>${moneda(o.total)}</strong></td>
         <td class="acts-col"><div class="acts">${botonIcono('eye', 'Ver', 'data-acc="ver"', `Ver ${o.referencia}`)}
           ${crear && o.estado === 'borrador' ? botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar ${o.referencia}`) : ''}
           ${crear && o.estado === 'borrador' ? botonIcono('send', 'Enviar', 'data-acc="enviar"', `Enviar ${o.referencia} al proveedor`) : ''}
           ${crear && o.estado === 'cotizacion' ? botonIcono('check', 'Pasar a pedido', 'data-acc="pedir"', `Pasar a pedido ${o.referencia}`) : ''}
+          ${costear && faltaCosto(o) ? botonIcono('tag', 'Costo final', 'data-acc="costo"', `Costo final de ${o.referencia}`) : ''}
           ${anular && !['anulada', 'recibida', 'recibida_parcial'].includes(o.estado) ? botonIcono('cerrar', 'Anular', 'data-acc="anular" data-peligro', `Anular ${o.referencia}`) : ''}</div></td></tr>`).join('')
       || `<tr><td colspan="7"><div class="empty"><h2>${lista.length ? 'Sin resultados' : 'Aún no hay pedidos'}</h2><p>${lista.length ? 'Prueba con otro estado, proveedor o búsqueda.'
         : crear ? 'Usa «Nuevo pedido» para armar el primero: los productos bajo su mínimo aparecen primero.' : 'Cuando se creen pedidos, aparecerán aquí.'}</p></div></td></tr>`;
@@ -107,35 +111,42 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
   // Con la respuesta del proveedor: lo que cotizó y lo que confirmó que entrega. | EN: With the supplier's answer.
   const tablaLineas = o => `<div class="table-wrap"><table class="pedido-lineas"><thead><tr><th>Producto</th><th class="num">Cantidad</th><th class="num">Precio unitario</th>
       ${o.respondido_en ? '<th class="num">Cotizó</th>' : ''}${o.confirmado_en ? '<th class="num">Entrega</th>' : ''}${o.recepciones?.length ? '<th class="num">Llegaron</th>' : ''}
-      <th class="num">Subtotal</th></tr></thead><tbody>${o.lineas.map(l => `<tr>
+      ${o.costo_en ? '<th class="num">Precio final</th><th class="num">Costo por unidad</th>' : ''}<th class="num">Subtotal</th></tr></thead><tbody>${o.lineas.map(l => `<tr>
       <td><strong>${esc(l.producto)}</strong>${l.articulo && l.articulo !== l.producto ? `<small class="muted" style="display:block">En su catálogo: ${esc(l.articulo)}</small>` : ''}</td>
       <td class="num">${l.cantidad.toLocaleString('es-CO')}${l.unidad ? ` <span class="muted">${esc(l.unidad)}</span>` : ''}</td>
       <td class="num nowrap">${moneda(l.precio)}${l.precio_cambiado ? `<small style="display:block"><span class="badge warn">Precio cambiado</span> catálogo ${moneda(l.precio_catalogo)}</small>` : ''}</td>
       ${o.respondido_en ? `<td class="num nowrap">${cotizadoHtml(l)}</td>` : ''}
       ${o.confirmado_en ? `<td class="num nowrap">${l.cantidad_confirmada < l.cantidad ? `<span class="badge warn">${(l.cantidad_confirmada ?? 0).toLocaleString('es-CO')} de ${l.cantidad.toLocaleString('es-CO')}</span>` : 'Completo'}</td>` : ''}
       ${o.recepciones?.length ? `<td class="num nowrap">${recibidoHtml(l)}</td>` : ''}
+      ${o.costo_en ? (l.precio_final === null ? '<td class="num muted">—</td><td class="num muted">—</td>' : `<td class="num nowrap">${moneda(l.precio_final)}</td>
+        <td class="num nowrap">${moneda(l.costo_unitario)}${l.flete_unitario ? `<small class="muted" style="display:block">+ flete ${moneda(l.flete_unitario)}</small>` : ''}</td>`) : ''}
       <td class="num nowrap">${conCotizado(o) ? (subtotalCotizado(l) === null ? '<span class="muted">—</span>' : moneda(subtotalCotizado(l))) : moneda(l.subtotal)}</td></tr>`).join('')}</tbody></table></div>`;
   // Respuesta y confirmación del proveedor, con su fecha y su nota. | EN: Supplier's answer and confirmation.
   const respuestaHtml = o => `${o.rechazado_en ? `<div class="notice warn" style="margin-bottom:1rem"><strong>${esc(o.proveedor.nombre)} no puede cotizar:</strong> ${esc(o.rechazo_motivo)}.
         ${crear ? 'Puedes pedirle cambios (por ejemplo, otras cantidades) o anular el pedido.' : ''}</div>` : ''}
       ${o.respondido_en ? `<p class="pedido-enviado">${icon('chat')}<span>${esc(o.proveedor.nombre)} respondió la cotización${o.respuesta_medio !== 'app' ? ` (llegó ${esc(LLEGO_POR[o.respuesta_medio] || o.respuesta_medio)}; la registró ${esc(o.respondido_por || 'alguien de la empresa')})` : ''} el ${esc(fechaHora(o.respondido_en))}${o.respondido_por && o.respuesta_medio === 'app' ? ` (${esc(o.respondido_por)})` : ''}: podría entregar el ${esc(fechaLarga(o.respuesta_entrega))}.${o.respuesta_nota ? ` Nota: ${esc(o.respuesta_nota)}` : ''}</span></p>` : ''}
       ${o.confirmado_en ? `<p class="pedido-enviado">${icon('check')}<span>${esc(o.proveedor.nombre)} confirmó el pedido el ${esc(fechaHora(o.confirmado_en))}${o.confirmado_por ? ` (${esc(o.confirmado_por)})` : ''}: entrega el <strong>${esc(fechaLarga(o.fecha_entrega))}</strong>${o.faltantes ? `, con ${plural(o.faltantes, 'faltante', 'faltantes')}` : ''}.${o.confirmacion_nota ? ` Nota: ${esc(o.confirmacion_nota)}` : ''}</span></p>` : ''}`;
+  // El costo final confirmado: quién, cuándo, descuento, flete y nota. | EN: The confirmed final cost.
+  const costoHtml = o => (o.costo_en ? `<p class="pedido-enviado">${icon('tag')}<span>Costo final confirmado el ${esc(fechaHora(o.costo_en))}${o.costo_por ? ` por ${esc(o.costo_por)}` : ''}${o.descuento ? `: descuento ${moneda(o.descuento)}` : ''}${o.flete ? `${o.descuento ? ',' : ':'} flete ${moneda(o.flete)}` : ''}.${o.costo_nota ? ` Nota: ${esc(o.costo_nota)}` : ''}</span></p>` : '');
   const totalHtml = o => (conCotizado(o) ? `<dl class="pedido-totales"><dt>Total cotizado por el proveedor</dt><dd><strong>${moneda(o.total_cotizado)}</strong></dd>
       <dt class="muted">Con tus precios y cantidades</dt><dd class="muted">${moneda(o.total)}</dd></dl>`
-    : `<dl class="pedido-totales"><dt>Total (precio neto del proveedor)</dt><dd><strong>${moneda(o.total)}</strong></dd></dl>`);
+    : `<dl class="pedido-totales"><dt>Total (precio neto del proveedor)</dt><dd><strong>${moneda(o.total)}</strong></dd>
+      ${o.costo_en ? `<dt>Costo final de lo que llegó</dt><dd><strong>${moneda(costoFinal(o))}</strong></dd>` : ''}</dl>`);
+  // Lo que se pagó: precio final por unidades buenas, menos el descuento, más el flete. | EN: What was paid.
+  const costoFinal = o => o.lineas.reduce((t, l) => t + (l.precio_final ?? 0) * l.recibida, 0) - o.descuento + o.flete;
 
   async function ver(id) {
     const o = await api(`/ordenes/${id}`);
     const d = dialogo(`<h2 class="pedido-titulo">${nombreHtml(o)} ${estadoDe(o)}${urgente(o)}${respuesta(o)}</h2>
       <p class="muted" style="margin:.3rem 0 1rem">${esc(o.proveedor.nombre)} · creado el ${esc(fechaDia(o.creado_en))}${o.creado_por ? ` por ${esc(o.creado_por)}` : ''}</p>
-      ${o.enviado_en ? `<p class="pedido-enviado">${icon('send')}<span>${o.tipo === 'urgente' ? 'Pedido urgente' : 'Solicitud de cotización'} enviada el ${esc(fechaHora(o.enviado_en))}${o.enviado_por ? ` por ${esc(o.enviado_por)}` : ''} por ${MEDIO[o.medio_envio] || esc(o.medio_envio)}</span></p>` : ''}
+      ${o.enviado_en ? `<p class="pedido-enviado">${icon('send')}<span>${o.tipo === 'urgente' ? 'Pedido urgente enviado' : 'Solicitud de cotización enviada'} el ${esc(fechaHora(o.enviado_en))}${o.enviado_por ? ` por ${esc(o.enviado_por)}` : ''} por ${MEDIO[o.medio_envio] || esc(o.medio_envio)}</span></p>` : ''}
       ${o.lugar_entrega ? `<p style="margin:0 0 1rem"><strong>Lugar de entrega:</strong> ${esc(o.lugar_entrega)}</p>` : ''}
       ${o.pedido_en && o.tipo !== 'urgente' ? `<p class="pedido-enviado">${icon('check')}<span>Pasó a pedido el ${esc(fechaHora(o.pedido_en))}${o.pedido_por ? ` por ${esc(o.pedido_por)}` : ''}</span></p>` : ''}
       ${o.estado === 'anulada' ? `<div class="notice warn" style="margin-bottom:1rem">Anulado el ${esc(fechaDia(o.anulado_en))}${o.anulado_por ? ` por ${esc(o.anulado_por)}` : ''}: ${esc(o.anulado_motivo)}</div>` : ''}
       ${respuestaHtml(o)}
       ${historialHtml(o, { base: '/api/ordenes', proveedor: o.proveedor.nombre })}
       ${o.cerrado_en ? `<div class="notice warn" style="margin-bottom:1rem">Cerrado con faltantes el ${esc(fechaDia(o.cerrado_en))}${o.cerrado_por ? ` por ${esc(o.cerrado_por)}` : ''}: ${esc(o.cierre_motivo)}</div>` : ''}
-      ${tablaLineas(o)}${totalHtml(o)}${entregasHtml(o)}
+      ${costoHtml(o)}${tablaLineas(o)}${totalHtml(o)}${entregasHtml(o)}
       ${o.nota ? `<p style="margin-top:1rem"><strong>Nota para el proveedor:</strong> ${esc(o.nota)}</p>` : ''}
       <div class="dlg-actions">${o.codigo && o.estado !== 'anulada' ? `<a class="btn" href="/api/ordenes/${o.id}/pdf" data-visor="Solicitud de pedido" data-sub="${esc(o.codigo)}" data-nombre="${esc(o.codigo)}.pdf" data-pdf>${icon('eye')}<span>Solicitud de pedido</span></a>` : ''}
         ${cotizacionVigente(o) ? `<a class="btn" href="/api/ordenes/${o.id}/cotizacion/${cotizacionVigente(o).id}/pdf" data-visor="Cotización del proveedor" data-sub="${esc(o.codigo)} · ronda ${o.ronda}" data-nombre="${esc(nombreCotizacion(o.codigo, o.ronda))}" data-cotizacion>${icon('eye')}<span>Ver cotización</span></a>` : ''}
@@ -143,6 +154,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
         ${crear && (o.estado === 'borrador' || (REENVIABLES.includes(o.estado) && !(o.estado === 'cotizacion' && (o.respondido_en || o.rechazado_en)))) ? `<button class="btn" type="button" data-enviar>${icon('send')}<span>${o.estado === 'borrador' ? 'Enviar al proveedor' : 'Reenviar'}</span></button>` : ''}
         ${crear && o.estado === 'cotizacion' && !(o.respondido_en && o.respuesta_medio === 'app') ? `<button class="btn" type="button" data-registrar>${icon('chat')}<span>${o.respondido_en ? 'Registrar otra respuesta' : 'Registrar respuesta'}</span></button>` : ''}
         ${crear && o.estado === 'cotizacion' && (o.respondido_en || o.rechazado_en) ? `<button class="btn" type="button" data-cambios>${icon('edit')}<span>Pedir cambios</span></button>` : ''}
+        ${costear && faltaCosto(o) ? `<button class="btn" type="button" data-costo>${icon('tag')}<span>Costo final</span></button>` : ''}
         ${crear && o.estado === 'cotizacion' ? `<button class="btn" type="button" data-pedir>${icon('check')}<span>Pasar a pedido</span></button>` : ''}
         <button class="btn primary" type="button" data-cerrar>Cerrar</button></div>`, { clase: 'wide pedido-dlg' });
     d.querySelector('[data-cerrar]').onclick = () => d.close();
@@ -150,68 +162,9 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     d.querySelector('[data-editar]')?.addEventListener('click', () => { d.close(); editor(o); });
     d.querySelector('[data-enviar]')?.addEventListener('click', () => { d.close(); dialogoEnvio(o).catch(ex => mostrarAviso(ex.message, 'error')); });
     d.querySelector('[data-pedir]')?.addEventListener('click', () => { d.close(); dialogoPedir(o).catch(ex => mostrarAviso(ex.message, 'error')); });
+    d.querySelector('[data-costo]')?.addEventListener('click', () => { d.close(); dialogoCosto(o, { alGuardar: poner }).catch(ex => mostrarAviso(ex.message, 'error')); });
     d.querySelector('[data-registrar]')?.addEventListener('click', () => { d.close(); dialogoRegistrar(o); });
     d.querySelector('[data-cambios]')?.addEventListener('click', () => { d.close(); dialogoCambios(o); });
-  }
-
-  // ── Mensaje al proveedor ── | EN: ── Message to the supplier ──
-  // Medio, correo de destino, plantilla, texto y vista previa; lo usan «Enviar» y «Pasar a pedido». Ni el mensaje ni
-  // el PDF llevan el número ni precios. sinMensaje: ofrece pasar a pedido solo con el aviso del sistema por correo.
-  // EN: Medium, recipient, template, text and preview, shared by «Send» and «Pass to order». No number, no prices.
-  function htmlMensaje(info, { sinMensaje = false } = {}) {
-    const pv = info.proveedor;
-    const medios = [sinMensaje && 'ninguno', pv.whatsapp && 'whatsapp', pv.correos.length && 'correo'].filter(Boolean);
-    return {
-      medios,
-      opciones: `<fieldset class="pedido-medios"><legend>${sinMensaje ? 'Avisarle al proveedor' : 'Enviar por'}</legend>
-          ${sinMensaje ? '<label class="radio"><input type="radio" name="medio" value="ninguno" checked> Solo el aviso del sistema por correo</label>' : ''}
-          ${pv.whatsapp ? `<label class="radio"><input type="radio" name="medio" value="whatsapp" ${medios[0] === 'whatsapp' ? 'checked' : ''}> WhatsApp <span class="muted">${esc(formatoTel(pv.whatsapp))}</span></label>` : ''}
-          ${pv.correos.length ? `<label class="radio"><input type="radio" name="medio" value="correo" ${medios[0] === 'correo' ? 'checked' : ''}> Correo con el PDF adjunto</label>` : ''}
-        </fieldset>
-        ${pv.correos.length ? `<div class="field" id="en-para-campo"><label for="en-para">Correo del proveedor</label><select class="input" id="en-para">${pv.correos.map(c => `<option>${esc(c)}</option>`).join('')}</select></div>` : ''}
-        <div class="field" data-con-mensaje><label for="en-pla">Plantilla</label><select class="input" id="en-pla"></select></div>
-        <div class="field" data-con-mensaje><label for="en-txt">Mensaje</label><textarea class="input" id="en-txt" rows="10" maxlength="${info.max_envio}"></textarea>
-          <small class="hint" id="en-cuenta"></small><small class="hint">Lo que cambies aquí es solo para este envío: la plantilla no cambia.</small></div>`,
-      previa: `<div class="wa-previa" aria-label="Así se verá" data-con-mensaje><span class="wa-previa-tit">Así se verá</span><div class="wa-burbuja" id="en-previa"></div></div>
-        <p class="hint" id="en-ayuda"></p>`,
-    };
-  }
-  // Conecta el bloque del mensaje. tipo(): qué se envía; extra(): datos que cambian (el lugar); ayuda(medio): texto.
-  // EN: Wires the message block. tipo(): kind of send; extra(): changing data (the place); ayuda(medio): help text.
-  function conectarMensaje(d, info, { tipo, extra = () => ({}), ayuda, alPintar = () => {} }) {
-    const $ = x => d.querySelector(x), txt = $('#en-txt'), sel = $('#en-pla');
-    let editado = false, tipoPintado = null;
-    const medio = () => d.querySelector('[name=medio]:checked')?.value || 'ninguno';
-    const datos = () => ({ ...info.datos, ...extra() });
-    const plantilla = () => info.plantillas.find(p => p.id === Number(sel.value)) || null;
-    // Primero las plantillas de este tipo de envío. | EN: This kind's templates first.
-    const opcionesPlantilla = () => {
-      const t = tipo(), propias = info.plantillas.filter(p => p.uso === t), otras = info.plantillas.filter(p => p.uso !== t);
-      sel.innerHTML = `${propias.map(p => `<option value="${p.id}">${esc(p.nombre)}</option>`).join('')}${otras.length ? `<optgroup label="Otras">${otras.map(p => `<option value="${p.id}">${esc(p.nombre)}</option>`).join('')}</optgroup>` : ''}
-        <option value="">Sin plantilla (escribir libre)</option>`;
-      sel.value = propias[0]?.id ?? otras[0]?.id ?? '';
-      tipoPintado = t;
-    };
-    const pintar = () => {
-      const t = txt.value, m = medio();
-      d.querySelectorAll('[data-con-mensaje]').forEach(x => { x.hidden = m === 'ninguno'; });
-      $('#en-previa').innerHTML = t.trim() ? formatoWhatsapp(t) : '<span class="muted">Escribe el mensaje…</span>';
-      $('#en-cuenta').textContent = `${t.length.toLocaleString('es-CO')} de ${info.max_envio.toLocaleString('es-CO')} caracteres`;
-      if ($('#en-para-campo')) $('#en-para-campo').hidden = m !== 'correo';
-      $('#en-ayuda').textContent = ayuda(m);
-      alPintar(m, t);
-    };
-    const llenarMensaje = () => { const p = plantilla(), x = datos(); txt.value = p ? llenar(sinNotaVacia(p.texto, x), x) : `Hola ${x.contacto}, `; editado = false; pintar(); };
-    sel.addEventListener('change', llenarMensaje);
-    txt.addEventListener('input', () => { editado = true; pintar(); });
-    d.querySelectorAll('[name=medio]').forEach(x => x.addEventListener('change', pintar));
-    opcionesPlantilla(); llenarMensaje();
-    return {
-      medio, pintar, texto: () => txt.value.trim(),
-      // Cambió el tipo o el lugar: se vuelve a llenar si la persona no escribió encima. | EN: Refill unless edited.
-      actualizar: () => { if (tipo() !== tipoPintado) { opcionesPlantilla(); llenarMensaje(); } else if (!editado) llenarMensaje(); else pintar(); },
-      cuerpo: () => { const m = medio(); return m === 'ninguno' ? { medio: m } : { medio: m, texto: txt.value.trim(), plantilla_id: plantilla()?.id ?? null, ...(m === 'correo' ? { para: $('#en-para').value } : {}) }; },
-    };
   }
 
   // ── Enviar al proveedor ── | EN: ── Send to the supplier ──
@@ -395,13 +348,14 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
 
   // ── Pasar una cotización a pedido ── | EN: ── Quotation to order ──
   // Con los precios y cantidades acordados: si el proveedor ofreció menos, se pide lo que puede; si ofreció más, se
-  // puede pedir más; lo no disponible se quita. El proveedor siempre se entera: si tiene correo le llega el aviso del
-  // sistema con el PDF; si no, hay que mandarle el mensaje por WhatsApp.
-  // EN: With the agreed prices and quantities; the supplier is always notified.
+  // puede pedir más; lo no disponible se quita. Lo principal es el mensaje por WhatsApp o correo; el aviso del sistema
+  // con el PDF va además. Un proveedor inactivo solo se entera por el aviso del sistema.
+  // EN: With the agreed prices and quantities; the message is required and the system notice goes as an extra.
   async function dialogoPedir(o) {
     const info = await api(`/ordenes/${o.id}/envio`);
     const pv = info.proveedor, conAviso = pv.correos.length > 0;
-    const m = htmlMensaje(info, { sinMensaje: conAviso });
+    const m = htmlMensaje(info, { sinMensaje: !pv.activo });
+    if (!pv.activo && !conAviso) { mostrarAviso(`${pv.nombre} está inactivo y no tiene correo para el aviso del sistema.`, 'error'); return; }
     if (!m.medios.length) { mostrarAviso(`${pv.nombre} no tiene WhatsApp ni correo registrados: agrégalos en su ficha (Proveedores) para avisarle del pedido.`, 'error'); return; }
     // Si el proveedor respondió, ya vienen sus precios y lo que puede entregar. | EN: Prefilled from the answer.
     const linea = new Map(o.lineas.map(l => [l.producto_id, {
@@ -449,7 +403,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     });
     const msj = conectarMensaje(d, info, {
       tipo: () => 'pedido',
-      ayuda: medio => (medio === 'ninguno' ? `Le llega el aviso del sistema a ${pv.correos.join(', ')}, con el PDF del pedido.`
+      ayuda: medio => (medio === 'ninguno' ? `${pv.nombre} está inactivo y no recibe mensajes: le llega el aviso del sistema a ${pv.correos.join(', ')}, con el PDF del pedido.`
         : medio === 'whatsapp' ? `Se abre el chat con el mensaje de confirmación${conAviso ? '; además le llega el aviso del sistema por correo' : ''}.`
           : `El correo sale con el PDF adjunto. Las respuestas llegan a ${info.responder || 'tu correo'}; a ti y a los gerentes les llega una copia oculta.`),
       alPintar: (medio, t) => {
@@ -657,6 +611,7 @@ export async function mostrar(root, { usuario, parametros, vivo }) {
     else if (b.dataset.acc === 'anular') dialogoAnular(o);
     else if (b.dataset.acc === 'enviar') abrir(dialogoEnvio);
     else if (b.dataset.acc === 'pedir') abrir(dialogoPedir);
+    else if (b.dataset.acc === 'costo') dialogoCosto(o, { alGuardar: poner }).catch(ex => mostrarAviso(ex.message, 'error'));
   });
   if (crear) root.querySelector('#nuevo').onclick = () => editor().catch(ex => mostrarAviso(ex.message, 'error'));
   root.querySelector('#q').addEventListener('input', conPausa(e => { q = e.target.value; repintar(); }));

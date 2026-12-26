@@ -1,6 +1,7 @@
-// Notificaciones calculadas al momento según los permisos de quien pregunta. Reglas actuales: stock bajo, datos de
-// contacto del catálogo sin llenar y repositorios sin ubicación disponible; más adelante se
-// agregan entregas por confirmar y calificaciones pendientes.
+// Notificaciones calculadas al momento según los permisos de quien pregunta (stock bajo, datos del catálogo,
+// repositorios, pedidos, costo final pendiente, permisos, cuentas y seguridad). Salen ordenadas por prioridad (1 lo
+// urgente, 2 lo que hay que atender, 3 lo informativo) y, dentro de cada una, lo más antiguo primero.
+// EN: Notices computed per request by permission; sorted by priority, then oldest first.
 const express = require('express');
 const { exigirSesion, tiene } = require('../../shared/auth');
 const { ROL_BASE } = require('../../shared/roles');
@@ -23,6 +24,10 @@ const deIdentidad = async (req, ruta, ms = 2000) => {
   } catch { return null; }
 };
 const seguridad = req => deIdentidad(req, 'mi-seguridad');
+// Prioridad de cada tipo de aviso; lo que no está aquí es informativo (3). | EN: Priority per notice type.
+const PRIORIDAD = { clave_cambiada: 1, recuperacion_bloqueada: 1, repositorios: 1, pedido_pendiente: 1, costo_final: 1,
+  stock_bajo: 2, pedido_respuesta: 2, solicitud_permiso: 2, solicitud_cuenta: 2, categoria_pedida: 2, contacto_catalogo: 2 };
+const momento = f => (f ? new Date(f).getTime() : 0);
 const fechaCorta = f => new Date(f).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
 
 module.exports = ({ negocio }) => {
@@ -60,19 +65,19 @@ module.exports = ({ negocio }) => {
         let d; try { d = JSON.parse(c.detalle); } catch { continue; }
         const cuando = new Date(c.creado_en).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
         const quien = d.por === 'titular' ? 'el titular de la empresa' : 'el administrador';
-        avisos.push({ id: `contacto_cambiado:${c.id}`, tipo: 'contacto_cambiado',
+        avisos.push({ id: `contacto_cambiado:${c.id}`, tipo: 'contacto_cambiado', fecha: c.creado_en,
           titulo: d.antes ? `Cambió el personal de ${d.empresa}` : `Nuevo personal en ${d.empresa}`,
           detalle: (d.antes ? `Antes: ${d.antes}. Ahora: ${d.despues}. Lo cambió ${quien} el ${cuando}.` : `${d.despues}. La registró ${quien} el ${cuando}.`).replace(/\.\.$/, '.'),
           enlace: '#/proveedores', descartable: true });
       }
       // Un proveedor agregó un artículo o cambió un precio (30 días; solo lo que hizo el proveedor).
       // EN: A supplier added an item or changed a price (30 days; only the supplier's own actions).
-      const catalogo = await negocio.all(`SELECT "AudId", "AudAcc", "AudDet", "AudEntId" FROM "Auditoria" WHERE "AudAcc" IN ('articulo_creado', 'articulo_modificado') AND "AudEnt" = 'proveedor'
+      const catalogo = await negocio.all(`SELECT "AudId", "AudAcc", "AudDet", "AudEntId", "AudCreEn" FROM "Auditoria" WHERE "AudAcc" IN ('articulo_creado', 'articulo_modificado') AND "AudEnt" = 'proveedor'
         AND "AudCreEn" > now() - interval '30 days' AND "AudDet" LIKE '%"por":"proveedor"%' ORDER BY "AudId" DESC LIMIT 20`);
       const pesos = v => `$${Number(v).toLocaleString('es-CO', { maximumFractionDigits: 2 })}`;
       for (const c of catalogo) {
         let d; try { d = JSON.parse(c.detalle); } catch { continue; }
-        const base = { id: `catalogo:${c.id}`, tipo: 'catalogo', enlace: `#/proveedores?detalle=${c.entidad_id}`, descartable: true };
+        const base = { id: `catalogo:${c.id}`, tipo: 'catalogo', fecha: c.creado_en, enlace: `#/proveedores?detalle=${c.entidad_id}`, descartable: true };
         if (c.accion === 'articulo_creado') avisos.push({ ...base, titulo: `Nuevo artículo de ${d.empresa}`,
           detalle: `${d.nombre}: ${pesos(d.precio)} por ${String(d.unidad).toLowerCase()} · ${d.categoria}${d.categoriaNueva ? ' (categoría nueva para este proveedor)' : ''}` });
         else if (d.cambios?.precio) avisos.push({ ...base, titulo: `${d.empresa} cambió un precio`,
@@ -82,7 +87,7 @@ module.exports = ({ negocio }) => {
     // Categorías que piden los proveedores: salen hasta responderlas (no se quitan).
     // EN: Categories requested by suppliers: shown until answered (not dismissible).
     if (tiene(req.usuario, 'proveedores.editar')) {
-      for (const s of await solicitudesCat.pendientes(negocio)) avisos.push({ id: `categoria_pedida:${s.id}`, tipo: 'categoria_pedida',
+      for (const s of await solicitudesCat.pendientes(negocio)) avisos.push({ id: `categoria_pedida:${s.id}`, tipo: 'categoria_pedida', fecha: s.creada_en,
         titulo: `${s.empresa} pide la categoría «${s.categoria}»`,
         detalle: `${s.nota ? `Nota: ${s.nota.replace(/\.$/, '')}. ` : ''}Apruébala o recházala en Proveedores.`, enlace: '#/proveedores?categorias=1' });
     }
@@ -91,7 +96,7 @@ module.exports = ({ negocio }) => {
     if (tiene(req.usuario, 'proveedor.catalogo')) {
       const empresa = await empresas.empresaDeCuenta(negocio, req.usuario.id);
       for (const s of empresa ? (await solicitudesCat.delProveedor(negocio, empresa.id)).filter(s => s.estado !== 'pendiente') : [])
-        avisos.push({ id: `categoria_respondida:${s.id}`, tipo: 'categoria_respondida', descartable: true, enlace: '#/mis-articulos',
+        avisos.push({ id: `categoria_respondida:${s.id}`, tipo: 'categoria_respondida', descartable: true, fecha: s.respondida_en, enlace: '#/mis-articulos',
           titulo: s.estado === 'aprobada' ? `Ya puedes usar la categoría «${s.categoria}»` : `No aprobaron la categoría «${s.categoria}»`,
           detalle: s.estado === 'aprobada' ? `La aprobaron el ${fechaCorta(s.respondida_en)}.` : `Motivo: ${String(s.motivo).replace(/\.$/, '')}.` });
     }
@@ -107,7 +112,7 @@ module.exports = ({ negocio }) => {
         let d; try { d = JSON.parse(c.detalle); } catch { continue; }
         const cuando = new Date(c.creado_en).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
         const desactivado = c.accion === 'proveedor_desactivado';
-        avisos.push({ id: `proveedor_estado:${c.id}`, tipo: 'proveedor_estado', titulo: `${desactivado ? 'Se desactivó' : 'Se activó de nuevo'} ${d.empresa}`,
+        avisos.push({ id: `proveedor_estado:${c.id}`, tipo: 'proveedor_estado', fecha: c.creado_en, titulo: `${desactivado ? 'Se desactivó' : 'Se activó de nuevo'} ${d.empresa}`,
           detalle: `${desactivado ? `Motivo: ${String(d.motivo).replace(/\.$/, '')}. ` : ''}Lo hizo ${c.quien || 'otra persona'} el ${cuando}.`.replace(/\.\.$/, '.'), enlace: `#/proveedores?detalle=${c.entidad_id}`, descartable: true });
       }
     }
@@ -126,7 +131,7 @@ module.exports = ({ negocio }) => {
       for (const c of envios) {
         let d; try { d = JSON.parse(c.detalle); } catch { continue; }
         const n = Number(d.productos) || 0, cuantos = `${n} producto${n === 1 ? '' : 's'}`;
-        avisos.push({ id: `pedido_enviado:${c.id}`, tipo: 'pedido_enviado', titulo: TITULO[c.accion], descartable: true, enlace: ve ? '#/ordenes' : null,
+        avisos.push({ id: `pedido_enviado:${c.id}`, tipo: 'pedido_enviado', fecha: c.creado_en, titulo: TITULO[c.accion], descartable: true, enlace: ve ? '#/ordenes' : null,
           detalle: `${ve ? `${d.numero} · ${d.proveedor} · ${cuantos}` : cuantos}. Lo hizo ${c.quien || 'otra persona'} el ${fechaCorta(c.creado_en)}.` });
       }
     }
@@ -142,17 +147,27 @@ module.exports = ({ negocio }) => {
       for (const c of respuestas) {
         let d; try { d = JSON.parse(c.detalle); } catch { continue; }
         if (c.accion === 'orden_rechazada') {
-          avisos.push({ id: `pedido_respuesta:${c.id}`, tipo: 'pedido_respuesta', descartable: true, enlace: `#/ordenes?id=${c.entidad_id}`,
+          avisos.push({ id: `pedido_respuesta:${c.id}`, tipo: 'pedido_respuesta', fecha: c.creado_en, descartable: true, enlace: `#/ordenes?id=${c.entidad_id}`,
             titulo: `${d.proveedor} no puede cotizar`, detalle: `${d.numero}. Motivo: ${d.motivo}. ${fechaCorta(c.creado_en)}.` });
           continue;
         }
         const respondio = c.accion === 'orden_respondida';
         const extra = respondio ? (d.no_disponibles?.length ? ` · ${d.no_disponibles.length} no disponible${d.no_disponibles.length === 1 ? '' : 's'}` : '')
           : (d.faltantes?.length ? ` · ${d.faltantes.length} con faltantes` : ' · completo');
-        avisos.push({ id: `pedido_respuesta:${c.id}`, tipo: 'pedido_respuesta', descartable: true, enlace: `#/ordenes?id=${c.entidad_id}`,
+        avisos.push({ id: `pedido_respuesta:${c.id}`, tipo: 'pedido_respuesta', fecha: c.creado_en, descartable: true, enlace: `#/ordenes?id=${c.entidad_id}`,
           titulo: `${d.proveedor} ${respondio ? (d.corrige ? 'corrigió su cotización' : 'respondió la cotización') : (d.corrige ? 'cambió la confirmación' : 'confirmó el pedido')}`,
           detalle: `${d.numero}. Entrega: ${d.entrega}${extra}. ${fechaCorta(c.creado_en)}.` });
       }
+    }
+    // Pedidos recibidos sin costo final: para quien puede confirmarlo. Salen hasta confirmarlo (no se quitan).
+    // EN: Received orders without their final cost, for who can confirm it; shown until done.
+    if (tiene(req.usuario, 'ordenes.costo')) {
+      const sinCosto = await negocio.all(`SELECT o."PedId", o."PedCod", v."PrvNom", o."PedCerEn",
+          (SELECT max(r."RecEn") FROM "Recepcion" r WHERE r."RecPedId" = o."PedId") AS recibido_en
+        FROM "Pedido" o JOIN "Proveedor" v ON v."PrvId" = o."PedPrvId" WHERE o."PedEst" = 'recibida' AND o."PedCosEn" IS NULL ORDER BY o."PedId" LIMIT 20`);
+      for (const o of sinCosto) avisos.push({ id: `costo_final:${o.id}`, tipo: 'costo_final', fecha: o.recibido_en, enlace: tiene(req.usuario, 'recepcion.ver') ? `#/recepcion?id=${o.id}` : `#/ordenes?id=${o.id}`,
+        titulo: `Falta el costo final de un pedido de ${o.nombre}`,
+        detalle: `${o.codigo}. ${o.cerrado_en ? 'Cerrado con faltantes' : 'Recibido'} el ${fechaCorta(o.recibido_en || o.cerrado_en)}: confirma lo que cobró el proveedor.` });
     }
     // Proveedor: lo que le falta responder o confirmar. Sale hasta que lo hace (no se quita).
     // EN: Supplier: quotations to answer and orders to confirm; shown until done.
@@ -163,7 +178,7 @@ module.exports = ({ negocio }) => {
         ORDER BY "PedNum" LIMIT 20`, [e.id]) : [];
       for (const o of pendientes) {
         const cotizar = o.estado === 'cotizacion';
-        avisos.push({ id: `pedido_pendiente:${o.id}`, tipo: 'pedido_pendiente', enlace: `#/pedidos?id=${o.id}`,
+        avisos.push({ id: `pedido_pendiente:${o.id}`, tipo: 'pedido_pendiente', fecha: cotizar ? o.enviado_en : o.pedido_en, enlace: `#/pedidos?id=${o.id}`,
           titulo: cotizar ? (o.ronda > 1 ? 'Te pidieron cambios en una cotización' : 'Una cotización espera tu respuesta') : o.tipo === 'urgente' ? 'Un pedido urgente espera tu confirmación' : 'Un pedido espera tu confirmación',
           detalle: `${o.codigo}. ${cotizar && o.ronda > 1 ? 'Responde de nuevo.' : `Llegó el ${fechaCorta(cotizar ? o.enviado_en : o.pedido_en)}.`}` });
       }
@@ -176,14 +191,14 @@ module.exports = ({ negocio }) => {
       const ids = [...perm.porResponder.map(x => x.pedida_por), ...perm.respondidas.map(x => x.respondida_por), ...perm.accesos.map(x => x.actorId)].filter(Boolean);
       const perfiles = ids.length ? await negocio.all('SELECT "PerCueId", "PerNom", "PerApe" FROM "Perfil" WHERE "PerCueId" = ANY($1)', [[...new Set(ids)]]) : [];
       const nombre = new Map(perfiles.map(p => [p.cuenta_id, `${p.nombre || ''} ${p.apellidos || ''}`.trim()]));
-      for (const x of perm.porResponder) avisos.push({ id: `solicitud_permiso:${x.id}`, tipo: 'solicitud_permiso',
+      for (const x of perm.porResponder) avisos.push({ id: `solicitud_permiso:${x.id}`, tipo: 'solicitud_permiso', fecha: x.pedida_en,
         titulo: `Solicitud de permiso para «${x.rolNombre}»`,
         detalle: `${nombre.get(x.pedida_por) || x.pedidaPorEmail} pide: ${x.permisoNombre}. Respóndela en Roles y permisos.`, enlace: '#/roles?solicitudes=1' });
-      for (const x of perm.respondidas) avisos.push({ id: `solicitud_respondida:${x.id}`, tipo: 'solicitud_respondida', descartable: true,
+      for (const x of perm.respondidas) avisos.push({ id: `solicitud_respondida:${x.id}`, tipo: 'solicitud_respondida', descartable: true, fecha: x.respondida_en,
         titulo: x.estado === 'aprobada' ? 'Aprobaron tu solicitud de permiso' : 'Rechazaron tu solicitud de permiso',
         detalle: `${x.permisoNombre} para «${x.rolNombre}». Respondió ${nombre.get(x.respondida_por) || x.respondidaPorEmail} el ${fechaCorta(x.respondida_en)}.${x.motivo ? ` Motivo: ${x.motivo.replace(/\.$/, '')}.` : ''}`.replace(/\.\.(?= |$)/g, '.'),
         enlace: '#/roles?solicitudes=1' });
-      for (const x of perm.accesos) avisos.push({ id: `acceso_nuevo:${x.id}`, tipo: 'acceso_nuevo', descartable: true,
+      for (const x of perm.accesos) avisos.push({ id: `acceso_nuevo:${x.id}`, tipo: 'acceso_nuevo', descartable: true, fecha: x.fecha,
         titulo: `Acceso nuevo para el rol «${x.rolNombre}»`,
         detalle: `Los usuarios con rol ${x.rolNombre} tienen acceso nuevo a: ${x.permisos.join('; ')}. ${x.porSolicitud ? 'Lo aprobó' : 'Lo dio'} ${nombre.get(x.actorId) || 'otra persona'} el ${fechaCorta(x.fecha)}.`.replace(/\.\.$/, '.'),
         enlace: `#/roles?rol=${encodeURIComponent(x.rol)}` });
@@ -203,7 +218,7 @@ module.exports = ({ negocio }) => {
     if (tiene(req.usuario, 'usuarios.crear')) {
       const sol = (await deIdentidad(req, 'solicitudes-cuenta'))?.solicitudes || [];
       for (const s of sol.filter(s => s.estado === 'pendiente'))
-        avisos.push({ id: `solicitud_cuenta:${s.id}`, tipo: 'solicitud_cuenta', titulo: `Solicitud de cuenta: ${s.nombre} ${s.apellidos}`,
+        avisos.push({ id: `solicitud_cuenta:${s.id}`, tipo: 'solicitud_cuenta', fecha: s.confirmada_en, titulo: `Solicitud de cuenta: ${s.nombre} ${s.apellidos}`,
           detalle: `${s.email}. Confirmó su correo${s.confirmada_en ? ` el ${fechaCorta(s.confirmada_en)}` : ''}. Apruébala o recházala en Usuarios › Solicitudes.`,
           enlace: '#/usuarios?solicitudes' });
     }
@@ -213,13 +228,15 @@ module.exports = ({ negocio }) => {
     if (seg?.claveCambiada) {
       const { fecha, equipo } = seg.claveCambiada;
       const cuando = new Date(fecha).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
-      avisos.unshift({ id: `clave_cambiada:${new Date(fecha).toISOString()}`, tipo: 'clave_cambiada', titulo: 'Tu contraseña se cambió',
+      avisos.unshift({ id: `clave_cambiada:${new Date(fecha).toISOString()}`, tipo: 'clave_cambiada', fecha, titulo: 'Tu contraseña se cambió',
         detalle: `El ${cuando} desde ${equipo}. Si no fuiste tú, avísale de inmediato al administrador.`, enlace: '#/perfil', descartable: true });
     }
     // Los avisos que la persona ya quitó no vuelven a salir (en ningún equipo).
     // EN: Notices the person dismissed never come back (on any device).
     const quitados = new Set((await negocio.all('SELECT "NotQuiAvi" FROM "NotificacionQuitada" WHERE "NotQuiCueId" = $1', [req.usuario.id])).map(x => x.aviso));
-    const vigentes = avisos.filter(i => !(i.descartable && quitados.has(i.id)));
+    const vigentes = avisos.filter(i => !(i.descartable && quitados.has(i.id)))
+      .map(i => ({ ...i, prioridad: PRIORIDAD[i.tipo] ?? 3, fecha: i.fecha ? new Date(i.fecha).toISOString() : null }))
+      .sort((a, b) => a.prioridad - b.prioridad || momento(a.fecha) - momento(b.fecha));
     // Un aviso nunca lleva a una pantalla que la persona no puede abrir: ahí queda sin enlace (solo informa).
     // EN: A notice never links to a screen the person cannot open: there it has no link (it only informs).
     const { arriba, grupos } = menu.componer(await menu.leer(negocio));

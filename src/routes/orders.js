@@ -1,12 +1,13 @@
 // Órdenes de compra: lista y detalle (ordenes.ver); armar y editar borradores, enviarlos a cotizar o como pedido
 // urgente, registrar la respuesta que el proveedor dio por fuera (con su archivo), pedirle cambios y pasar una
-// cotización a pedido (ordenes.crear); anular con motivo (ordenes.anular). La lógica está en
-// src/orders.js.
-// EN: Purchase orders: list and detail, drafts, sending, quotation to order and cancelling. Logic in src/orders.js.
+// cotización a pedido (ordenes.crear); anular con motivo (ordenes.anular); confirmar el costo final de un pedido
+// recibido (ordenes.costo). La lógica está en src/orders.js y src/final-cost.js.
+// EN: Purchase orders: list and detail, drafts, sending, quotation to order, cancelling and the final cost.
 const express = require('express');
 const { exigirSesion, exigirPermiso } = require('../../shared/auth');
 const O = require('../orders');
 const Q = require('../quotes');
+const C = require('../final-cost');
 const { verPdf, nombreCotizacion } = require('../order-pdf');
 
 module.exports = ({ negocio }) => {
@@ -96,6 +97,22 @@ module.exports = ({ negocio }) => {
   r.post('/:id/anular', exigirPermiso('ordenes.anular'), async (req, res) => {
     if (!idDe(req)) return res.status(404).json({ error: 'El pedido no existe' });
     const s = await O.anular(negocio, req, idDe(req), req.body);
+    if (s.error) return responder(res, s);
+    responder(res, await O.uno(negocio, idDe(req)));
+  });
+  // Costo final de un pedido recibido: lo que pide el formulario, la vista previa y la confirmación (una sola vez).
+  // EN: Final cost of a received order: form data, preview and confirmation (once).
+  r.get('/:id/costo-final', exigirPermiso('ordenes.costo'), async (req, res) => {
+    if (!idDe(req)) return res.status(404).json({ error: 'El pedido no existe' });
+    responder(res, await C.formulario(negocio, idDe(req)));
+  });
+  r.post('/:id/costo-final/simular', exigirPermiso('ordenes.costo'), async (req, res) => {
+    if (!idDe(req)) return res.status(404).json({ error: 'El pedido no existe' });
+    responder(res, await C.simular(negocio, req, idDe(req), req.body));
+  });
+  r.post('/:id/costo-final', exigirPermiso('ordenes.costo'), async (req, res) => {
+    if (!idDe(req)) return res.status(404).json({ error: 'El pedido no existe' });
+    const s = await C.confirmar(negocio, req, idDe(req), req.body);
     if (s.error) return responder(res, s);
     responder(res, await O.uno(negocio, idDe(req)));
   });

@@ -56,6 +56,7 @@ const CABECERA = `SELECT o."PedId" AS id, o."PedNum" AS numero, o."PedCod" AS co
     o."PedConEn" AS confirmado_en, to_char(o."PedConFecEnt", 'YYYY-MM-DD') AS fecha_entrega, o."PedConNot" AS confirmacion_nota,
     o."PedRon" AS ronda, o."PedResMed" AS respuesta_medio, o."PedRecEn" AS rechazado_en, o."PedRecMot" AS rechazo_motivo,
     o."PedCerEn" AS cerrado_en, o."PedCerMot" AS cierre_motivo,
+    o."PedCosEn" AS costo_en, o."PedCosDes" AS descuento, o."PedCosFle" AS flete, o."PedCosNot" AS costo_nota,
     COALESCE(sum(d."PedDetResCan"::bigint * d."PedDetResPre") FILTER (WHERE o."PedResEn" IS NOT NULL), 0)::bigint AS total_cotizado,
     v."PrvId" AS proveedor_id, v."PrvNom" AS proveedor, v."PrvAct" AS proveedor_activo,
     ${persona('pc')} AS creado_por, ${persona('pa')} AS anulado_por, ${persona('pe')} AS enviado_por, ${persona('pd')} AS pedido_por,
@@ -81,12 +82,13 @@ async function uno(negocio, id) {
   const lineas = await negocio.all(`SELECT d."PedDetId" AS id, d."PedDetProId" AS producto_id, p."ProNom" AS producto, p."ProAli" AS alias, p."ProSto" AS stock, p."ProStoMin" AS stock_minimo,
       d."PedDetPrvArtId" AS articulo_id, x."PrvArtNom" AS articulo, u."UniMedAbr" AS unidad, d."PedDetCan" AS cantidad, d."PedDetPreUni" AS precio,
       d."PedDetPreCat" AS precio_catalogo, d."PedDetResCan" AS cantidad_cotizada, d."PedDetResPre" AS precio_cotizado, d."PedDetConCan" AS cantidad_confirmada,
-      ${R.RECIBIDO} AS recibida, ${R.MAL} AS mal_estado
+      d."PedDetPreFin" AS precio_final, d."PedDetCosUni" AS costo_unitario, d."PedDetFleUni" AS flete_unitario, ${R.RECIBIDO} AS recibida, ${R.MAL} AS mal_estado
     FROM "PedidoDetalle" d JOIN "Producto" p ON p."ProId" = d."PedDetProId"
     LEFT JOIN "ProveedorArticulo" x ON x."PrvArtId" = d."PedDetPrvArtId" LEFT JOIN "UnidadMedida" u ON u."UniMedId" = x."PrvArtUniMedId"
     WHERE d."PedDetPedId" = $1 ORDER BY d."PedDetOrd", d."PedDetId"`, [id]);
-  const cierre = o.cerrado_en ? await negocio.get(`SELECT ${persona('pf')} AS por FROM "Pedido" o LEFT JOIN "Perfil" pf ON pf."PerCueId" = o."PedCerPor" WHERE o."PedId" = $1`, [id]) : null;
-  return { ...forma(o), ...(cierre ? { cerrado_por: cierre.por } : {}), negociacion: await Q.historial(negocio, id), recepciones: await R.recepciones(negocio, id), lineas: lineas.map(l => ({ ...l, precio_cambiado: l.precio_catalogo !== null && Math.round(l.precio_catalogo) !== l.precio,
+  const quien = o.cerrado_en || o.costo_en ? await negocio.get(`SELECT ${persona('pf')} AS cierre, ${persona('pk')} AS costo FROM "Pedido" o
+    LEFT JOIN "Perfil" pf ON pf."PerCueId" = o."PedCerPor" LEFT JOIN "Perfil" pk ON pk."PerCueId" = o."PedCosPor" WHERE o."PedId" = $1`, [id]) : null;
+  return { ...forma(o), ...(o.cerrado_en ? { cerrado_por: quien.cierre } : {}), ...(o.costo_en ? { costo_por: quien.costo } : {}), negociacion: await Q.historial(negocio, id), recepciones: await R.recepciones(negocio, id), lineas: lineas.map(l => ({ ...l, precio_cambiado: l.precio_catalogo !== null && Math.round(l.precio_catalogo) !== l.precio,
     subtotal: l.cantidad * l.precio })) };
 }
 
@@ -386,9 +388,9 @@ async function enviar(negocio, req, id, b) {
 // Pasa una cotización a pedido. El número no cambia.
 // precios: [{ producto_id, precio, cantidad? }]: el precio acordado y, si cambia, cuántas se piden (0 = se quita del
 // pedido; si el proveedor ofreció más, se puede pedir más). Al menos un producto queda.
-// El proveedor siempre se entera: si tiene correo le llega el aviso del sistema con el PDF; si no, hay que mandarle
-// el mensaje (medio 'whatsapp' o 'correo'). medio 'ninguno' = solo el aviso del sistema.
-// EN: Turns a quotation into an order (prices, quantities, removals). The supplier is always notified.
+// Lo principal es el mensaje al proveedor (medio 'whatsapp' o 'correo'), obligatorio si está activo y tiene alguno;
+// el aviso del sistema con el PDF va además. Solo un proveedor inactivo se entera por el aviso (medio 'ninguno').
+// EN: Turns a quotation into an order. The message is required; the system notice goes as an extra.
 async function pedir(negocio, req, id, b) {
   b = b || {};
   const extra = Object.keys(b).filter(k => !['precios', 'medio', 'texto', 'plantilla_id', 'para'].includes(k));
@@ -415,12 +417,15 @@ async function pedir(negocio, req, id, b) {
   const quedan = o.lineas.filter(l => cantidades.get(l.producto_id) !== 0);
   if (!quedan.length) return fallo(400, 'Deja al menos un producto en el pedido: si no vas a pedir nada, anúlalo', 'precios');
   let m = null;
-  if (b.medio === 'ninguno') {
-    if (!info.proveedor.correos.length) return fallo(409, `${o.proveedor.nombre} no tiene correo para el aviso del sistema: avísale por WhatsApp`, 'medio');
-  } else {
-    if (!info.proveedor.activo) return fallo(409, `${o.proveedor.nombre} está inactivo: no recibe mensajes`);
+  const pv = info.proveedor;
+  if (pv.activo) {
+    if (!pv.whatsapp && !pv.correos.length) return fallo(409, `${o.proveedor.nombre} no tiene WhatsApp ni correo: agrégalos en su ficha para avisarle del pedido`, 'medio');
+    if (b.medio === 'ninguno' || b.medio == null) return fallo(400, 'Elige cómo avisarle al proveedor: WhatsApp o correo', 'medio');
     m = revisarMensaje(info, b);
     if (m.error) return m;
+  } else {
+    if (b.medio != null && b.medio !== 'ninguno') return fallo(409, `${o.proveedor.nombre} está inactivo: no recibe mensajes`, 'medio');
+    if (!pv.correos.length) return fallo(409, `${o.proveedor.nombre} está inactivo y no tiene correo para el aviso del sistema`, 'medio');
   }
   const salida = await negocio.tx(async t => {
     const actual = await t.get('SELECT "PedEst" AS estado, "PedPedEn" AS pedido_en FROM "Pedido" WHERE "PedId" = $1 FOR UPDATE', [id]);
@@ -558,4 +563,5 @@ async function pedirCambios(negocio, req, id, b) {
   return { id, ronda: salida.ronda, aviso };
 }
 
-module.exports = { ESTADOS, ETIQUETAS, ABIERTOS, opciones, listar, uno, crear, editar, anular, referencia, datosEnvio, pdfDe, enviar, pedir, registrarRespuesta, adjuntar, pedirCambios };
+module.exports = { ESTADOS, ETIQUETAS, ABIERTOS, opciones, listar, uno, crear, editar, anular, referencia, datosEnvio, pdfDe, revisarMensaje, anotarContacto, enviar, pedir,
+  registrarRespuesta, adjuntar, pedirCambios };

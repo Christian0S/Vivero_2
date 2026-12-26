@@ -2872,8 +2872,8 @@ async function comoApp(c, db, sql) {
       const PC = await entrar('proveedor@vivero.com');
       const PL = (frasco, metodo = 'GET', ruta = '', body) => pedir(frasco, `/api/plantillas${ruta}`, { method: metodo, body });
       const inicial = (await PL(E.frasco)).json;
-      afirmar('5C: hay siete plantillas iniciales (las cuatro de siempre y, desde la 7B, las tres de los pedidos)', inicial?.plantillas?.length === 7
-        && ['Saludo', 'Consulta de disponibilidad', 'Solicitud de cotización', 'Seguimiento de entrega', 'Cotización de productos', 'Pedido urgente', 'Confirmación de pedido'].every(n => inicial.plantillas.some(p => p.nombre === n)), JSON.stringify(inicial?.plantillas?.map(p => p.nombre)));
+      afirmar('5C: hay ocho plantillas iniciales (las cuatro de siempre y, desde la 7B, las cuatro de los pedidos)', inicial?.plantillas?.length === 8
+        && ['Saludo', 'Consulta de disponibilidad', 'Solicitud de cotización', 'Seguimiento de entrega', 'Cotización de productos', 'Pedido urgente', 'Confirmación de pedido', 'Pedido recibido'].every(n => inicial.plantillas.some(p => p.nombre === n)), JSON.stringify(inicial?.plantillas?.map(p => p.nombre)));
       afirmar('5C: la lista trae los datos que se llenan solos ({proveedor}, {contacto}…, y {producto} marcado como de producto)', ['proveedor', 'contacto', 'empresa', 'mi_nombre', 'fecha'].every(k => inicial.variables.some(v => v.clave === k))
         && inicial.variables.find(v => v.clave === 'producto')?.producto === true);
       afirmar('5C: el empleado las ve (las usa) pero el proveedor no (403)', (await PL(E.frasco)).status === 200 && (await PL(PC.frasco)).status === 403);
@@ -3175,9 +3175,11 @@ async function comoApp(c, db, sql) {
       // Pasar la cotización a pedido. | EN: Quotation to order.
       const PED = (o, body, frasco = G2.frasco) => OR(frasco, 'POST', `/${o.id}/pedir`, body);
       const pid = w.json.lineas[0].producto_id;
-      afirmar('7B: pasar a pedido: el empleado no puede (403); un precio inválido o de otro producto -> 400; solo desde Cotización (409)', (await PED(b1, { medio: 'ninguno' }, E.frasco)).status === 403
-        && (await PED(b1, { medio: 'ninguno', precios: [{ producto_id: pid, precio: 0 }] })).status === 400 && (await PED(b1, { medio: 'ninguno', precios: [{ producto_id: 999999, precio: 10 }] })).status === 400
-        && (await PED(b2, { medio: 'ninguno' })).status === 409);
+      afirmar('7B: pasar a pedido: el empleado no puede (403); un precio inválido o de otro producto -> 400; solo desde Cotización (409)', (await PED(b1, { medio: 'whatsapp', texto }, E.frasco)).status === 403
+        && (await PED(b1, { medio: 'whatsapp', texto, precios: [{ producto_id: pid, precio: 0 }] })).status === 400 && (await PED(b1, { medio: 'whatsapp', texto, precios: [{ producto_id: 999999, precio: 10 }] })).status === 400
+        && (await PED(b2, { medio: 'whatsapp', texto })).status === 409);
+      afirmar('7B: pasar a pedido pide el mensaje por WhatsApp o correo: sin él (o «solo el aviso») no pasa (400)', (await PED(b1, { medio: 'ninguno' })).json?.campo === 'medio'
+        && (await PED(b1, {})).json?.campo === 'medio' && (await PED(b1, { medio: 'whatsapp', texto: '' })).status === 400);
       const pp = await PED(b1, { precios: [{ producto_id: pid, precio: 9100 }], medio: 'whatsapp', texto: 'Te confirmamos el pedido.', plantilla_id: plaConf.id });
       afirmar('7B: pasar a pedido guarda el precio cotizado (marcado), cuándo y quién; el número no cambia', pp.status === 200 && pp.json.estado === 'pedido' && !!pp.json.pedido_en
         && !!pp.json.pedido_por && pp.json.codigo === w.json.codigo && pp.json.lineas[0].precio === 9100 && pp.json.total === 9100 * pp.json.lineas[0].cantidad, JSON.stringify(pp.json).slice(0, 250));
@@ -3296,9 +3298,16 @@ async function comoApp(c, db, sql) {
       afirmar('7C: el aviso se puede quitar', (await pedir(G2.frasco, '/api/notificaciones/quitar', { method: 'POST', body: { id: avisoR.id } })).status === 200);
       afirmar('7C: una cotización no se confirma (409)', (await MP(PV.frasco, 'POST', `/${c1.id}/confirmar`, { fecha_entrega: manana })).status === 409);
       // La empresa la pasa a pedido con el precio cotizado. | EN: The company turns it into an order.
-      const pp7 = await OR(G2.frasco, 'POST', `/${c1.id}/pedir`, { precios: [{ producto_id: prod.id, precio: 6500 }], medio: 'ninguno' });
+      // Un proveedor inactivo no recibe mensajes: se entera solo por el aviso del sistema. | EN: Inactive: notice only.
+      await ngDb.query('UPDATE "Proveedor" SET "PrvAct" = false WHERE "PrvId" = $1', [empId]);
+      let pp7, inaWa;
+      try {
+        inaWa = await OR(G2.frasco, 'POST', `/${c1.id}/pedir`, { precios: [{ producto_id: prod.id, precio: 6500 }], medio: 'whatsapp', texto: 'Hola' });
+        pp7 = await OR(G2.frasco, 'POST', `/${c1.id}/pedir`, { precios: [{ producto_id: prod.id, precio: 6500 }], medio: 'ninguno' });
+      } finally { await ngDb.query('UPDATE "Proveedor" SET "PrvAct" = true WHERE "PrvId" = $1', [empId]); }
       const avPed = await correo7('prov-7c@vivero.test', 'tu cotización pasó a pedido');
-      afirmar('7C.1: «solo el aviso del sistema» avisa al proveedor por correo, con el PDF del pedido', pp7.json?.envio?.aviso === true && !!avPed
+      afirmar('7C.1: a un proveedor inactivo no se le manda mensaje (409); pasa a pedido y se entera por el aviso del sistema, con el PDF', inaWa.status === 409
+        && pp7.json?.envio?.aviso === true && !!avPed
         && avPed.datos.includes(`filename="${cot.json.codigo}.pdf"`), JSON.stringify(pp7.json?.envio));
       const det2 = (await MP(PV.frasco, 'GET', `/${c1.id}`)).json;
       afirmar('7C: ya en Pedido, el proveedor ve el precio acordado y el total, y debe confirmarlo', pp7.status === 200 && det2.estado === 'pedido' && det2.lineas[0].precio === 6500
@@ -3393,8 +3402,8 @@ async function comoApp(c, db, sql) {
         && (await pedir(PV.frasco, `/api/archivos/${arc.id}`)).status === 403);
       // Pasar a pedido con otra cantidad (más de lo pedido, como ofreció). | EN: Order a different quantity.
       const PED = body => OR(G2.frasco, 'POST', `/${c2.id}/pedir`, body);
-      afirmar('7C.1: al pasar a pedido debe quedar al menos un producto (400)', (await PED({ precios: [{ producto_id: prod.id, cantidad: 0 }], medio: 'ninguno' })).status === 400);
-      const pd2 = await PED({ precios: [{ producto_id: prod.id, cantidad: 9, precio: 3900 }], medio: 'ninguno' });
+      afirmar('7C.1: al pasar a pedido debe quedar al menos un producto (400)', (await PED({ precios: [{ producto_id: prod.id, cantidad: 0 }], medio: 'whatsapp', texto: 'Hola' })).status === 400);
+      const pd2 = await PED({ precios: [{ producto_id: prod.id, cantidad: 9, precio: 3900 }], medio: 'whatsapp', texto: 'Te confirmamos el pedido.' });
       const audP = (await ngDb.query(`SELECT "AudDet" AS d FROM "Auditoria" WHERE "AudAcc" = 'orden_pedida' AND "AudEntId" = $1`, [c2.id])).rows[0]?.d || '';
       afirmar('7C.1: pasa a pedido con la cantidad acordada (9) y la auditoría guarda el cambio', pd2.status === 200 && pd2.json.lineas[0].cantidad === 9 && pd2.json.lineas[0].precio === 3900
         && pd2.json.total === 35100 && /cantidad de/.test(audP), audP);
@@ -3429,12 +3438,20 @@ async function comoApp(c, db, sql) {
         && !/precio|total/.test(JSON.stringify(listaE7.json)), JSON.stringify(listaE7.json).slice(0, 200));
       afirmar('7D.1: el gerente ve también el proveedor; el proveedor no entra a recepción (403)', (await RC7(G2.frasco, 'GET')).json.find(o => o.id === c2.id)?.proveedor?.id === empId
         && (await RC7(PV.frasco, 'GET')).status === 403);
-      const REC7 = (o, body, frasco = E.frasco) => RC7(frasco, 'POST', `/${o.id}/recibir`, body);
+      // Al recibir se avisa al proveedor por WhatsApp (o correo). | EN: Receiving notifies the supplier by WhatsApp.
+      const REC7 = (o, body, frasco = E.frasco) => RC7(frasco, 'POST', `/${o.id}/recibir`, body && !('medio' in body) && Array.isArray(body.lineas) && !('precio' in body) ? { ...body, medio: 'whatsapp', texto: 'Recibimos tu entrega.' } : body);
       afirmar('7D.1: recibir pide al menos un producto, de este pedido, con enteros (400)', (await REC7(c2, { lineas: [] })).status === 400
         && (await REC7(c2, { lineas: [{ producto_id: 999999, buenas: 1 }] })).status === 400
         && (await REC7(c2, { lineas: [{ producto_id: prod.id, buenas: -1 }] })).json?.campo === `linea-${prod.id}`
         && (await REC7(c2, { lineas: [{ producto_id: prod.id, buenas: 0, mal_estado: 0 }] })).status === 400
         && (await REC7(c2, { lineas: [{ producto_id: prod.id, buenas: 1 }], precio: 5 })).status === 400);
+      afirmar('7D.1: con WhatsApp o correo del proveedor, el mensaje es obligatorio: no basta el aviso del sistema (400)',
+        (await REC7(c2, { lineas: [{ producto_id: prod.id, buenas: 1 }], medio: 'ninguno' })).json?.campo === 'medio'
+        && (await REC7(c2, { lineas: [{ producto_id: prod.id, buenas: 1 }], medio: 'whatsapp', texto: '' })).json?.campo === 'texto');
+      const av7 = await RC7(E.frasco, 'GET', `/${c2.id}/aviso`);
+      afirmar('7D.1: el mensaje trae el WhatsApp, los correos y la plantilla «Pedido recibido», sin precios', av7.status === 200 && !!av7.json.proveedor.whatsapp
+        && av7.json.proveedor.correos.includes('prov-7c@vivero.test') && av7.json.plantillas.some(p => p.uso === 'recibido' && /\{recibido\}/.test(p.texto))
+        && !/precio|total/i.test(JSON.stringify(av7.json.datos)), JSON.stringify(av7.json).slice(0, 200));
       const st0 = await stock7();
       const rp1 = await REC7(c2, { lineas: [{ producto_id: prod.id, buenas: 5, mal_estado: 2 }], nota: 'Dos llegaron golpeadas' });
       afirmar('7D.1: una entrega parcial: suma solo las buenas al stock y queda «Recibido en parte»', rp1.status === 200 && rp1.json.estado === 'recibida_parcial'
@@ -3443,12 +3460,17 @@ async function comoApp(c, db, sql) {
         && await (async () => { const m = await correo7('prov-7c@vivero.test', 'recibimos tu pedido'); return !!m && /faltan 4/.test(planoDe(m)) && !planoDe(m).includes('golpeadas'); })());
       const audRec0 = (await ngDb.query(`SELECT "AudDet" AS d FROM "Auditoria" WHERE "AudAcc" = 'orden_recibida' AND "AudEntId" = $1`, [c2.id])).rows[0]?.d;
       const audRec = typeof audRec0 === 'string' ? JSON.parse(audRec0) : audRec0;
-      afirmar('7D.1: la auditoría guarda lo recibido, el cambio de stock y lo que falta', !!audRec && /en mal estado/.test(audRec.recibido?.[0]) && audRec.stock?.length === 1 && audRec.faltan?.length === 1, JSON.stringify(audRec));
+      afirmar('7D.1: la auditoría guarda lo recibido, el cambio de stock, lo que falta y el medio del mensaje', !!audRec && /en mal estado/.test(audRec.recibido?.[0]) && audRec.stock?.length === 1
+        && audRec.faltan?.length === 1 && audRec.medio === 'WhatsApp', JSON.stringify(audRec));
+      afirmar('7D.1: el mensaje por WhatsApp queda en el historial de contacto del proveedor', (await ngDb.query(`SELECT 1 FROM "ContactoProveedor" WHERE "ConPrvPedId" = $1 AND "ConPrvMed" = 'whatsapp'
+        AND "ConPrvTex" = 'Recibimos tu entrega.'`, [c2.id])).rowCount === 1);
       const rp2 = await REC7(c2, { lineas: [{ producto_id: prod.id, buenas: 4 }] });
       afirmar('7D.1: con la segunda entrega queda «Recibido» y no se recibe más (409)', rp2.json?.estado === 'recibida' && rp2.json.recepciones.length === 2 && await stock7() === st0 + 9
         && (await REC7(c2, { lineas: [{ producto_id: prod.id, buenas: 1 }] })).status === 409);
       afirmar('7D.1: un pedido recibido no se anula (409)', (await OR(G2.frasco, 'POST', `/${c2.id}/anular`, { motivo: 'Ya no lo necesito' })).status === 409);
-      const rp3 = await REC7(c1, { lineas: [{ producto_id: prod.id, buenas: 6 }] });
+      const rp3 = await REC7(c1, { lineas: [{ producto_id: prod.id, buenas: 6 }], medio: 'correo', para: 'prov-7c@vivero.test', texto: 'Recibimos 6 unidades de tu entrega. ¡Gracias!' });
+      afirmar('7D.1: por correo, el mensaje le llega al proveedor sin PDF', rp3.json?.medio === 'correo' && rp3.json.para === 'prov-7c@vivero.test'
+        && await (async () => { const m = await correo7('prov-7c@vivero.test', 'recibimos tu entrega'); return !!m && planoDe(m).includes('Recibimos 6 unidades') && !/application\/pdf/i.test(m.datos); })(), JSON.stringify(rp3.json).slice(0, 200));
       const CER7 = (o, body, frasco = G2.frasco) => RC7(frasco, 'POST', `/${o.id}/cerrar`, body);
       afirmar('7D.1: cerrar con faltantes: el empleado no puede (403), pide el motivo (400) y no aplica a lo que no ha llegado (409)', rp3.json?.estado === 'recibida_parcial'
         && (await CER7(c1, { motivo: 'No llegará' }, E.frasco)).status === 403 && (await CER7(c1, { motivo: 'no' })).json?.campo === 'motivo'
@@ -3465,6 +3487,86 @@ async function comoApp(c, db, sql) {
       afirmar('7D.1: la base no deja cambiar ni borrar una entrega, ni recibir 0 y 0', !(await comoApp(cfg.negocio, cfg.negocio.database, 'UPDATE "RecepcionDetalle" SET "RecDetCan" = 1')).ok
         && !(await comoApp(cfg.negocio, cfg.negocio.database, 'DELETE FROM "Recepcion"')).ok
         && !(await comoApp(cfg.negocio, cfg.negocio.database, `INSERT INTO "RecepcionDetalle" ("RecDetRecId", "RecDetPedDetId", "RecDetCan", "RecDetMal") SELECT "RecId", (SELECT "PedDetId" FROM "PedidoDetalle" WHERE "PedDetPedId" = ${u2.id}), 0, 0 FROM "Recepcion" LIMIT 1`)).ok);
+
+      // ── 7D.2: Costo final ── | EN: ── 7D.2: Final cost ──
+      console.log('\n── 7D.2: Costo final ──');
+      const pc8 = require('../shared/prices');
+      const CF8 = (o, metodo = 'GET', ruta = '', body, frasco = G2.frasco) => pedir(frasco, `/api/ordenes/${o.id}/costo-final${ruta}`, { method: metodo, body });
+      const prod8 = async () => (await ngDb.query('SELECT "ProPreBas" AS b, "ProCosTra" AS t, "ProPctGan" AS g, "ProPctIva" AS i, "ProPreVen" AS v FROM "Producto" WHERE "ProId" = $1', [prod.id])).rows[0];
+      const antes8 = await prod8();
+      const art8 = (await ngDb.query('SELECT "PedDetPrvArtId" AS id FROM "PedidoDetalle" WHERE "PedDetPedId" = $1', [c2.id])).rows[0].id;
+      const cat8 = async () => (await ngDb.query('SELECT "PrvArtPreUni" AS p FROM "ProveedorArticulo" WHERE "PrvArtId" = $1', [art8])).rows[0]?.p;
+      const catAntes8 = await cat8();
+      const hist8 = (await ngDb.query('SELECT COALESCE(max("PrvArtPreId"), 0) AS m FROM "ProveedorArticuloPrecio"')).rows[0].m;
+      try {
+        afirmar('7D.2: el costo final no lo ven el empleado ni el proveedor (403); un pedido sin recibir no tiene costo final (409)', (await CF8(c2, 'GET', '', undefined, E.frasco)).status === 403
+          && (await CF8(c2, 'GET', '', undefined, PV.frasco)).status === 403 && (await CF8(u2)).status === 409);
+        const f8 = await CF8(c2);
+        afirmar('7D.2: el formulario trae lo que llegó, con el precio pactado', f8.status === 200 && f8.json.lineas.length === 1 && f8.json.lineas[0].recibida === 9 && f8.json.lineas[0].precio === 3900,
+          JSON.stringify(f8.json));
+        const camp8 = async (frasco = G2.frasco) => (await pedir(frasco, '/api/notificaciones')).json?.items || [];
+        const cg8 = await camp8();
+        const orden8 = cg8.every((x, i) => i === 0 || x.prioridad > cg8[i - 1].prioridad
+          || (x.prioridad === cg8[i - 1].prioridad && (!x.fecha || !cg8[i - 1].fecha || x.fecha >= cg8[i - 1].fecha)));
+        afirmar('7D.2: la campana avisa «Falta el costo final» como urgente al gerente, pero no al empleado', cg8.some(x => x.id === `costo_final:${c2.id}` && x.prioridad === 1)
+          && cg8.some(x => x.id === `costo_final:${c1.id}`) && !(await camp8(E.frasco)).some(x => x.tipo === 'costo_final'), JSON.stringify(cg8.map(x => [x.id, x.prioridad])));
+        afirmar('7D.2: la campana va por prioridad y, dentro de cada una, de lo más antiguo a lo más nuevo', orden8, JSON.stringify(cg8.map(x => [x.id, x.prioridad, x.fecha])));
+        const SIM8 = body => CF8(c2, 'POST', '/simular', body);
+        afirmar('7D.2: la vista previa revisa el precio final, el descuento (menor que el total) y que estén todos los productos (400)',
+          (await SIM8({ lineas: [{ producto_id: prod.id, precio_final: 0 }] })).json?.campo === `final-${prod.id}`
+          && (await SIM8({ lineas: [{ producto_id: prod.id, precio_final: 4000 }], descuento: 36000 })).json?.campo === 'descuento'
+          && (await SIM8({ lineas: [] })).status === 400 && (await SIM8({ lineas: [{ producto_id: prod.id, precio_final: 4000 }], flete: -5 })).json?.campo === 'flete');
+        // 9 unidades a $4.000 = $36.000; descuento $3.000 y flete $1.800. | EN: Prorated discount and freight.
+        const s8 = await SIM8({ lineas: [{ producto_id: prod.id, precio_final: 4000 }], descuento: 3000, flete: 1800 });
+        const l8 = s8.json?.lineas?.[0];
+        afirmar('7D.2: la vista previa reparte el descuento y el flete por unidad y no guarda nada', s8.status === 200 && s8.json.total === 36000 && s8.json.neto === 34800
+          && l8.costo_unitario === 3666.67 && l8.flete_unitario === 200 && l8.precio_base === 3667 && l8.transporte_sugerido === 200 && l8.catalogo?.despues === 4000
+          && (await prod8()).b === antes8.b, JSON.stringify(s8.json).slice(0, 300));
+        const CON8 = (o, body) => CF8(o, 'POST', '', body);
+        const lin8 = x => ({ lineas: [{ producto_id: prod.id, precio_final: 4000, costo_transporte: 150, pct_ganancia: 20, precio_venta: 5000, ...x }], descuento: 3000, flete: 1800 });
+        afirmar('7D.2: confirmar pide transporte, ganancia y precio de venta, como el formulario del producto (400)',
+          (await CON8(c2, { lineas: [{ producto_id: prod.id, precio_final: 4000 }], descuento: 3000, flete: 1800 })).json?.campo === `transporte-${prod.id}`
+          && (await CON8(c2, lin8({ pct_ganancia: 1500 }))).json?.campo === `ganancia-${prod.id}`
+          && (await CON8(c2, lin8({ precio_venta: undefined }))).json?.campo === `venta-${prod.id}`);
+        afirmar('7D.2: no deja un precio de venta que no cubre el costo con IVA (400)', /no cubre el costo con IVA/.test((await CON8(c2, lin8({ precio_venta: 3000 }))).json?.error || ''));
+        // Transporte exacto ($150 y no el flete repartido) y ganancia recortada: el precio de $5.000 manda.
+        // EN: Exact transport and a cut margin: the typed price rules.
+        const k8 = await CON8(c2, { ...lin8({}), nota: 'Factura 77; pronto pago' });
+        const d8 = await prod8();
+        afirmar('7D.2: al confirmar: el costo es el último (con descuento), el transporte el escrito y la ganancia sale del precio de venta',
+          k8.status === 200 && d8.b === 3667 && d8.t === 150 && d8.v === 5000 && Number(d8.g) === pc8.gananciaDesdePrecio(5000, 3817, Number(d8.i)), JSON.stringify({ d8, antes8 }));
+        afirmar('7D.2: el pedido guarda quién, cuándo, el descuento, el flete y el costo de cada producto', !!k8.json.costo_en && !!k8.json.costo_por && k8.json.descuento === 3000
+          && k8.json.flete === 1800 && k8.json.costo_nota === 'Factura 77; pronto pago' && k8.json.lineas[0].precio_final === 4000 && k8.json.lineas[0].costo_unitario === 3666.67
+          && k8.json.lineas[0].flete_unitario === 200, JSON.stringify(k8.json).slice(0, 300));
+        const h8 = (await ngDb.query('SELECT "PrvArtPreAnt" AS a, "PrvArtPreNue" AS n FROM "ProveedorArticuloPrecio" WHERE "PrvArtPrePrvArtId" = $1 AND "PrvArtPreId" > $2', [art8, hist8])).rows;
+        afirmar('7D.2: el precio final distinto actualiza el catálogo del proveedor y queda en su historial', Number(await cat8()) === 4000 && h8.length === 1 && h8[0].a === catAntes8 && Number(h8[0].n) === 4000,
+          JSON.stringify(h8));
+        afirmar('7D.2: el costo final se confirma una sola vez (409)', (await CON8(c2, lin8({}))).status === 409 && (await CF8(c2)).status === 409);
+        const audC0 = (await ngDb.query(`SELECT "AudDet" AS d FROM "Auditoria" WHERE "AudAcc" = 'orden_costo_final' AND "AudEntId" = $1`, [c2.id])).rows[0]?.d;
+        const audC = typeof audC0 === 'string' ? JSON.parse(audC0) : audC0;
+        afirmar('7D.2: la auditoría guarda el descuento, el flete y los cambios de costo, transporte, ganancia, precio de venta y catálogo', !!audC && audC.descuento === '$3.000'
+          && audC.flete === '$1.800' && audC.costo?.length === 1 && audC.transporte?.length === 1 && audC.ganancia?.length === 1 && /\$5\.000/.test(audC.precio_venta?.[0])
+          && audC.catalogo?.length === 1, JSON.stringify(audC));
+        afirmar('7D.2: con el costo final confirmado, la campana deja de avisarlo', !(await camp8()).some(x => x.id === `costo_final:${c2.id}`));
+        const vp8 = JSON.stringify((await MP(PV.frasco, 'GET', `/${c2.id}`)).json);
+        afirmar('7D.2: el proveedor no ve el costo final ni el descuento', !/precio_final|costo_unitario|descuento|Factura 77/.test(vp8), vp8.slice(0, 200));
+        // Cerrado con faltantes, sin flete, con el sugerido de una ganancia nueva. | EN: Closed order, no freight.
+        const s8b = await CF8(c1, 'POST', '/simular', { lineas: [{ producto_id: prod.id, precio_final: 3800 }] });
+        afirmar('7D.2: en un pedido cerrado con faltantes cuenta lo que llegó; sin flete se propone el transporte de hoy', s8b.status === 200 && s8b.json.total === 6 * 3800
+          && s8b.json.lineas[0].transporte_sugerido === 150, JSON.stringify(s8b.json).slice(0, 300));
+        const sug8 = pc8.precioSugerido(3950, 25, Number(d8.i));
+        const k8b = await CON8(c1, { lineas: [{ producto_id: prod.id, precio_final: 3800, costo_transporte: 150, pct_ganancia: 25, precio_venta: sug8 }] });
+        const d8b = await prod8();
+        afirmar('7D.2: con el precio sugerido de la ganancia escrita, la ganancia queda tal cual', k8b.status === 200 && d8b.b === 3800 && d8b.t === 150 && d8b.v === sug8
+          && Number(d8b.g) === 25, JSON.stringify(d8b));
+        afirmar('7D.2: la base no deja un costo final en un pedido sin recibir', !(await comoApp(cfg.negocio, cfg.negocio.database,
+          `UPDATE "Pedido" SET "PedCosEn" = now(), "PedCosPor" = "PedCrePor", "PedCosDes" = 0, "PedCosFle" = 0 WHERE "PedId" = ${u2.id}`)).ok);
+      } finally {
+        // El producto y el catálogo vuelven a como estaban. | EN: Product and catalog back to how they were.
+        await ngDb.query('UPDATE "Producto" SET "ProPreBas" = $2, "ProCosTra" = $3, "ProPctGan" = $4, "ProPreVen" = $5 WHERE "ProId" = $1', [prod.id, antes8.b, antes8.t, antes8.g, antes8.v]);
+        await ngDb.query('UPDATE "ProveedorArticulo" SET "PrvArtPreUni" = $2 WHERE "PrvArtId" = $1', [art8, catAntes8]);
+        await ngDb.query('DELETE FROM "ProveedorArticuloPrecio" WHERE "PrvArtPrePrvArtId" = $1 AND "PrvArtPreId" > $2', [art8, hist8]);
+      }
       } finally { await idDb.query('DELETE FROM "ServidorCorreo"'); await srv7.cerrar(); }
     }
 

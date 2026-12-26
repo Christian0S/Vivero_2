@@ -398,6 +398,7 @@ const TIPOS_PEDIDO = {
   cotizacion: { asunto: 'solicitud de cotización', titulo: 'Solicitud de cotización', resumen: e => `${e} te pide una cotización.` },
   urgente: { asunto: 'pedido urgente', titulo: 'Pedido urgente', resumen: e => `${e} te hace un pedido urgente.` },
   pedido: { asunto: 'confirmación de pedido', titulo: 'Confirmación de pedido', resumen: e => `${e} te confirma un pedido.` },
+  recibido: { asunto: 'recibimos tu entrega', titulo: 'Recibimos tu entrega', resumen: e => `${e} te cuenta lo que recibió.` },
 };
 async function pedido({ para, responder, tipo, texto, pdf, nombrePdf, copias = [] }) {
   const cfg = await ajustes.leer();
@@ -406,9 +407,9 @@ async function pedido({ para, responder, tipo, texto, pdf, nombrePdf, copias = [
   const { nombre: empresa, logo } = await marca();
   const html = pagina({ empresa, conLogo: !!logo, titulo: t.titulo, resumen: t.resumen(empresa), responder,
     bloques: [`<p style="margin:0 0 14px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.6;color:#1f2a24;white-space:pre-line">${conFormato(texto)}</p>`,
-      B.aviso('Los productos van adjuntos', `En el PDF «${nombrePdf}» están los productos y las cantidades.`)] });
+      ...(pdf ? [B.aviso('Los productos van adjuntos', `En el PDF «${nombrePdf}» están los productos y las cantidades.`)] : [])] });
   return enviarCorreo(cfg, { para, asunto: `${empresa}: ${t.asunto}`, texto: texto.replace(/\*([^*\n]+)\*/g, '$1') + pieTexto(empresa, responder), html,
-    enLinea: adjuntoLogo(logo), adjuntos: [{ nombre: nombrePdf, tipo: 'application/pdf', contenido: pdf }], responderA: responder, copiasOcultas: copias });
+    enLinea: adjuntoLogo(logo), adjuntos: pdf ? [{ nombre: nombrePdf, tipo: 'application/pdf', contenido: pdf }] : [], responderA: responder, copiasOcultas: copias });
 }
 
 // Avisos del sistema sobre los pedidos, como los de un banco: cortos, con los datos del movimiento y un botón para

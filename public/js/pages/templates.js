@@ -35,7 +35,8 @@ export async function mostrar(root, { usuario, vivo }) {
     const filas = lista.filter(p => fEstado.coincide(p.activo) && (!q || norm(`${p.nombre} ${p.texto}`).includes(q)));
     caja.innerHTML = filas.map(p => `<article class="card pla-card ${p.activo ? '' : 'row-off'}" data-id="${p.id}">
         <header><div><h2>${esc(p.nombre)} ${p.activo ? '' : '<span class="badge">Inactiva</span>'}</h2>
-          <p class="muted"><span class="badge">${esc(nombreUso(p.uso))}</span>${usaProducto(p.texto, variables) ? ' <span class="badge info" title="Usa datos del producto: se ofrece al escribir desde el Inventario">Desde un producto</span>' : ''}${usaPedido(p.texto, variables) ? ' <span class="badge info" title="Usa datos del pedido: se ofrece al enviarlo desde Órdenes de compra">Al enviar un pedido</span>' : ''}
+          <p class="muted"><span class="badge">${esc(nombreUso(p.uso))}</span>${usaProducto(p.texto, variables) ? ' <span class="badge info" title="Usa datos del producto: se ofrece al escribir desde el Inventario">Desde un producto</span>' : ''}${!usaPedido(p.texto, variables) ? '' : p.uso === 'recibido' ? ' <span class="badge info" title="Usa datos del pedido: se ofrece al registrar una entrega en Recepción de pedidos">Al recibir un pedido</span>'
+            : ' <span class="badge info" title="Usa datos del pedido: se ofrece al enviarlo desde Órdenes de compra">Al enviar un pedido</span>'}
 </p>
           <small class="muted pla-fecha">Actualizada el ${esc(fechaDia(p.actualizado_en))}</small></div>
           <div class="acts">${editar ? botonIcono('edit', 'Editar', 'data-acc="editar"', `Editar la plantilla ${p.nombre}`) : ''}${

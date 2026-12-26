@@ -175,21 +175,23 @@ r.post('/correo/prueba', exigirPermiso('correo.probar'), async (req, res) => {
   res.json({ estado: r2.estado, para, mensaje: correo.explicar(r2) });
 });
 
-// Pedido a un proveedor (Órdenes de compra), con el PDF adjunto. El negocio ya comprobó el pedido y que el correo
-// sea el del proveedor. Uno cada 10 s por persona. Las respuestas van al correo de la empresa o al de quien lo envía.
-// Copia oculta para quien lo envía y para los gerentes activos (el proveedor no las ve).
-// EN: Order email with the PDF attached; one every 10 s. Blind copies go to the sender and the active managers.
+// Mensaje de un pedido a un proveedor: al enviarlo (Órdenes de compra, con el PDF adjunto; ordenes.crear) o al
+// recibirlo («recibido», sin PDF; recepcion.ver). El negocio ya comprobó el pedido y que el correo sea el del
+// proveedor. Uno cada 10 s por persona. Las respuestas van al correo de la empresa o al de quien lo envía. Copia
+// oculta para quien lo envía y para los gerentes activos (el proveedor no las ve).
+// EN: Order email (with PDF when sent, without when received); one every 10 s; blind copies to sender and managers.
 const ultimoPedido = new Map();
 const MAX_PDF = 2 * 1024 * 1024;
-r.post('/correo/pedido', exigirPermiso('ordenes.crear'), async (req, res) => {
+r.post('/correo/pedido', async (req, res) => {
   const b = req.body || {};
+  if (!tiene(req.usuario, b.tipo === 'recibido' ? 'recepcion.ver' : 'ordenes.crear')) return res.status(403).json({ error: 'No tienes permiso para esto' });
   const para = String(b.para || '').trim().toLowerCase(), codigo = String(b.codigo || ''), texto = typeof b.texto === 'string' ? b.texto.replace(/\r\n?/g, '\n').trim() : '';
   if (!EMAIL.test(para) || para.length > 120) return res.status(400).json({ error: 'El correo del proveedor no es válido' });
-  if (!['cotizacion', 'urgente', 'pedido'].includes(b.tipo)) return res.status(400).json({ error: 'El tipo de envío no es válido' });
+  if (!['cotizacion', 'urgente', 'pedido', 'recibido'].includes(b.tipo)) return res.status(400).json({ error: 'El tipo de envío no es válido' });
   if (!/^[A-Za-z0-9_-]{10,72}$/.test(codigo)) return res.status(400).json({ error: 'El código del pedido no es válido' });
   if (!texto || texto.length > 2000) return res.status(400).json({ error: 'El mensaje debe tener entre 1 y 2000 caracteres' });
   const pdf = typeof b.pdf === 'string' && /^[A-Za-z0-9+/=]+$/.test(b.pdf) ? Buffer.from(b.pdf, 'base64') : null;
-  if (!pdf || pdf.length > MAX_PDF || pdf.subarray(0, 5).toString('latin1') !== '%PDF-') return res.status(400).json({ error: 'El PDF del pedido no es válido' });
+  if (b.tipo === 'recibido' ? b.pdf != null : (!pdf || pdf.length > MAX_PDF || pdf.subarray(0, 5).toString('latin1') !== '%PDF-')) return res.status(400).json({ error: 'El PDF del pedido no es válido' });
   const espera = 10000 - (Date.now() - (ultimoPedido.get(req.usuario.id) || 0));
   if (espera > 0) return res.status(429).json({ error: `Espera ${Math.ceil(espera / 1000)} s antes de enviar otro pedido por correo` });
   ultimoPedido.set(req.usuario.id, Date.now());

@@ -23,10 +23,13 @@ const VARIABLES = [
   { clave: 'productos', descripcion: 'La lista del pedido: cantidad, unidad y producto, uno por línea (sin precios)', pedido: true },
   { clave: 'lugar', descripcion: 'Dónde se entrega un pedido urgente (por defecto, la dirección de la empresa)', pedido: true },
   { clave: 'nota', descripcion: 'La nota del pedido para el proveedor (si no tiene, la línea donde va se quita)', pedido: true },
+  { clave: 'recibido', descripcion: 'Al recibir un pedido: lo que llegó en la entrega, uno por línea', pedido: true },
+  { clave: 'faltan', descripcion: 'Al recibir un pedido: lo que aún falta (si no falta nada, la línea donde va se quita)', pedido: true },
 ];
 const USOS = [
   { clave: 'saludo', nombre: 'Saludo' }, { clave: 'disponibilidad', nombre: 'Disponibilidad' }, { clave: 'cotizacion', nombre: 'Cotización' },
-  { clave: 'urgente', nombre: 'Pedido urgente' }, { clave: 'pedido', nombre: 'Confirmación de pedido' }, { clave: 'seguimiento', nombre: 'Seguimiento' },
+  { clave: 'urgente', nombre: 'Pedido urgente' }, { clave: 'pedido', nombre: 'Confirmación de pedido' }, { clave: 'recibido', nombre: 'Pedido recibido' },
+  { clave: 'seguimiento', nombre: 'Seguimiento' },
   { clave: 'otro', nombre: 'Otro' },
 ];
 // El mensaje final (lleno y ajustado) va en el enlace de WhatsApp.

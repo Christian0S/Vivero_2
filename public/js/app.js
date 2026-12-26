@@ -121,13 +121,14 @@ async function notificaciones() {
     // equipo y queda la traza); el servidor ya no envía los quitados.
     const entradas = n.items;
     dot.hidden = entradas.length === 0; dot.textContent = entradas.length;
+    // Vienen ordenados: lo urgente primero (con su marca) y, en cada prioridad, lo más antiguo arriba.
     // Cada aviso es una tarjeta con color según su clase; los descartables llevan la «×» y se quitan al abrirlos.
     // Sin enlace (la pantalla no es para esta persona), la tarjeta solo informa.
     // EN: Each notice is a card colored by type; dismissible ones have the «×» and go away when opened. Without a
     // link (a screen this person cannot open), the card only informs.
     lista.innerHTML = entradas.length
       ? `<div class="notif-tarjetas">${entradas.map(i => `<div class="notif-card notif-${esc(i.tipo)}">${i.enlace ? `<a href="${esc(i.enlace)}" ${i.descartable ? `data-abrir="${esc(i.id)}"` : ''}>` : '<div class="notif-texto">'}
-          <strong>${esc(i.titulo)}</strong><small>${esc(i.detalle)}</small>${i.enlace ? '</a>' : '</div>'}
+          <strong>${i.prioridad === 1 ? '<span class="badge danger notif-urgente">Urgente</span> ' : ''}${esc(i.titulo)}</strong><small>${esc(i.detalle)}</small>${i.enlace ? '</a>' : '</div>'}
           ${i.descartable ? `<button class="notif-x" type="button" data-descartar="${esc(i.id)}" data-tip="Eliminar" aria-label="Eliminar el aviso «${esc(i.titulo)}»">${icon('cerrar')}</button>` : ''}</div>`).join('')}</div>`
       : '<div class="notif-vacia">Todo al día ✓</div>';
     // Se quita de la vista al momento y se guarda en el servidor; si no responde, se avisa y el aviso vuelve a salir
